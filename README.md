@@ -50,9 +50,14 @@ added its own version, which this fork now uses.
 Unete a mi grupo de telegram <https://t.me/+fGNVb8mR-eliYmMx>
 
 Firmware abierto para el **Baofeng DM-32UV** con **DMR, P25, NXDN48, NXDN96, M17, YSF y D-STAR**.
-El VFO recibe **FM comercial** por encima de 88 MHz y por debajo de 108 MHz. Para escuchar **105.7 MHz**,
+El VFO recibe **FM comercial** desde 87.5 MHz hasta antes de 108 MHz. Para escuchar **105.7 MHz**,
 teclea **1 0 5 7** y pulsa **OK**. Funciona con **RX past bands** desactivado. A 108 MHz comienza la recepción AM.
-De **65 a 88 MHz** inclusive se puede recibir FM analógica con ancho de 12.5 o 25 kHz en VFO y canales guardados. Su sensibilidad requiere pruebas en el DM-32UV. Desde el 17 de noviembre de 2026 se compila sobre
+De **65 MHz hasta antes de 87.5 MHz** se puede recibir FM analógica con ancho de 12.5 o 25 kHz en VFO y canales guardados. Para escuchar **WFM OIRT de 65.8 a 74 MHz** en el VFO, cambia el ancho de banda en el menú rápido hasta ver **WFM**. La siguiente pulsación vuelve a 12.5 kHz. Este ajuste se conserva por VFO durante la sesión. Su sensibilidad requiere pruebas en el DM-32UV.
+
+En la pantalla principal de un solo VFO con texto normal, **RDS** muestra el PI, el nombre de la estación (PS) y RadioText cuando los transmite la emisora. Por ahora se muestran los caracteres ASCII imprimibles.
+Para probar la recepción pasiva de **iDAS Type D**, usa NXDN48 convencional en la frecuencia de salida del repetidor, activa DMon y selecciona RAN de recepción 0. La recepción se limita a esa frecuencia. La validación se hizo con tramas simuladas.
+
+Desde el 17 de noviembre de 2026 se compila sobre
 [RadioFoundry](https://github.com/RadioFoundry/RadioFoundry) actual (commit `e89121e9`), que ya trae P25 y NXDN, más
 los cambios de esta rama en [`integration/current/base.patch`](integration/current/base.patch). Deriva de
 [Open25-DM32](https://github.com/tylerwatt12/Open25-DM32) (tylerwatt12). La mantiene **lyra XE1POC**.
@@ -60,6 +65,26 @@ los cambios de esta rama en [`integration/current/base.patch`](integration/curre
 > Firmware experimental. Úsalo bajo tu responsabilidad, solo en frecuencias en las que tengas licencia y con un respaldo de tu radio.
 >
 > **Sobre AES-256:** solo para sistemas comerciales / Part 90 autorizados para cifrar. No lo uses en bandas de radioaficionado: el servicio de aficionados es en claro, aun con licencia.
+
+## Motorola Capacity Plus · experimental
+
+El editor reutiliza la ficha de **DMR Tier III** para guardar un sistema **Capacity Plus** de un solo sitio. Cada sistema conserva su propia configuración. Esta opción sigue llamadas de grupo y permite probar el PTT en redes propias o autorizadas. La interoperabilidad por radio sigue pendiente de una prueba con repetidor real.
+
+1. Crea un sistema nuevo y activa **Motorola Capacity Plus** en la sección de radio. Desactiva la marcación ETSI de grupos. No uses itinerancia ni registro de Tier III.
+2. Añade una fila por repetidor con su LCN físico (1–8), frecuencia de recepción y código de color. Marca al menos una fila como control. El radio busca el canal de reposo en las frecuencias programadas y sigue sus cambios.
+3. Asocia el canal al sistema, selecciona un contacto de grupo (1–255) y configura la lista de grupos de recepción. Prueba primero en solo recepción.
+4. Para probar transmisión, programa el ID asignado por el administrador (1–65535) y la frecuencia TX de cada repetidor. Habilita TX en el sistema y el canal, además de **Permitir PTT de grupo en Capacity Plus**. Espera un anuncio reciente del canal de reposo libre. Si ya hay una llamada, suelta el PTT y espera otro anuncio.
+
+Se han probado tramas sintéticas, audio simulado, selección del slot y bloqueo de PTT. Quedan fuera de esta versión Linked Capacity Plus, acceso restringido RAS, llamadas privadas, datos, emergencia y entrada por PTT a una llamada en curso. Conserva una copia del codeplug y usa un firmware y un editor compatibles.
+
+
+## Recepción P25 en redes simulcast
+
+La compensación experimental de ecos viene activada en el receptor P25 Fase 1, tanto en canales convencionales como en el canal de control y la voz FDMA de sistemas troncales. No requiere editar el codeplug. El módem estima el efecto de los símbolos vecinos durante la sincronización y solo aplica la corrección si reduce el error. Al perder la sincronización o cambiar de frecuencia descarta esos coeficientes.
+
+Se probó con audio de discriminador a 8 kHz y ecos simulados. La entrada del módem carece de muestras I/Q, así que esta mejora tiene límites frente a distorsión LSM intensa. Falta validarla en redes reales. La transmisión no cambia.
+
+En la imagen experimental `-p25p2`, el receptor de voz TDMA también puede sincronizarse desde cualquiera de las dos cabeceras de una pareja fuerte. Sigue verificando la ranura, el grupo y el estado de cifrado antes de abrir el audio.
 
 ## Modos digitales
 
@@ -73,6 +98,36 @@ los cambios de esta rama en [`integration/current/base.patch`](integration/curre
 | M17 | Voz con Codec 2, selección de CAN y destino. Experimental |
 | YSF | System Fusion V/D-1, DN y VW |
 | D-STAR | DV simplex en el VFO y en memorias. Guardado verificado en software, con pruebas de RF pendientes |
+
+## Continuidad de audio FM
+
+El DM-32UV confirma la pérdida de señal durante dos lecturas antes de cerrar el audio FM, incluso en el cierre
+rápido. Esto evita que un pico aislado de ruido interrumpa la voz. La doble escucha también conserva una respuesta
+FM que empieza justo antes de comprobar el otro canal. Las regresiones se reproducen y verifican en software;
+la confirmación en el radio sigue pendiente. [Detalles y prueba de recepción](docs/fm-rx-continuity.md).
+
+## Talk Around y acceso directo al VFO
+
+En **Ajustes → Teclas**, puedes asignar **Modo directo (Talk Around)** a la pulsación corta
+o larga de una tecla programable. En un canal convencional FM o DMR con desplazamiento,
+transmite en la frecuencia de recepción. Pulsa la tecla otra vez para recuperar el desplazamiento.
+
+Mantén pulsado **Back** para ir al VFO que ya tienes configurado en el radio.
+La pulsación corta sigue retrocediendo en los menús.
+
+### Radio FM y frecuencias dPMR446
+
+En **Ajustes → Teclas**, elige **FM comercial** (Broadcast FM) para una pulsación corta o larga. Desde la
+pantalla principal, usa la tecla para escuchar, gira la perilla para sintonizar y vuelve a usar la tecla para
+regresar al canal o VFO anterior. Empieza en 88.1 MHz y recuerda la estación hasta apagar el radio.
+
+En **RX** escribe **446003125**, pulsa **OK**, selecciona **dPMR** y mantén pulsado **OK** para guardar.
+Las memorias dPMR y AUTO y el editor de esta versión conservan los seis decimales. En el VFO usa **AUTO**
+para recibir dPMR. El controlador del FD6818 usa pasos de 10 Hz. Sin corrección de referencia, programa 446.003130 MHz para ese centro nominal.
+
+**English.** Assign **Broadcast FM** in **Settings → Keys** to a press or hold. Use the same shortcut to return.
+Type **446003125** in the RX field for dPMR446 channel 1, select **dPMR** and hold **OK** to save.
+Use **AUTO** in the VFO. Reception only.
 
 ## Editor de codeplug DM-32UV y DM-36
 
@@ -93,21 +148,27 @@ para compensar voces fuertes y débiles en DMR, P25, NXDN, YSF, M17 y D-STAR. El
 
 ### Tono de transmisión D-STAR y tema negro/naranja
 
-En **Settings → Talk & listen → D-STAR TX tone**, **Normal** conserva el sonido anterior,
-**Low cut** reduce los graves y **Bright** ofrece una reducción mayor para dar más presencia a la voz.
-El ajuste se guarda y se aplica desde la siguiente transmisión D-STAR. La ganancia del micrófono
-sigue controlando el nivel. Para comparar con un Icom, empieza con **Low cut** y mantén el mismo
-nivel de micrófono durante la comparación. La mejora acústica requiere una prueba con el receptor real.
+En **Settings → Talk & listen → D-STAR TX tone**, **Treble (Agudos)** reduce los graves profundos y
+realza la voz. Es el nuevo ajuste inicial. Si antes tenías **Normal**, selecciona **Normal** de nuevo
+para desactivar la ecualización. **Low cut** y **Bright** conservan su ajuste. El cambio se guarda y
+se aplica en la siguiente pulsación de PTT.
+
+Adaptación del [audio D-STAR de Jeff Gustafson (jeffgus)](https://github.com/jeffgus/DM32-nxdn-p25/releases/tag/v2026.12.13-b50da3a8).
+El preamplificador digital de D-STAR usa +30 dB con limitador de picos. **Mic gain** sigue ajustando el nivel.
+El codificador realza los armónicos de la voz cuando distingue el habla del ruido de fondo.
+La calidad de este cambio queda pendiente de escucha en un receptor físico.
+
+En **Settings → Display → Theme → Night Shift Green** (en español, **Noche (verde)**),
+el texto y los indicadores aparecen en verde sobre negro. Al cambiar de tema se recuperan
+los colores personalizados.
 
 En **Settings → Display → Theme → Black/orange**, la pantalla usa fondo negro y texto y números
 naranja, incluidos los menús. El tema funciona con los estilos de pantalla existentes y conserva
 los colores personalizados para cuando selecciones otro tema.
 
-**English.** **Settings → Talk & listen → D-STAR TX tone** offers **Normal** (the existing sound),
-**Low cut**, and **Bright**. The two new presets reduce bass before the D-STAR encoder; microphone
-gain still controls level. The setting is saved and takes effect on the next transmission. Start
-with **Low cut** and compare on the receiving Icom at the same microphone gain. Actual sound quality
-still needs an on-radio comparison. Select **Settings → Display → Theme → Black/orange** for orange
+**English.** **Settings → Talk & listen → D-STAR TX tone** defaults to **Treble**. Select **Normal**
+again after updating to bypass the tone filter. **Low cut** and **Bright** keep their previous responses.
+All four settings use the new D-STAR preamp and block peak limiter. Select **Settings → Display → Theme → Black/orange** for orange
 text and numbers on a black background across Home and the menus.
 
 ### Estilos visuales Clásico refinado y Tarjetas
@@ -177,6 +238,14 @@ python tools/capture_rx.py dmr recepcion.jsonl --port COM4
 ```
 
 Para C4FM o FM, cambia `dmr` por `ysf` o `fm`. El archivo conserva la revisión RF cuando el firmware la informa, las frecuencias y los contadores antes, durante y después del fallo. Una captura DMR permite distinguir señal sin llamadas decodificadas de llamadas descartadas por CC o TS. La captura YSF incluye las interrupciones en la entrega de símbolos de transmisión. Puedes adjuntar el archivo a la issue y anotar el instante del fallo.
+
+### Codeplugs grandes en el DM-32UV
+
+El editor web puede repartir los ajustes RFKV entre dos sectores de 4 KiB. El segundo almacena únicamente etiquetas de modo por canal. Los sistemas y las claves permanecen en el sector principal. La capacidad útil combinada llega a 8,160 bytes, según el tamaño de los registros.
+
+Antes de programar, guarda un respaldo completo. Usa el firmware y el editor con soporte de continuación y acceso completo por cable. Los archivos grandes se pueden guardar y abrir sin conexión. Un firmware que no indique compatibilidad no podrá recibirlos desde el editor. Para cambiar las etiquetas de canal de un archivo ampliado, usa el editor. Una vez ampliado, reduce el archivo a un sector antes de volver a una versión anterior.
+
+El primer sector adicional está en `0xF000`. Para cambiar sus registros, el editor alterna con `0xD000` y se detiene si el espacio contiene datos ajenos. Comprueba el bloque nuevo antes de cambiar el enlace del sector principal `0xE000`. La recuperación ante desconexiones protege los ajustes RFKV. El resto del codeplug se programa por bloques independientes.
 
 ## Programación con CHIRP
 
@@ -283,7 +352,7 @@ pierde, por ahora:
 | Antes | Ahora |
 |---|---|
 | Cuatro claves AES en EEPROM (`0x7C00`) y la clave por canal en el byte `0x32` | Las claves van en el llavero del codeplug (CPS web, pestaña Radio). **Vuelve a cargar tus claves** después de actualizar y revisa los canales que tenían AES |
-| P25 fase 2 (TDMA) | [Compilación experimental para canales P25T](docs/p25-phase2.md). TX requiere un perfil de RF medido. |
+| P25 fase 2 (TDMA) | [Compilación experimental para canales P25T](docs/p25-phase2.md). Incluye TX a baja potencia con la calibración de fábrica del DM‑32UV RF‑B. |
 | AES-256 en DMR por canal (byte `0x32`) | Selección por canal en el editor y en la radio. **Predeterminado de la radio** usa el ajuste general de privacidad |
 | Tema «Rosa», mensajes DMR de texto libre | El tema Rosa volvió como capa Kawaii (`CONFIG_UI_KAWAII`, `7c972f0`): tema rosa claro en toda la UI y foto de arranque. Los mensajes DMR de texto libre de la serie vieja siguen fuera; lo que trae esta base es DMR SMS/TMS de RadioFoundry |
 
@@ -302,11 +371,30 @@ entre los pads **BAT** y **SW** de la placa principal).
 
 Para cambiar el grupo sin editar el codeplug, abre **Menú rápido › TG** en el canal P25 o NXDN e introduce el ID con el teclado o las flechas; en YSF, **Menú rápido › Dest** edita el callsign de destino. **Menú rápido › Code** cambia NAC, RAN o DG-ID según el modo. Estos valores son temporales; usa **Guardar canal** si quieres conservarlos.
 
+### Pantalla de actualización
+
+Al entrar en **PC Loader** desde el firmware, la foto del gato aparece en todos
+los temas junto con el estado de conexión y la indicación para salir. La pantalla
+la dibuja la versión instalada, así que el cambio se verá al volver a entrar en
+PC Loader después de instalar esta versión. El cargador de fábrica queda intacto.
+
 ### WIRES-X desde el DM-32UV
 
 En un canal o VFO YSF, abre **Menú rápido › 9 WX**. **Buscar nodo** consulta qué nodo responde y muestra la sala
 enlazada. Para cambiarla, selecciona **Conectar por ID**, teclea los cinco dígitos y pulsa **OK**. **Desconectar**
 solicita cerrar el enlace. Espera el estado que confirma el nodo antes de hablar con PTT.
+
+Si el radio indica **RX** y después aparece **Sin respuesta**, revisa la fila **RX**.
+**Data FR 1/4** indica que llegó en orden el primer fragmento de los cuatro esperados.
+Con **4/4**, aún se exige que la respuesta corresponda a la consulta y pase la suma de verificación.
+**DG-ID** indica que el filtro rechazó tráfico. **DN**, **VW** o **V/D-1** indican un modo de voz.
+El receptor vuelve a decodificar los bloques dañados usando el nivel de cada símbolo y conserva
+las comprobaciones de CRC. Esta segunda pasada se realiza en recepción, sin volver a transmitir.
+
+Cada comando se envía una sola vez. El radio da al nodo unos 600 ms adicionales para sincronizarse y espera
+la respuesta hasta seis segundos después de terminar la transmisión. Si aparece **Desconectado** junto con el
+nombre del nodo, la consulta tuvo éxito y el nodo está libre. Si aparece **Sin respuesta**, verifica el indicativo
+YSF, las frecuencias y la desviación del nodo. El DG-ID de recepción 00 acepta respuestas de cualquier DG-ID.
 
 Para un hotspot WPSD o Pi-Star con YSFGateway, usa las frecuencias del hotspot, el indicativo YSF del radio y
 el modo **YSF DN**, destino **ALL** y **DG-ID 00** para la primera prueba. En un canal guardado, ajusta **Desviación baja** según MMDVMHost. Usa **Off** si el hotspot tiene <code>LowDeviation=0</code> y **On** si tiene <code>LowDeviation=1</code>. El VFO usa desviación normal. Para enlazar un repetidor de la red Yaesu, el nodo local tiene que ofrecer WIRES-X por radio.
@@ -341,6 +429,9 @@ Si necesitas el archivo original, Baofeng ofrece el [firmware oficial DM-32UV v1
 
 ## D-STAR DV experimental
 
+El DM‑32UV RF‑A usa el nuevo perfil de transmisión GMSK de ±2100 cuentas del archivo de prueba.
+El perfil RF‑B conserva su nivel de ±1900 cuentas. Las dos revisiones se detectan al arrancar.
+
 Selecciona **D-STAR** en **Canales → Editar canal → Modo** y mantén **OK** para guardar.
 En el VFO se puede elegir en **Menú rápido → Modo**. En el [CPS web](https://donttellmeimcute.github.io/dm32-web-cps-flasher/codeplug/),
 abre un canal, elige **D-STAR** en **Modo** y escribe el codeplug. Para NXDN, la opción **Velocidad** del editor permite
@@ -361,6 +452,11 @@ make -C build/current/tests/host voiceCipherTest nxdnEngineTestAes p25EngineTest
 
 La imagen queda en `build/current/build/dm32/rfoundry_dm32.bin`. Detalle del cifrado: `docs/spec/air-encryption.md` dentro del árbol `build/current`.
 
+**Burbujas rosa** es el estilo visual predeterminado. En **Ajustes › Pantalla › Estilo visual** hay nueve
+paletas de burbujas más y se pueden elegir los diseños anteriores. RadioFoundry y Factory Classic usan rosa
+con el tema predeterminado. Noche, Alto contraste y Negro/naranja siguen disponibles como temas de pantalla.
+P25 Fase 2 usa las mismas paletas con una variante compacta que reutiliza los menús y la doble escucha existentes.
+
 El flasher ofrece **Completa**, **Multimodo** (FM, DMR, P25, NXDN y YSF) y **DMR + FM**. Las tres conservan APRS.
 Para compilar una de ellas, usa `--variant full`, `--variant multimode` o `--variant dmr-fm`. Las variantes reducidas
 quedan en `build/current/build/dm32-<variante>/rfoundry_dm32.bin`.
@@ -370,6 +466,14 @@ Para una combinación propia, repite `--without` con los módulos que quieras om
 Si omites P25, también se omite D-STAR. Si omites P25, NXDN y YSF, también se omite M17.
 MDC-1200 usa el modulador AFSK de APRS y se omite cuando desactivas APRS.
 Instala la imagen con **Usar mi propia compilación del firmware** en el flasher.
+
+El radio arranca en inglés por defecto; el idioma se cambia en **Ajustes → Pantalla → Idioma**. Para incluir otras
+interfaces en la imagen, usa `--lang` con uno o varios códigos (`es`, `it`, `fr`, `zh`; `en` siempre está incluido),
+separados por comas o espacios, o repite la opción: `python3 tools/build_current.py --lang zh`,
+`--lang zh,fr` o `--lang zh fr`. `--lang` selecciona exactamente esas interfaces (las demás se omiten para no gastar
+flash). Para arrancar en otro idioma, añade `--default-lang zh` (u otro código); su catálogo se compila aunque no
+aparezca en `--lang`. Sin `--default-lang`, el idioma inicial es inglés; sin `--lang` se mantienen los catálogos
+predeterminados del árbol.
 
 La compilación predeterminada del DM-32UV desactiva el servidor de estado HTTP y el repetidor DMR SFR para recuperar RAM.
 
@@ -402,6 +506,8 @@ Apoyar en Ko-fi o regalar un radio es apoyar mi tiempo de desarrollo. El firmwar
 - **RadioFoundry**: The RadioFoundry Authors (MIT; avisos conservados en el parche).
 - Fila de modo con AM, recepción ampliada, DMon en P25/NXDN, AES-256 en DMR/P25/NXDN, tonos de permiso estilo Motorola y la
   serie anterior: **lyra XE1POC**.
+- **9V1BF** ayudó a mejorar D-STAR con capturas de RF y pruebas de interoperabilidad con el IC-705.
+- **Jim Ancona (N1ADJ)** y el **M17 Project**: suite de conformidad y vectores usados en la [prueba local de CRC‑16 de M17](docs/m17-crc-conformance.md).
 
 El proyecto se distribuye bajo [GPL-3.0-or-later](LICENSE) salvo que un archivo indique otra cosa (el código de RadioFoundry es MIT). Procedencia de cada fuente: [docs/licenses.md](docs/licenses.md).
 
@@ -451,3 +557,27 @@ The host simulator exercises invalid control CRCs, an unlisted talkgroup, a miss
 ### Entering a missing grant channel
 
 Open **Tools → Frequency Scan** while AUTO is receiving a control channel, then select **Missing channel**. In **Map channel**, press OK, enter the voice frequency in MHz and press OK again. The radio stores up to eight receive mappings per control frequency, keyed by protocol and by the complete grant channel number. Selecting the same control frequency in the VFO or a saved AUTO memory uses the same entries. Existing programmed plans and broadcast identifiers still work. P25 overrides are for Phase 1 FDMA. An advertised TDMA grant remains unsupported.
+
+### Recepción, identificación y avisos
+
+- **DMR**. En **Settings → Talk & listen → DMR alias format** elige ASCII de 7 bits, ISO de 8 bits (predeterminado), UTF-8 o UTF-16BE. Activa el envío de texto en el slot correspondiente del canal. El nombre del radio sigue siendo la fuente del alias.
+- **D-STAR**. El indicativo MY sale del nombre general del codeplug. Si ese campo no contiene un indicativo válido, se consulta el nombre guardado en el radio. Se admiten espacios iniciales, SSID de APRS y sufijos /P o /M. Comprueba el indicativo antes de transmitir.
+- **FM**. Con el tono de permiso activado, Default reproduce el chirrido antes de transmitir. Al soltar PTT durante el aviso se cancela la transmisión. Las preferencias de silencio del canal se respetan.
+- **Barras y LED**. Las barras apagadas usan el fondo del tema. La actividad digital con señal suficiente y poco ruido puede encender el LED verde antes de decodificar voz. Las mediciones de la gráfica RSSI se conservan.
+- **PL y DCS**. El audio se silencia tras cuatro lecturas consecutivas sin el tono configurado. Si el chip mantiene la detección durante un cambio de fase, todavía puede escucharse el cierre.
+- **700–900 MHz**. La ruta experimental puede aplicar la ganancia máxima de recepción también en la revisión A con señal débil. Revierte al perder el enganche del sintetizador. La ganancia adicional puede elevar el ruido. Falta medir la sensibilidad con un generador de RF.
+- **CPS compartido**. En sistemas Tier III del DM36 con el firmware compatible, activa **Marcación ETSI de grupos (DM36)** solo para redes que usen esta numeración, como dmrtc. Los sistemas existentes conservan los identificadores directos.
+
+### Opciones para compilaciones personalizadas del DM32
+
+El perfil habitual conserva sus modos y sus idiomas. La opción `--lto` de `tools/build_current.py` solicita optimización durante el enlazado. La selección de idiomas es opcional. La tecla Monitor permite escuchar APRS aunque el altavoz esté silenciado, sin abrir la transmisión durante el escaneo. La modulación AFSK compensa la diferencia de nivel entre tonos en el DM32.
+
+Usa `--extension NOMBRE` para probar funciones adicionales. Dentro de cada grupo puedes repetir la opción. Los tres grupos modifican archivos comunes y se compilan por separado.
+
+- `p25-gps`, `p25-alias`, `dstar-gps`, `ysf-gps` y `m17-gps` muestran información recibida de la estación. El envío de Soft ID en P25 requiere activar Talker alias en el canal convencional.
+- `networks` y `repeaters` permiten definir redes y buscar repetidores. La acción Link puede iniciar una transmisión breve. Comprueba el destino y la autorización de tu canal antes de usarla.
+- `units` permite seleccionar unidades métricas o imperiales.
+
+La opción `--extension saver` amplía los intervalos de ahorro de batería en FM. No cambia el valor guardado. Las funciones adicionales requieren espacio en flash y RAM. Si una combinación excede la capacidad, la compilación falla sin retirar otros modos automáticamente. Las pruebas de estos extras son de simulación y faltan pruebas en el equipo.
+
+Gracias a jeffgus, na7q, Arielfoever y ea1nk por sus contribuciones.

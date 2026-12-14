@@ -53,8 +53,19 @@ def package(out, source=URL, firmware_dir=ROOT / "dist"):
         git("apply", str(ASSETS / "phase2-release-catalog.patch"))
         # The pinned editor reads a stock DCS word as a decimal number; the stock radio stores BCD nibbles (#338)
         git("apply", str(ASSETS / "stock-dcs-bcd.patch"))
+        git("apply", "-C1", str(ASSETS / "dpmr446.patch"))
+        subprocess.run(["node", "--test", str(tree / "tests/dpmr446.test.mjs")], check=True)
         for name in ("static/js/codeplug/protected-backup.js", "static/js/editor/protectedpart.js"):
             shutil.copyfile(editor_source / name, tree / name)
+        git("apply", str(ASSETS / "tier3-dialing.patch"))
+        shutil.copyfile(ASSETS / "tier3-dialing.test.mjs", tree / "tests/tier3-dialing.test.mjs")
+        subprocess.run(["node", "--test", str(tree / "tests/tier3-dialing.test.mjs")], check=True)
+        git("apply", "-C1", str(ASSETS / "p25-adp.patch"))
+        git("apply", str(ASSETS / "capacity-plus.patch"))
+        shutil.copyfile(ASSETS / "capacity-plus.test.mjs", tree / "tests/capacity-plus.test.mjs")
+        subprocess.run(["node", "--test", str(tree / "tests/capacity-plus.test.mjs")], check=True)
+        shutil.copyfile(ASSETS / "p25-adp.test.mjs", tree / "tests/p25-adp.test.mjs")
+        subprocess.run(["node", "--test", str(tree / "tests/p25-adp.test.mjs")], check=True)
         # The matching package uses the same default signal tools as this firmware.
         shutil.copyfile(ASSETS / "signal-tools-custommodes.js", tree / "static/js/flasher/custommodes.js")
         # The pinned editor predates the DM-36. Its offline catalog drives serial identification.

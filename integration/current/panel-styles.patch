@@ -1,5 +1,5 @@
 diff --git a/core/settings/settings.h b/core/settings/settings.h
-index 927618a..8e3d68f 100644
+index d74a2aa..af3caba 100644
 --- a/core/settings/settings.h
 +++ b/core/settings/settings.h
 @@ -251,7 +251,7 @@ typedef struct {
@@ -63,13 +63,97 @@ index 57e995a..7da272d 100644
  int gfx_bpp(void);
  const void *gfx_framebuffer(void);
 diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
-index 2a20180..35ba0b5 100644
+index f116c16..17e98af 100644
 --- a/core/ui/lang/es.po
 +++ b/core/ui/lang/es.po
-@@ -4462,6 +4462,16 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
+@@ -12,18 +12,6 @@ msgstr ""
+ "Content-Type: text/plain; charset=UTF-8\n"
+ "Content-Transfer-Encoding: 8bit\n"
+ 
+-msgctxt "EASY_MENU_TITLE"
+-msgid "Easy"
+-msgstr "Fácil"
+-
+-msgctxt "EASY_USE_HINT"
+-msgid "OK select  0 Settings"
+-msgstr "OK elegir  0 Ajustes"
+-
+-msgctxt "EASY_MENU_HINT"
+-msgid "0 Easy  8 Scan  9 VFO"
+-msgstr "0 Fácil  8 Scan  9 VFO"
+-
+ #: core/satellite/ui.c
+ msgctxt "SATELLITE_ERR_TLE_SAVE"
+ msgid "Couldn't save satellite TLE"
+@@ -364,6 +352,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
+ msgid "Back to channels"
+ msgstr "Volver a canales"
+ 
++#: core/ui/ui_app.c core/ui/ui_menus.c
++msgctxt "SCAN_MENU_STOP"
++msgid "Stop scan"
++msgstr "Detener escaneo"
++
+ #: core/ui/ui_app.c
+ msgctxt "SCAN_TOAST_PICK_ZONES"
+ msgid "Select zones in Zone scan list"
+@@ -1854,6 +1847,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
+ msgid "1-7 open  Back"
+ msgstr "1-7 abrir  Atrás"
+ 
++#: core/ui/ui_menus.c
++msgctxt "EASY_MENU_HINT"
++msgid "0 Easy  8 Scan  9 VFO"
++msgstr "0 Fácil  8 Scan  9 VFO"
++
+ #: core/ui/ui_menus.c
+ msgctxt "ACT_ROW_TALK_TO"
+ msgid "Talk to "
+@@ -4479,6 +4477,11 @@ msgctxt "VALUE_NEVER"
+ msgid "Never"
+ msgstr "Nunca"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_VALUE_STYLE_BUBBLE_PINK"
++msgid "Bubble Pink"
++msgstr "Burbujas rosa"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_VALUE_ACCENT_PINK"
+ msgid "Pink"
+@@ -4489,11 +4492,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
  msgid "Centered Home"
  msgstr "Inicio centrado"
  
+-#: core/ui/ui_menus.c
+-msgctxt "SET_VALUE_STYLE_BUBBLE_PINK"
+-msgid "Bubble Pink"
+-msgstr "Burbujas rosa"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_VALUE_STYLE_BUBBLE_TAN"
+ msgid "Bubble Tan"
+@@ -4504,11 +4502,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
+ msgid "Bubble Olive"
+ msgstr "Burbujas oliva"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_VALUE_STYLE_BUBBLE_LIGHT_PINK"
+-msgid "Light Pink"
+-msgstr "Rosa claro"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_VALUE_STYLE_BUBBLE_NAVY"
+ msgid "Bubble Navy"
+@@ -4544,6 +4537,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
+ msgid "Bubble Light Blue"
+ msgstr "Burbujas celestes"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_VALUE_STYLE_BUBBLE_LIGHT_PINK"
++msgid "Light Pink"
++msgstr "Rosa claro"
++
 +#: core/ui/ui_menus.c
 +msgctxt "SET_VALUE_STYLE_REFINED"
 +msgid "Classic Refined"
@@ -83,7 +167,24 @@ index 2a20180..35ba0b5 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_THEME_DARK"
  msgid "Dark"
-@@ -5337,6 +5347,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
+@@ -4704,6 +4712,16 @@ msgctxt "KEYFN_VALUE_MONITOR_TOGGLE"
+ msgid "Monitor toggle"
+ msgstr "Monitor fijo"
+ 
++#: core/ui/ui_menus.c core/ui/ui_screens.c
++msgctxt "QUICK_LABEL_TALKAROUND"
++msgid "{Talkaround|TalkAr}"
++msgstr "{Modo directo|Direct}"
++
++#: core/ui/ui_menus.c core/ui/ui_screens.c
++msgctxt "HOME_CHIP_BROADCAST_FM"
++msgid "Broadcast FM"
++msgstr "FM comercial"
++
+ #: core/ui/ui_menus.c
+ msgctxt "KEYFN_VALUE_DGID_UP"
+ msgid "DG-ID up"
+@@ -5474,6 +5492,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
  msgid "Night theme: red only"
  msgstr "Tema noche: solo rojo"
  
@@ -93,16 +194,160 @@ index 2a20180..35ba0b5 100644
 +msgstr "Este estilo dibuja su propia barra"
 +
  #: core/ui/ui_menus.c
- msgctxt "WHY_MIC_GAIN_NOT_IN_BUILD"
- msgid "Mic gain: not in this build"
+ msgctxt "SET_WHY_NIGHT_GREEN_ONLY"
+ msgid "Night theme uses green"
+@@ -5664,11 +5687,6 @@ msgctxt "SCAN_CHANNEL_LIST"
+ msgid "Channel scan list"
+ msgstr ""
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SCAN_MENU_STOP"
+-msgid "Stop scan"
+-msgstr "Detener escaneo"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SCAN_MENU_START"
+ msgid "Start scan"
+@@ -6184,11 +6202,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
+ msgid "Air Band AM"
+ msgstr "Banda aérea AM"
+ 
+-#: core/ui/ui_screens.c
+-msgctxt "HOME_CHIP_BROADCAST_FM"
+-msgid "Broadcast FM"
+-msgstr "FM comercial"
+-
+ #: core/ui/ui_screens.c
+ msgctxt "HOME_CHIP_CPU_SLOW"
+ msgid "CPU slow"
+@@ -6864,11 +6877,6 @@ msgctxt "QUICK_LABEL_DEST"
+ msgid "{Destination|Dest}"
+ msgstr ""
+ 
+-#: core/ui/ui_screens.c
+-msgctxt "QUICK_LABEL_TALKAROUND"
+-msgid "{Talkaround|TalkAr}"
+-msgstr "{Modo directo|Direct}"
+-
+ #: core/ui/ui_screens.c
+ msgctxt "QUICK_LABEL_TRUNK"
+ msgid "Trunk"
+@@ -6924,6 +6932,11 @@ msgctxt "QUICK_HINT_OK_SETS"
+ msgid "  OK sets"
+ msgstr "  OK fija"
+ 
++#: core/ui/ui_screens.c
++msgctxt "EASY_MENU_TITLE"
++msgid "Easy"
++msgstr "Fácil"
++
+ #: core/ui/ui_screens.c
+ msgctxt "QUICK_TITLE"
+ msgid "Quick"
+@@ -6934,6 +6947,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
+ msgid "# Signal tools"
+ msgstr "# Señales"
+ 
++#: core/ui/ui_screens.c
++msgctxt "EASY_USE_HINT"
++msgid "OK select  0 Settings"
++msgstr "OK elegir  0 Ajustes"
++
+ #: core/ui/ui_screens.c
+ msgctxt "QUICK_HINT"
+ msgid "1-9 change  Hold OK save"
 diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
-index 92afa66..7ef9ed6 100644
+index 2a096b9..a3f8979 100644
 --- a/core/ui/lang/fr.po
 +++ b/core/ui/lang/fr.po
-@@ -4462,6 +4462,16 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
+@@ -12,18 +12,6 @@ msgstr ""
+ "Content-Type: text/plain; charset=UTF-8\n"
+ "Content-Transfer-Encoding: 8bit\n"
+ 
+-msgctxt "EASY_MENU_TITLE"
+-msgid "Easy"
+-msgstr "Accès"
+-
+-msgctxt "EASY_USE_HINT"
+-msgid "OK select  0 Settings"
+-msgstr "OK choisir  0 Réglages"
+-
+-msgctxt "EASY_MENU_HINT"
+-msgid "0 Easy  8 Scan  9 VFO"
+-msgstr "0 Accès  8 Scan  9 VFO"
+-
+ #: core/satellite/ui.c
+ msgctxt "SATELLITE_ERR_TLE_SAVE"
+ msgid "Couldn't save satellite TLE"
+@@ -364,6 +352,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
+ msgid "Back to channels"
+ msgstr "Retour aux canaux"
+ 
++#: core/ui/ui_app.c core/ui/ui_menus.c
++msgctxt "SCAN_MENU_STOP"
++msgid "Stop scan"
++msgstr "Arrêter le balayage"
++
+ #: core/ui/ui_app.c
+ msgctxt "SCAN_TOAST_PICK_ZONES"
+ msgid "Select zones in Zone scan list"
+@@ -1854,6 +1847,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
+ msgid "1-7 open  Back"
+ msgstr "1-7 ouvrir  Retour"
+ 
++#: core/ui/ui_menus.c
++msgctxt "EASY_MENU_HINT"
++msgid "0 Easy  8 Scan  9 VFO"
++msgstr "0 Accès  8 Scan  9 VFO"
++
+ #: core/ui/ui_menus.c
+ msgctxt "ACT_ROW_TALK_TO"
+ msgid "Talk to "
+@@ -4479,6 +4477,11 @@ msgctxt "VALUE_NEVER"
+ msgid "Never"
+ msgstr "Jamais"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_VALUE_STYLE_BUBBLE_PINK"
++msgid "Bubble Pink"
++msgstr "Bulles roses"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_VALUE_ACCENT_PINK"
+ msgid "Pink"
+@@ -4489,11 +4492,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
  msgid "Centered Home"
  msgstr "Accueil centré"
  
+-#: core/ui/ui_menus.c
+-msgctxt "SET_VALUE_STYLE_BUBBLE_PINK"
+-msgid "Bubble Pink"
+-msgstr "Bulles roses"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_VALUE_STYLE_BUBBLE_TAN"
+ msgid "Bubble Tan"
+@@ -4504,11 +4502,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
+ msgid "Bubble Olive"
+ msgstr "Bulles olive"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_VALUE_STYLE_BUBBLE_LIGHT_PINK"
+-msgid "Light Pink"
+-msgstr "Rose clair"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_VALUE_STYLE_BUBBLE_NAVY"
+ msgid "Bubble Navy"
+@@ -4544,6 +4537,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
+ msgid "Bubble Light Blue"
+ msgstr "Bulles bleu clair"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_VALUE_STYLE_BUBBLE_LIGHT_PINK"
++msgid "Light Pink"
++msgstr "Rose clair"
++
 +#: core/ui/ui_menus.c
 +msgctxt "SET_VALUE_STYLE_REFINED"
 +msgid "Classic Refined"
@@ -116,7 +361,24 @@ index 92afa66..7ef9ed6 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_THEME_DARK"
  msgid "Dark"
-@@ -5337,6 +5347,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
+@@ -4704,6 +4712,16 @@ msgctxt "KEYFN_VALUE_MONITOR_TOGGLE"
+ msgid "Monitor toggle"
+ msgstr "Moniteur verrouillé"
+ 
++#: core/ui/ui_menus.c core/ui/ui_screens.c
++msgctxt "QUICK_LABEL_TALKAROUND"
++msgid "{Talkaround|TalkAr}"
++msgstr "{Mode direct|Direct}"
++
++#: core/ui/ui_menus.c core/ui/ui_screens.c
++msgctxt "HOME_CHIP_BROADCAST_FM"
++msgid "Broadcast FM"
++msgstr "FM Commerciale"
++
+ #: core/ui/ui_menus.c
+ msgctxt "KEYFN_VALUE_DGID_UP"
+ msgid "DG-ID up"
+@@ -5474,6 +5492,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
  msgid "Night theme: red only"
  msgstr "Thème nuit : rouge seul"
  
@@ -126,16 +388,160 @@ index 92afa66..7ef9ed6 100644
 +msgstr "Ce style dessine sa propre barre"
 +
  #: core/ui/ui_menus.c
- msgctxt "WHY_MIC_GAIN_NOT_IN_BUILD"
- msgid "Mic gain: not in this build"
+ msgctxt "SET_WHY_NIGHT_GREEN_ONLY"
+ msgid "Night theme uses green"
+@@ -5664,11 +5687,6 @@ msgctxt "SCAN_CHANNEL_LIST"
+ msgid "Channel scan list"
+ msgstr ""
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SCAN_MENU_STOP"
+-msgid "Stop scan"
+-msgstr "Arrêter le balayage"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SCAN_MENU_START"
+ msgid "Start scan"
+@@ -6184,11 +6202,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
+ msgid "Air Band AM"
+ msgstr "Bande Aviation AM"
+ 
+-#: core/ui/ui_screens.c
+-msgctxt "HOME_CHIP_BROADCAST_FM"
+-msgid "Broadcast FM"
+-msgstr "FM Commerciale"
+-
+ #: core/ui/ui_screens.c
+ msgctxt "HOME_CHIP_CPU_SLOW"
+ msgid "CPU slow"
+@@ -6864,11 +6877,6 @@ msgctxt "QUICK_LABEL_DEST"
+ msgid "{Destination|Dest}"
+ msgstr ""
+ 
+-#: core/ui/ui_screens.c
+-msgctxt "QUICK_LABEL_TALKAROUND"
+-msgid "{Talkaround|TalkAr}"
+-msgstr "{Mode direct|Direct}"
+-
+ #: core/ui/ui_screens.c
+ msgctxt "QUICK_LABEL_TRUNK"
+ msgid "Trunk"
+@@ -6924,6 +6932,11 @@ msgctxt "QUICK_HINT_OK_SETS"
+ msgid "  OK sets"
+ msgstr "  OK valide"
+ 
++#: core/ui/ui_screens.c
++msgctxt "EASY_MENU_TITLE"
++msgid "Easy"
++msgstr "Accès"
++
+ #: core/ui/ui_screens.c
+ msgctxt "QUICK_TITLE"
+ msgid "Quick"
+@@ -6934,6 +6947,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
+ msgid "# Signal tools"
+ msgstr "# Signaux"
+ 
++#: core/ui/ui_screens.c
++msgctxt "EASY_USE_HINT"
++msgid "OK select  0 Settings"
++msgstr "OK choisir  0 Réglages"
++
+ #: core/ui/ui_screens.c
+ msgctxt "QUICK_HINT"
+ msgid "1-9 change  Hold OK save"
 diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
-index adfa054..a20a552 100644
+index 944a35d..2a8266d 100644
 --- a/core/ui/lang/it.po
 +++ b/core/ui/lang/it.po
-@@ -4462,6 +4462,16 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
+@@ -12,18 +12,6 @@ msgstr ""
+ "Content-Type: text/plain; charset=UTF-8\n"
+ "Content-Transfer-Encoding: 8bit\n"
+ 
+-msgctxt "EASY_MENU_TITLE"
+-msgid "Easy"
+-msgstr "Menu"
+-
+-msgctxt "EASY_USE_HINT"
+-msgid "OK select  0 Settings"
+-msgstr "OK scegli  0 Opzioni"
+-
+-msgctxt "EASY_MENU_HINT"
+-msgid "0 Easy  8 Scan  9 VFO"
+-msgstr "0 Menu  8 Scan  9 VFO"
+-
+ #: core/satellite/ui.c
+ msgctxt "SATELLITE_ERR_TLE_SAVE"
+ msgid "Couldn't save satellite TLE"
+@@ -364,6 +352,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
+ msgid "Back to channels"
+ msgstr "Torna ai canali"
+ 
++#: core/ui/ui_app.c core/ui/ui_menus.c
++msgctxt "SCAN_MENU_STOP"
++msgid "Stop scan"
++msgstr "Ferma scansione"
++
+ #: core/ui/ui_app.c
+ msgctxt "SCAN_TOAST_PICK_ZONES"
+ msgid "Select zones in Zone scan list"
+@@ -1854,6 +1847,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
+ msgid "1-7 open  Back"
+ msgstr "1-7 apri  Indietro"
+ 
++#: core/ui/ui_menus.c
++msgctxt "EASY_MENU_HINT"
++msgid "0 Easy  8 Scan  9 VFO"
++msgstr "0 Menu  8 Scan  9 VFO"
++
+ #: core/ui/ui_menus.c
+ msgctxt "ACT_ROW_TALK_TO"
+ msgid "Talk to "
+@@ -4479,6 +4477,11 @@ msgctxt "VALUE_NEVER"
+ msgid "Never"
+ msgstr "Mai"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_VALUE_STYLE_BUBBLE_PINK"
++msgid "Bubble Pink"
++msgstr "Bolle rosa"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_VALUE_ACCENT_PINK"
+ msgid "Pink"
+@@ -4489,11 +4492,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
  msgid "Centered Home"
  msgstr "Home centrata"
  
+-#: core/ui/ui_menus.c
+-msgctxt "SET_VALUE_STYLE_BUBBLE_PINK"
+-msgid "Bubble Pink"
+-msgstr "Bolle rosa"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_VALUE_STYLE_BUBBLE_TAN"
+ msgid "Bubble Tan"
+@@ -4504,11 +4502,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
+ msgid "Bubble Olive"
+ msgstr "Bolle oliva"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_VALUE_STYLE_BUBBLE_LIGHT_PINK"
+-msgid "Light Pink"
+-msgstr "Rosa chiaro"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_VALUE_STYLE_BUBBLE_NAVY"
+ msgid "Bubble Navy"
+@@ -4544,6 +4537,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
+ msgid "Bubble Light Blue"
+ msgstr "Bolle azzurre"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_VALUE_STYLE_BUBBLE_LIGHT_PINK"
++msgid "Light Pink"
++msgstr "Rosa chiaro"
++
 +#: core/ui/ui_menus.c
 +msgctxt "SET_VALUE_STYLE_REFINED"
 +msgid "Classic Refined"
@@ -149,7 +555,24 @@ index adfa054..a20a552 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_THEME_DARK"
  msgid "Dark"
-@@ -5337,6 +5347,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
+@@ -4704,6 +4712,16 @@ msgctxt "KEYFN_VALUE_MONITOR_TOGGLE"
+ msgid "Monitor toggle"
+ msgstr "Monitor fisso"
+ 
++#: core/ui/ui_menus.c core/ui/ui_screens.c
++msgctxt "QUICK_LABEL_TALKAROUND"
++msgid "{Talkaround|TalkAr}"
++msgstr "{Modo diretto|Dir.}"
++
++#: core/ui/ui_menus.c core/ui/ui_screens.c
++msgctxt "HOME_CHIP_BROADCAST_FM"
++msgid "Broadcast FM"
++msgstr "FM broadcast"
++
+ #: core/ui/ui_menus.c
+ msgctxt "KEYFN_VALUE_DGID_UP"
+ msgid "DG-ID up"
+@@ -5474,6 +5492,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
  msgid "Night theme: red only"
  msgstr "Tema notte: solo rosso"
  
@@ -159,16 +582,160 @@ index adfa054..a20a552 100644
 +msgstr "Questo stile disegna la sua barra"
 +
  #: core/ui/ui_menus.c
- msgctxt "WHY_MIC_GAIN_NOT_IN_BUILD"
- msgid "Mic gain: not in this build"
+ msgctxt "SET_WHY_NIGHT_GREEN_ONLY"
+ msgid "Night theme uses green"
+@@ -5664,11 +5687,6 @@ msgctxt "SCAN_CHANNEL_LIST"
+ msgid "Channel scan list"
+ msgstr ""
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SCAN_MENU_STOP"
+-msgid "Stop scan"
+-msgstr "Ferma scansione"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SCAN_MENU_START"
+ msgid "Start scan"
+@@ -6184,11 +6202,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
+ msgid "Air Band AM"
+ msgstr "Aereo AM"
+ 
+-#: core/ui/ui_screens.c
+-msgctxt "HOME_CHIP_BROADCAST_FM"
+-msgid "Broadcast FM"
+-msgstr "FM broadcast"
+-
+ #: core/ui/ui_screens.c
+ msgctxt "HOME_CHIP_CPU_SLOW"
+ msgid "CPU slow"
+@@ -6864,11 +6877,6 @@ msgctxt "QUICK_LABEL_DEST"
+ msgid "{Destination|Dest}"
+ msgstr ""
+ 
+-#: core/ui/ui_screens.c
+-msgctxt "QUICK_LABEL_TALKAROUND"
+-msgid "{Talkaround|TalkAr}"
+-msgstr "{Modo diretto|Dir.}"
+-
+ #: core/ui/ui_screens.c
+ msgctxt "QUICK_LABEL_TRUNK"
+ msgid "Trunk"
+@@ -6924,6 +6932,11 @@ msgctxt "QUICK_HINT_OK_SETS"
+ msgid "  OK sets"
+ msgstr "  OK imposta"
+ 
++#: core/ui/ui_screens.c
++msgctxt "EASY_MENU_TITLE"
++msgid "Easy"
++msgstr "Menu"
++
+ #: core/ui/ui_screens.c
+ msgctxt "QUICK_TITLE"
+ msgid "Quick"
+@@ -6934,6 +6947,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
+ msgid "# Signal tools"
+ msgstr "# Segnali"
+ 
++#: core/ui/ui_screens.c
++msgctxt "EASY_USE_HINT"
++msgid "OK select  0 Settings"
++msgstr "OK scegli  0 Opzioni"
++
+ #: core/ui/ui_screens.c
+ msgctxt "QUICK_HINT"
+ msgid "1-9 change  Hold OK save"
 diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
-index f1c02b6..d1ffed3 100644
+index 4da1bc0..384b595 100644
 --- a/core/ui/lang/zh.po
 +++ b/core/ui/lang/zh.po
-@@ -4464,6 +4464,16 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
+@@ -14,18 +14,6 @@ msgstr ""
+ "Content-Transfer-Encoding: 8bit\n"
+ "X-Glyphs: utf8\n"
+ 
+-msgctxt "EASY_MENU_TITLE"
+-msgid "Easy"
+-msgstr "快捷"
+-
+-msgctxt "EASY_USE_HINT"
+-msgid "OK select  0 Settings"
+-msgstr "OK 选择  0 设置"
+-
+-msgctxt "EASY_MENU_HINT"
+-msgid "0 Easy  8 Scan  9 VFO"
+-msgstr "0 快捷  8 扫描  9 VFO"
+-
+ #: core/satellite/ui.c
+ msgctxt "SATELLITE_ERR_TLE_SAVE"
+ msgid "Couldn't save satellite TLE"
+@@ -366,6 +354,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
+ msgid "Back to channels"
+ msgstr "返回信道"
+ 
++#: core/ui/ui_app.c core/ui/ui_menus.c
++msgctxt "SCAN_MENU_STOP"
++msgid "Stop scan"
++msgstr "停止扫描"
++
+ #: core/ui/ui_app.c
+ msgctxt "SCAN_TOAST_PICK_ZONES"
+ msgid "Select zones in Zone scan list"
+@@ -1856,6 +1849,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
+ msgid "1-7 open  Back"
+ msgstr "1-7 打开  返回"
+ 
++#: core/ui/ui_menus.c
++msgctxt "EASY_MENU_HINT"
++msgid "0 Easy  8 Scan  9 VFO"
++msgstr "0 快捷  8 扫描  9 VFO"
++
+ #: core/ui/ui_menus.c
+ msgctxt "ACT_ROW_TALK_TO"
+ msgid "Talk to "
+@@ -4481,6 +4479,11 @@ msgctxt "VALUE_NEVER"
+ msgid "Never"
+ msgstr "从不"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_VALUE_STYLE_BUBBLE_PINK"
++msgid "Bubble Pink"
++msgstr "粉色气泡"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_VALUE_ACCENT_PINK"
+ msgid "Pink"
+@@ -4491,11 +4494,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
  msgid "Centered Home"
  msgstr "主页中置"
  
+-#: core/ui/ui_menus.c
+-msgctxt "SET_VALUE_STYLE_BUBBLE_PINK"
+-msgid "Bubble Pink"
+-msgstr "粉色气泡"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_VALUE_STYLE_BUBBLE_TAN"
+ msgid "Bubble Tan"
+@@ -4506,11 +4504,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
+ msgid "Bubble Olive"
+ msgstr "橄榄绿气泡"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_VALUE_STYLE_BUBBLE_LIGHT_PINK"
+-msgid "Light Pink"
+-msgstr "浅粉气泡"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_VALUE_STYLE_BUBBLE_NAVY"
+ msgid "Bubble Navy"
+@@ -4546,6 +4539,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
+ msgid "Bubble Light Blue"
+ msgstr "浅蓝色气泡"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_VALUE_STYLE_BUBBLE_LIGHT_PINK"
++msgid "Light Pink"
++msgstr "浅粉气泡"
++
 +#: core/ui/ui_menus.c
 +msgctxt "SET_VALUE_STYLE_REFINED"
 +msgid "Classic Refined"
@@ -182,7 +749,24 @@ index f1c02b6..d1ffed3 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_THEME_DARK"
  msgid "Dark"
-@@ -5339,6 +5349,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
+@@ -4706,6 +4714,16 @@ msgctxt "KEYFN_VALUE_MONITOR_TOGGLE"
+ msgid "Monitor toggle"
+ msgstr "锁定监听"
+ 
++#: core/ui/ui_menus.c core/ui/ui_screens.c
++msgctxt "QUICK_LABEL_TALKAROUND"
++msgid "{Talkaround|TalkAr}"
++msgstr "{直通模式|直通}"
++
++#: core/ui/ui_menus.c core/ui/ui_screens.c
++msgctxt "HOME_CHIP_BROADCAST_FM"
++msgid "Broadcast FM"
++msgstr "调频广播"
++
+ #: core/ui/ui_menus.c
+ msgctxt "KEYFN_VALUE_DGID_UP"
+ msgid "DG-ID up"
+@@ -5476,6 +5494,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
  msgid "Night theme: red only"
  msgstr "晚间主题：仅红色"
  
@@ -192,40 +776,103 @@ index f1c02b6..d1ffed3 100644
 +msgstr ""
 +
  #: core/ui/ui_menus.c
- msgctxt "WHY_MIC_GAIN_NOT_IN_BUILD"
- msgid "Mic gain: not in this build"
+ msgctxt "SET_WHY_NIGHT_GREEN_ONLY"
+ msgid "Night theme uses green"
+@@ -5666,11 +5689,6 @@ msgctxt "SCAN_CHANNEL_LIST"
+ msgid "Channel scan list"
+ msgstr ""
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SCAN_MENU_STOP"
+-msgid "Stop scan"
+-msgstr "停止扫描"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SCAN_MENU_START"
+ msgid "Start scan"
+@@ -6186,11 +6204,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
+ msgid "Air Band AM"
+ msgstr "航空 AM"
+ 
+-#: core/ui/ui_screens.c
+-msgctxt "HOME_CHIP_BROADCAST_FM"
+-msgid "Broadcast FM"
+-msgstr "调频广播"
+-
+ #: core/ui/ui_screens.c
+ msgctxt "HOME_CHIP_CPU_SLOW"
+ msgid "CPU slow"
+@@ -6866,11 +6879,6 @@ msgctxt "QUICK_LABEL_DEST"
+ msgid "{Destination|Dest}"
+ msgstr ""
+ 
+-#: core/ui/ui_screens.c
+-msgctxt "QUICK_LABEL_TALKAROUND"
+-msgid "{Talkaround|TalkAr}"
+-msgstr "{直通模式|直通}"
+-
+ #: core/ui/ui_screens.c
+ msgctxt "QUICK_LABEL_TRUNK"
+ msgid "Trunk"
+@@ -6926,6 +6934,11 @@ msgctxt "QUICK_HINT_OK_SETS"
+ msgid "  OK sets"
+ msgstr "  OK 设定"
+ 
++#: core/ui/ui_screens.c
++msgctxt "EASY_MENU_TITLE"
++msgid "Easy"
++msgstr "快捷"
++
+ #: core/ui/ui_screens.c
+ msgctxt "QUICK_TITLE"
+ msgid "Quick"
+@@ -6936,6 +6949,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
+ msgid "# Signal tools"
+ msgstr "# 信号工具"
+ 
++#: core/ui/ui_screens.c
++msgctxt "EASY_USE_HINT"
++msgid "OK select  0 Settings"
++msgstr "OK 选择  0 设置"
++
+ #: core/ui/ui_screens.c
+ msgctxt "QUICK_HINT"
+ msgid "1-9 change  Hold OK save"
 diff --git a/core/ui/ui_dual.c b/core/ui/ui_dual.c
-index dcfab9a..11965c9 100644
+index 46c667c..5543a5e 100644
 --- a/core/ui/ui_dual.c
 +++ b/core/ui/ui_dual.c
-@@ -340,7 +340,7 @@ static void pane_fill(uint8_t i)
- 	}
+@@ -341,7 +341,7 @@ static void pane_fill(uint8_t i)
  #endif
  #if CONFIG_UI_KAWAII
--    if (ui_svc_setting_get(UI_SET_CLASSIC_STYLE) == UI_STYLE_FACTORY &&
-+    if (ui_svc_setting_get(UI_SET_CLASSIC_STYLE) >= UI_STYLE_FACTORY &&
+     if ((ui_svc_setting_get(UI_SET_CLASSIC_STYLE) == UI_STYLE_FACTORY ||
+-         ui_svc_setting_get(UI_SET_CLASSIC_STYLE) == UI_STYLE_FACTORY_CENTERED) &&
++         ui_svc_setting_get(UI_SET_CLASSIC_STYLE) >= UI_STYLE_FACTORY_CENTERED) &&
          (ch.rx_tone.type != TONE_NONE || ch.tx_tone.type != TONE_NONE)) {
          sb_str(&b, "T");
          if (ch.tx_tone.type == TONE_NONE) sb_chr(&b, '-'); else sb_tone(&b, &ch.tx_tone);
 diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
-index 9f5a70f..e994abc 100644
+index 71666ea..769be5c 100644
 --- a/core/ui/ui_menus.c
 +++ b/core/ui/ui_menus.c
-@@ -9058,9 +9058,11 @@ static const tr_id_t n_backlight[] = { TRX(SET_VALUE_BACKLIGHT_5S_20S, "5s/20s")
- };
- #if CONFIG_UI_COLOR
- #if CONFIG_UI_KAWAII
--static const int16_t v_style[] = { UI_STYLE_PINK, UI_STYLE_RADIOFOUNDRY, UI_STYLE_CENTERED, UI_STYLE_FACTORY };
-+static const int16_t v_style[] = { UI_STYLE_PINK, UI_STYLE_RADIOFOUNDRY, UI_STYLE_CENTERED, UI_STYLE_FACTORY,
-+	UI_STYLE_REFINED, UI_STYLE_CARDS };
- static const tr_id_t n_style[] = { TRN(SET_VALUE_ACCENT_PINK, "Pink"), TRX(SET_VALUE_STYLE_CLASSIC, "RadioFoundry"),
--	TRN(SET_VALUE_STYLE_CENTERED, "Centered Home"), TRX(SET_VALUE_STYLE_FACTORY, "Factory Classic") };
-+	TRN(SET_VALUE_STYLE_CENTERED, "Centered Home"), TRX(SET_VALUE_STYLE_FACTORY, "Factory Classic"),
-+	TRN(SET_VALUE_STYLE_REFINED, "Classic Refined"), TRN(SET_VALUE_STYLE_CARDS, "Cards") };
+@@ -9156,7 +9156,7 @@ static const int16_t v_style[] = { UI_STYLE_DEFAULT, UI_STYLE_RADIOFOUNDRY, UI_S
+ 	UI_STYLE_BUBBLE_PURPLE, UI_STYLE_BUBBLE_BLUE, UI_STYLE_BUBBLE_GRAY, UI_STYLE_BUBBLE_GREEN, UI_STYLE_BUBBLE_SKY,
+ 	UI_STYLE_BUBBLE_LIGHT_PINK,
  #endif
- static const int16_t v_theme[] = { UI_THEME_DARK, UI_THEME_LIGHT, UI_THEME_HIGH_CONTRAST, UI_THEME_NIGHT,
- 	UI_THEME_BLACK_ORANGE };
-@@ -9383,7 +9385,7 @@ static const set_item_t s_display[] = {
+-	UI_STYLE_FACTORY_CENTERED,
++	UI_STYLE_FACTORY_CENTERED, UI_STYLE_REFINED, UI_STYLE_CARDS,
+ };
+ static const tr_id_t n_style[] = {
+ #if CONFIG_UI_BUBBLES
+@@ -9175,6 +9175,7 @@ static const tr_id_t n_style[] = {
+ 	TRN(SET_VALUE_STYLE_BUBBLE_LIGHT_PINK, "Light Pink"),
+ #endif
+ 	TRX(SET_VALUE_STYLE_FACTORY_CENTERED, "Factory Centered"),
++	TRN(SET_VALUE_STYLE_REFINED, "Classic Refined"), TRN(SET_VALUE_STYLE_CARDS, "Cards"),
+ };
+ _Static_assert(sizeof v_style / sizeof v_style[0] == sizeof n_style / sizeof n_style[0], "visual style labels");
+ #endif
+@@ -9533,7 +9534,7 @@ static const set_item_t s_display[] = {
  		UI_SET_LABEL_FIRST),
  #endif
  #if CONFIG_UI_COLOR && CONFIG_UI_KAWAII
@@ -234,24 +881,24 @@ index 9f5a70f..e994abc 100644
  		v_style, n_style),
  	TOGGLE(TRN(SET_LABEL_LARGE_CHANNEL_NAME, "Large channel name"), "Home Pink frequency name", UI_SET_HOME_NAME_FIRST),
  #endif
-@@ -10048,6 +10050,12 @@ static const char *set_why_not(const set_item_t *s)
- 		if ((s->id == UI_SET_ACCENT || s->id == UI_SET_HOME_TEXT_COLOR) &&
- 		    ui_svc_setting_get(UI_SET_THEME) == UI_THEME_NIGHT)
- 			return TR(SET_WHY_NIGHT_RED_ONLY, "Night theme: red only");
+@@ -10217,6 +10218,12 @@ static const char *set_why_not(const set_item_t *s)
+ 			int theme = ui_svc_setting_get(UI_SET_THEME);
+ 			if (theme == UI_THEME_NIGHT)
+ 				return TR(SET_WHY_NIGHT_RED_ONLY, "Night theme: red only");
 +#if CONFIG_UI_KAWAII
 +		// Classic Refined and Cards draw their own status strip
 +		if (s->id == UI_SET_STRIP && ui_style_available() &&
 +		    ui_svc_setting_get(UI_SET_CLASSIC_STYLE) >= UI_STYLE_REFINED)
 +			return TR(SET_WHY_STYLE_OWN_STRIP, "This visual style draws its own bar");
 +#endif
- 		return NULL;
- 	case UI_SET_VOX_LEVEL:
- 	case UI_SET_VOX_TAIL_MS:
+ 			if (theme == UI_THEME_NIGHT_GREEN)
+ 				return TR(SET_WHY_NIGHT_GREEN_ONLY, "Night theme uses green");
+ 		}
 diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
-index 9c0a4a1..33d1699 100644
+index f1ea21d..592d3a5 100644
 --- a/core/ui/ui_screens.c
 +++ b/core/ui/ui_screens.c
-@@ -39,6 +39,8 @@ ui_colors_t ui_col;
+@@ -67,6 +67,8 @@ ui_colors_t ui_col;
  static uint8_t ui_theme;
  
  static uint8_t ui_accent;	// UI_ACCENT_*
@@ -260,8 +907,8 @@ index 9c0a4a1..33d1699 100644
  static bool ui_strip_fill;
  
  #if CONFIG_UI_KAWAII
-@@ -83,6 +85,19 @@ static bool centered_home(void)
- 	return ui_style == UI_STYLE_CENTERED && ui_style_available();
+@@ -142,6 +144,19 @@ static bool centered_home(void)
+ 	return (ui_style == UI_STYLE_CENTERED && ui_style_available()) || factory_centered();
  }
  
 +// Classic Refined and Cards: the Factory Classic layout and everything it shows, drawn on panels with a badge in each
@@ -280,10 +927,10 @@ index 9c0a4a1..33d1699 100644
  bool ui_home_name_first_available(void)
  {
  	return kawaii();
-@@ -168,7 +183,10 @@ static void kawaii_boot(const char *board_name, const char *version, const char
- #else
+@@ -228,7 +243,10 @@ static void kawaii_boot(const char *board_name, const char *version, const char
  #define kawaii() false
  #define centered_home() false
+ #define factory_centered() false
 +#define refined_ui() false
 +#define cards_ui() false
  #endif
@@ -291,7 +938,7 @@ index 9c0a4a1..33d1699 100644
  
  static const color_t acc[UI_ACCENT_COUNT] = {
  	[UI_ACCENT_DEFAULT] = RGB565(216, 216, 216),
-@@ -313,6 +331,22 @@ void ui_theme_set(uint8_t theme)
+@@ -380,6 +398,22 @@ void ui_theme_set(uint8_t theme)
  		ui_col.priv = ROSE_ACCENT;
  	}
  #endif
@@ -312,30 +959,30 @@ index 9c0a4a1..33d1699 100644
 +		}
 +	}
  	accent_apply();
- }
- 
-@@ -400,9 +434,9 @@ void ui_layout_init(void)
+ #if CONFIG_UI_KAWAII && CONFIG_UI_BUBBLES && !CONFIG_UI_BUBBLE_FONT
+ 	if (custom_ui_enabled())
+@@ -471,9 +505,9 @@ void ui_layout_init(void)
  	L->channel_y = y;
  	y += L->large->h;
  #if CONFIG_UI_KAWAII && CONFIG_FONT_AA && CONFIG_FONT_XL
--	if (ui_style == UI_STYLE_FACTORY && ui_style_available() && aa && L->large->h < 40)
-+	if (ui_style >= UI_STYLE_FACTORY && ui_style_available() && aa && L->large->h < 40)
+-	if ((ui_style == UI_STYLE_FACTORY || ui_style == UI_STYLE_FACTORY_CENTERED) && ui_style_available() && aa && L->large->h < 40)
++	if ((ui_style == UI_STYLE_FACTORY || ui_style == UI_STYLE_FACTORY_CENTERED || panel_ui()) && ui_style_available() && aa && L->large->h < 40)
  		y += 40 - L->large->h; // Reserve the larger Classic VFO row.
--	if (ui_style == UI_STYLE_FACTORY && ui_style_available() && aa && w >= 200 && h >= 300)
-+	if (ui_style >= UI_STYLE_FACTORY && ui_style_available() && aa && w >= 200 && h >= 300)
+-	if ((ui_style == UI_STYLE_FACTORY || ui_style == UI_STYLE_FACTORY_CENTERED) && ui_style_available() && aa && w >= 200 && h >= 300)
++	if ((ui_style == UI_STYLE_FACTORY || ui_style == UI_STYLE_FACTORY_CENTERED || panel_ui()) && ui_style_available() && aa && w >= 200 && h >= 300)
  		y += L->small->h; // Channel name above the same Classic frequency row.
  #endif
  	L->talk_y = y;
-@@ -498,7 +532,7 @@ void ui_bands_text(char *out, size_t len, bool tx)
+@@ -573,7 +607,7 @@ void ui_bands_text(char *out, size_t len, bool tx)
  static bool factory_ui_enabled(void)
  {
  #if CONFIG_UI_KAWAII
--    return ui_style == UI_STYLE_FACTORY && ui_style_available();
-+    return ui_style >= UI_STYLE_FACTORY && ui_style < UI_STYLE_COUNT && ui_style_available();
+-    return (ui_style == UI_STYLE_FACTORY || ui_style == UI_STYLE_FACTORY_CENTERED) && ui_style_available();
++    return (ui_style == UI_STYLE_FACTORY || ui_style == UI_STYLE_FACTORY_CENTERED || panel_ui()) && ui_style_available();
  #else
      return false;
  #endif
-@@ -550,6 +584,108 @@ static __attribute__((noinline)) void factory_signal(int x, int y, int w, int h,
+@@ -625,6 +659,108 @@ static __attribute__((noinline)) void factory_signal(int x, int y, int w, int h,
      gfx_icon_bars(x + 6, y, w - 6, h, 4, lit, on, off);
  }
  
@@ -444,7 +1091,7 @@ index 9c0a4a1..33d1699 100644
  
  // The mode word: AM where an FM channel or the VFO is received in AM (the air band); a channel of another kind
  // (docs/spec/channel-modes.md) its kind's short name
-@@ -725,8 +861,10 @@ static int draw_top_as(const radio_view_t *v, radio_state_t st, const ui_state_t
+@@ -805,8 +941,10 @@ static int draw_top_as(const radio_view_t *v, radio_state_t st, const ui_state_t
  		pfg = ui_col.pill_dark_fg;
  	// A filled strip (Settings > Display) draws on its own background in black, warnings in a dark shade that reads on
  	// it (accent_apply); the idle pill turns inverse on it, RX / TX / NO TX keep their colors and words (P5)
@@ -457,7 +1104,7 @@ index 9c0a4a1..33d1699 100644
  	color_t swarn = filled ? ui_col.strip_warn : ui_col.warn;
  	if (filled && st == RS_IDLE) {
  		pbg = sfg;
-@@ -928,7 +1066,7 @@ static int draw_top_as(const radio_view_t *v, radio_state_t st, const ui_state_t
+@@ -1025,7 +1163,7 @@ static int draw_top_as(const radio_view_t *v, radio_state_t st, const ui_state_t
  		return L->strip_h;
  	// Tall display: the title on its own row, underlined
  	int y = L->strip_h;
@@ -466,22 +1113,21 @@ index 9c0a4a1..33d1699 100644
  	#if CONFIG_UI_KAWAII
  	if (kawaii()) {
  		kawaii_card(0, y, w, f->h + 2, ui_col.hint_bg);
-@@ -936,8 +1074,8 @@ static int draw_top_as(const radio_view_t *v, radio_state_t st, const ui_state_t
- 		return y + f->h + 2;
- 	}
- 	#endif
--	ui_draw_title(f, 0, y + 1, w, prefix, name, ui_col.fg);
--	gfx_hline(0, y + f->h + 1, w, ui_col.line);
-+	ui_draw_title(f, refined_ui() ? 4 : 0, y + 1, w, prefix, name, ui_col.fg);
-+	gfx_hline(0, y + f->h + 1, w, refined_ui() ? ui_col.focus : ui_col.line);
+@@ -1038,8 +1176,8 @@ static int draw_top_as(const radio_view_t *v, radio_state_t st, const ui_state_t
+         factory_scroll(f, 0, y + 1, w, name, ui_col.fg, s->now_ms, 11u, true);
+     else
+ #endif
+-    ui_draw_title(f, 0, y + 1, w, prefix, name, ui_col.fg);
+-    gfx_hline(0, y + f->h + 1, w, ui_col.line);
++    ui_draw_title(f, refined_ui() ? 4 : 0, y + 1, w, prefix, name, ui_col.fg);
++    gfx_hline(0, y + f->h + 1, w, refined_ui() ? ui_col.focus : ui_col.line);
  	return y + f->h + 2;
  }
  
-@@ -1473,8 +1611,9 @@ void ui_draw_splash(const char *board_name, const char *version, const char *lin
- #include "fonts/classic_digits.inc"
+@@ -1684,7 +1822,9 @@ int ui_factory_scroll_test(void)
+ #endif
  #endif
  
--// Shared by Home and the digital call screens; never truncate the numeric frequency.
 -static int factory_frequency(uint32_t hz, int y, int limit, color_t color)
 +// Shared by Home and the digital call screens; never truncate the numeric frequency. With draw false only the row's
 +// end is worked out (a panel's height before what is on it)
@@ -489,8 +1135,8 @@ index 9c0a4a1..33d1699 100644
  {
  #if CONFIG_UI_KAWAII && CONFIG_FONT_AA && CONFIG_FONT_XL
  	if (factory_ui_enabled() && y + classic_digits.h <= limit) {
-@@ -1484,14 +1623,22 @@ static int factory_frequency(uint32_t hz, int y, int limit, color_t color)
- 		sb_freq(&b, hz);
+@@ -1694,14 +1834,22 @@ static int factory_frequency(uint32_t hz, int y, int limit, color_t color)
+ 		factory_freq_text(&b, hz);
  		int w = gfx_width(), fw = gfx_text_width(&classic_digits, buf);
  		if (fw <= w) {
 -			gfx_text(&classic_digits, (w - fw) / 2, y, buf, color);
@@ -513,7 +1159,7 @@ index 9c0a4a1..33d1699 100644
  // The frequency being typed on Home: MHz digits, then decimals, with blanks for the next digits.
  static void home_entry_text(const ui_state_t *s, char *buf, size_t len)
  {
-@@ -4139,12 +4286,34 @@ static bool classic_air_portrait(const radio_view_t *v, const ui_state_t *s)
+@@ -4472,13 +4620,35 @@ static bool classic_air_portrait(const radio_view_t *v, const ui_state_t *s)
  #endif
  
      gfx_clear(ui_col.bg);
@@ -544,25 +1190,26 @@ index 9c0a4a1..33d1699 100644
 +    }
      if (!v->vfo) {
          sb_init(&b, buf, sizeof buf); sb_u32(&b, v->channel_number, 1); sb_chr(&b, ' '); sb_str(&b, v->ch.name);
-         y = call_line(md, y, buf, ui_col.fg) + 2;
+         factory_scroll(md, 0, y, w, buf, ui_col.fg, s->now_ms, 8, factory_centered());
+         y += md->h + 2;
      }
 -    uint32_t hz = tx ? radio_tx_frequency(v) : v->ch.rx_hz;
      int next = s->entry ? y : factory_frequency(hz, y, L->hint_y - 6 * sm->h, tx ? ui_col.tx : receiving ? ui_col.rx : ui_col.fg);
      if (next == y) {
          if (s->entry) home_entry_text(s, buf, sizeof buf);
-@@ -4161,7 +4330,8 @@ static bool classic_air_portrait(const radio_view_t *v, const ui_state_t *s)
-     gfx_text(sm, w - tw, y, buf, ui_col.fg);
-     draw_meter(0, y + sm->h / 4, w - tw - sm->w, sm->h / 2, dbm ? dbm : -140);
-     y += sm->h + 3;
+@@ -4488,7 +4658,8 @@ static bool classic_air_portrait(const radio_view_t *v, const ui_state_t *s)
+     y = next;
+     // Factory Centered gives mode/power priority below the frequency.
+     if (!factory_centered()) y = factory_home_meter(v, sm, y, receiving);
 -    sb_init(&b, buf, sizeof buf); sb_str(&b, mode_word(v)); sb_str(&b, "  ");
 +    sb_init(&b, buf, sizeof buf);
 +    if (!pan) { sb_str(&b, mode_word(v)); sb_str(&b, "  "); }	// a panel's badge says the mode
      if (v->am || v->ch.rx_only) sb_str(&b, "RX only");
      else sb_str(&b, ui_power_name(v->power, radio_tx_frequency(v)));
  #if CONFIG_DMR
-@@ -4171,7 +4341,13 @@ static bool classic_air_portrait(const radio_view_t *v, const ui_state_t *s)
- #endif
+@@ -4499,7 +4670,13 @@ static bool classic_air_portrait(const radio_view_t *v, const ui_state_t *s)
      y = call_line(sm, y, buf, ui_col.dim);
+     if (factory_centered()) y = factory_home_meter(v, sm, y, receiving);
      y = call_line(sm, y, detail, ui_col.dim) + 2;
 -    gfx_hline(0, y, w, ui_col.line); y += 3;
 +    if (pan) {
@@ -575,7 +1222,7 @@ index 9c0a4a1..33d1699 100644
      // Fixed target and caller rows: no movement as a call starts or ends.
      sb_init(&b, buf, sizeof buf);
      if (!analog) sb_str(&b, "To ");
-@@ -4230,6 +4406,7 @@ static bool classic_air_portrait(const radio_view_t *v, const ui_state_t *s)
+@@ -4561,6 +4738,7 @@ static bool classic_air_portrait(const radio_view_t *v, const ui_state_t *s)
              }
          }
      }
@@ -583,10 +1230,10 @@ index 9c0a4a1..33d1699 100644
      ui_draw_banner(s);
      ui_draw_bottom(s, tx && !data ? TR(CALL_HINT_RELEASE_PTT, "Release PTT to stop") : home_hint(v, s));
      return true;
-@@ -4928,13 +5105,40 @@ static void factory_dual_pane(const radio_view_t *v, const ui_state_t *s, int i,
-     bool sel = s->dual.sel == i, tx = sel && v->state == RS_TX, rx = !tx && p->rx;
+@@ -5279,21 +5457,59 @@ static void factory_dual_pane(const radio_view_t *v, const ui_state_t *s, int i,
      color_t c = tx ? ui_col.tx : rx ? ui_col.rx : ui_col.fg;
-     char buf[64], fit[64]; sbuf_t b;
+     char buf[64]; sbuf_t b;
+     unsigned slot = (unsigned)i * 4u;
 -    gfx_fill(0, y, sm->w + 4, sm->h, sel || rx ? c : ui_col.line);
 -    gfx_text(sm, 2, y, i ? "B" : "A", sel || rx ? ui_col.bg : ui_col.fg);
 -    sb_init(&b, buf, sizeof buf); sb_str(&b, (p->am ? "AM" : ui_mode_name(p->mode)));
@@ -626,17 +1273,27 @@ index 9c0a4a1..33d1699 100644
 +    } else
      gfx_text(sm, w - right, y, buf, c);
      if (p->tx_voice_lock || (rx && p->rx_voice_lock)) x = draw_voice_lock(sm, x, y, ui_col.priv);
-     gfx_text_fit(sm, p->vfo ? "VFO" : p->name, w - right - x - 3, fit, sizeof fit);
-@@ -4945,7 +5149,7 @@ static void factory_dual_pane(const radio_view_t *v, const ui_state_t *s, int i,
++    // A panel is narrower: a long name is shortened there rather than scrolled
++    if (pan) {
++        char fit[64];
++        gfx_text_fit(sm, p->vfo ? "VFO" : p->name, w - right - x - 3, fit, sizeof fit);
++        gfx_text(sm, x, y, fit, ui_col.fg);
++    } else
+     factory_scroll(sm, x, y, w - right - x - 3, p->vfo ? "VFO" : p->name, ui_col.fg, s->now_ms, slot, factory_centered()); y += sm->h + 1;
+     sb_init(&b, buf, sizeof buf);
+     if (!p->vfo) { sb_str(&b, "CH "); sb_u32(&b, p->number, 1); }
+     right = gfx_text_width(sm, buf);
      if (right) gfx_text(sm, w - right, y, buf, ui_col.chnum);
      if (!s->home_no_zone || p->vfo) {
-         gfx_text_fit(sm, p->zone, w - right - 4, fit, sizeof fit);
--        gfx_text(sm, 0, y, fit, ui_col.warn);
-+        gfx_text(sm, 0, y, fit, zone_c);
++        if (pan) {
++            char fit[64];
++            gfx_text_fit(sm, p->zone, w - right - 4, fit, sizeof fit);
++            gfx_text(sm, 0, y, fit, zone_c);
++        } else
+         factory_scroll(sm, 0, y, w - right - 4, p->zone, ui_col.warn, s->now_ms, slot + 1u, false);
      }
      y += sm->h + 1;
-     uint32_t hz = tx ? radio_tx_frequency(v) : p->rx_hz;
-@@ -4977,6 +5181,7 @@ static void factory_dual_pane(const radio_view_t *v, const ui_state_t *s, int i,
+@@ -5335,6 +5551,7 @@ static void factory_dual_pane(const radio_view_t *v, const ui_state_t *s, int i,
      int my = end - sm->h;
      gfx_text(sm, w - right, my, buf, ui_col.dim);
      draw_meter(0, my + 1, w - right - 4, sm->h - 2, dbm ? dbm : -140);
@@ -644,7 +1301,7 @@ index 9c0a4a1..33d1699 100644
  }
  #endif
  
-@@ -4990,7 +5195,8 @@ void ui_draw_home_dual(const radio_view_t *v, const ui_state_t *s)
+@@ -5352,7 +5569,8 @@ void ui_draw_home_dual(const radio_view_t *v, const ui_state_t *s)
      if (factory_ui_enabled() && gfx_width() >= 200 && gfx_height() >= 300 && !s->home_compact_dual) {
          int top = L->strip_h + 2, gap = 4, ph = (L->hint_y - top - gap) / 2;
          factory_dual_pane(v, s, 0, top, ph);
@@ -654,7 +1311,7 @@ index 9c0a4a1..33d1699 100644
          factory_dual_pane(v, s, 1, top + ph + gap, ph);
      } else
  #endif
-@@ -5452,23 +5658,35 @@ static void kawaii_grid(const ui_list_t *l, int y, int bottom)
+@@ -5814,23 +6032,35 @@ static void kawaii_grid(const ui_list_t *l, int y, int bottom)
  #endif
  
  #include "factory_hub_art.inc"
@@ -701,7 +1358,7 @@ index 9c0a4a1..33d1699 100644
      for (int yy = 0; yy < sz; yy++) {
          int sy = (2 * yy + 1) * 24 / (2 * sz);
          for (int xx = 0; xx < sz; xx++) {
-@@ -5489,9 +5707,64 @@ static __attribute__((noinline)) int factory_hub_icon(int x, int y, int row_h, c
+@@ -5852,9 +6082,64 @@ static __attribute__((noinline)) int factory_hub_icon(int x, int y, int row_h, c
              gfx_pixel(x + xx, y + yy, c);
          }
      }
@@ -766,8 +1423,8 @@ index 9c0a4a1..33d1699 100644
 +
  void ui_draw_list(const radio_view_t *v, const ui_state_t *s, const ui_list_t *l)
  {
- 	const ui_layout_t *L = &ui_layout;
-@@ -5506,6 +5779,12 @@ void ui_draw_list(const radio_view_t *v, const ui_state_t *s, const ui_list_t *l
+ #if CONFIG_UI_KAWAII && CONFIG_UI_BUBBLES && CONFIG_UI_BUBBLE_FONT
+@@ -5880,6 +6165,12 @@ void ui_draw_list(const radio_view_t *v, const ui_state_t *s, const ui_list_t *l
  		row_h += 6;
  #endif
  #if CONFIG_UI_KAWAII
@@ -780,7 +1437,16 @@ index 9c0a4a1..33d1699 100644
  	if (kawaii() && l->grid && l->body == NULL && l->count > 0) {
  		kawaii_grid(l, y, y_end);
  		ui_draw_banner(s);
-@@ -5573,6 +5852,12 @@ void ui_draw_list(const radio_view_t *v, const ui_state_t *s, const ui_list_t *l
+@@ -5935,7 +6226,7 @@ void ui_draw_list(const radio_view_t *v, const ui_state_t *s, const ui_list_t *l
+ 			fg = gfx_bpp() == 1 ? ui_col.bg : (it.flags & UI_ITEM_EDIT) ? colored_pill_fg() : ui_col.focus_fg;
+ 			vfg = fg;
+ 		}
+-		int x = 1, inset = kawaii() ? 8 : 0;
++		int x = 1, inset = kawaii() ? 8 : cards_ui() ? 6 : 0;
+ #if CONFIG_UI_KAWAII && CONFIG_UI_BUBBLES && !CONFIG_UI_BUBBLE_FONT
+ 		if (compact) {
+ 			kawaii_card(2, ry + 1, w - 4, row_h - 2, focus ?
+@@ -5959,6 +6250,12 @@ void ui_draw_list(const radio_view_t *v, const ui_state_t *s, const ui_list_t *l
  				x = 19;
  			}
  		}
@@ -793,35 +1459,25 @@ index 9c0a4a1..33d1699 100644
  #endif
  		if (gfx_bpp() == 1 && !focus)
  			x = gfx_text(f, 0, ry + pad, " ", fg);
-@@ -5597,7 +5882,7 @@ void ui_draw_list(const radio_view_t *v, const ui_state_t *s, const ui_list_t *l
- 		if (kawaii() && x + gfx_text_width(f, it.label) + gfx_text_width(f, val) + f->w / 2 + 1 > w - 8)
- 			rf = L->tiny;
- #endif
--		row_text(rf, x, ry + (row_h - rf->h) / 2, w - (kawaii() ? 8 : 0), it.label, val, fg, vfg,
-+		row_text(rf, x, ry + (row_h - rf->h) / 2, w - (kawaii() ? 8 : cards_ui() ? 6 : 0), it.label, val, fg, vfg,
- 			(it.flags & UI_ITEM_PREVIEW) != 0);
- 	}
- 	// Scroll marks: more above / below
 diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
-index 86047dc..5e61fa5 100644
+index 1dd3f47..c2211de 100644
 --- a/core/ui/ui_svc.h
 +++ b/core/ui/ui_svc.h
-@@ -523,7 +523,9 @@ typedef enum {
- } ui_setting_t;
+@@ -539,6 +539,9 @@ enum {
+ 	UI_STYLE_BUBBLE_LIGHT_PINK,
+ #endif
+ 	UI_STYLE_FACTORY_CENTERED,
++	// Classic Refined and Cards (ui_screens.c): the Factory Classic layout on panels. Appended, so the styles above keep
++	// their stored numbers
++	UI_STYLE_REFINED, UI_STYLE_CARDS,
+ 	UI_STYLE_COUNT };
+ #define UI_STYLE_DEFAULT 0
  
- // UI_SET_CLASSIC_STYLE values. Keep the stored values for Pink and RadioFoundry.
--enum { UI_STYLE_PINK, UI_STYLE_RADIOFOUNDRY, UI_STYLE_CENTERED, UI_STYLE_FACTORY, UI_STYLE_COUNT };
-+// Classic Refined and Cards follow Factory Classic: they are its layout on panels (ui_screens.c)
-+enum { UI_STYLE_PINK, UI_STYLE_RADIOFOUNDRY, UI_STYLE_CENTERED, UI_STYLE_FACTORY, UI_STYLE_REFINED, UI_STYLE_CARDS,
-+	UI_STYLE_COUNT };
- 
- // UI_SET_ACCENT values: the theme's own highlight (blue), or one of seven. Color displays only
- enum {
 diff --git a/docs/spec/ui.md b/docs/spec/ui.md
-index eb84c02..a4c386d 100644
+index 40ce0ce..17dc6d0 100644
 --- a/docs/spec/ui.md
 +++ b/docs/spec/ui.md
-@@ -97,6 +97,16 @@ bar; those settings are dimmed without changing their saved values. Pink artwork
+@@ -104,6 +104,16 @@ bar; those settings are dimmed without changing their saved values. Pink artwork
  selected; the centered and Factory Classic layouts keep their geometry. Selecting another theme restores the
  chosen visual style and colors. The Night theme remains red.
  Emergency alerts keep the black background and orange text; the emergency label, caller and alarm remain present.
@@ -839,10 +1495,10 @@ index eb84c02..a4c386d 100644
  talk target where they fit, gives the status strip more height, and draws a thicker highlight divider. Its larger
  battery and signal icons give way when unread or lock indicators need space. The Zone name on Home setting applies
 diff --git a/docs/user/06-home-screen.md b/docs/user/06-home-screen.md
-index 7058b50..1fbc056 100644
+index 066459d..d6d3b9a 100644
 --- a/docs/user/06-home-screen.md
 +++ b/docs/user/06-home-screen.md
-@@ -35,6 +35,11 @@ channel and talk target on single-channel Home, a highlighted divider, and large
+@@ -41,6 +41,11 @@ channel and talk target on single-channel Home, a highlighted divider, and large
  
  <img src="../ux/home-centered.png" width="220" alt="Centered Home with a DMR channel and its current zone">
  
@@ -855,11 +1511,11 @@ index 7058b50..1fbc056 100644
  
  The hint row changes with the situation. What the **Back** key does is always at the right end of the row, above the
 diff --git a/docs/user/17-settings.md b/docs/user/17-settings.md
-index 2ef493f..7c260c5 100644
+index cb2a787..c51a3da 100644
 --- a/docs/user/17-settings.md
 +++ b/docs/user/17-settings.md
 @@ -64,7 +64,7 @@ Some settings are on the menu before the feature behind them exists, or don't ap
- | Theme | Dark, Light, High contrast, Night (red), Black/orange | Dark | The screen colors. Black/orange gives black backgrounds with orange text and numbers, including menus. It uses a plain status bar and its own highlight and Home colors; the previous choices return when another theme is selected. Not on radios with a monochrome screen | Works |
+ | Theme | Dark, Light, High contrast, Night (red), Black/orange, Night Shift Green | Dark | Night Shift Green uses green text on black and keeps your saved highlight color for other themes. Black/orange gives black backgrounds with orange text and numbers, including menus. It uses a plain status bar and its own highlight and Home colors; the previous choices return when another theme is selected. Not on radios with a monochrome screen | Works |
  | Highlight color | Default, Red, Orange, Yellow, Teal, Light blue, Purple, Pink | Default | The color of the selected row or tile and of the channel number on Home. Not on radios with a monochrome screen | Works |
  | Filled status bar | On, Off | On | Fills the top status line with the highlight color (light gray with Default, white in the high-contrast theme) and draws its text black. Not on radios with a monochrome screen | Works |
 -| Visual style | Pink, RadioFoundry, Centered Home | Pink | Available on supported large color screens. Centered Home uses the existing themes and emphasizes the channel and talk target | Works |
@@ -868,12 +1524,12 @@ index 2ef493f..7c260c5 100644
  | Large channel name | On, Off | Off | On Pink Home, emphasizes a stored channel’s name and keeps the frequency visible | Works |
  | Zone name on Home | On, Off | On | Shows the active zone when there is room. The VFO still shows its frequency information. | Works |
 diff --git a/tests/host/Makefile b/tests/host/Makefile
-index b514bcb..97b7bf9 100644
+index 6ba50a7..04198d4 100644
 --- a/tests/host/Makefile
 +++ b/tests/host/Makefile
-@@ -910,6 +910,11 @@ uiFlowTestClassicRam: uiFlowTest.c $(UIDEPS) $(CORE)/ui/factory_hub_art.inc
- check-classic-ui: uiFlowTestClassic
- 	./uiFlowTestClassic --classic
+@@ -929,6 +929,11 @@ check-bubble-ui: uiFlowTestBubble uiFlowTestBubbleCompact
+ 	./uiFlowTestBubble --bubbles
+ 	./uiFlowTestBubbleCompact --bubbles
  
 +# uiSim with the visual styles (Factory Classic, Classic Refined, Cards: the script token style:N picks one), for
 +# screenshots at the DM-32UV's geometry: ./uiSimClassic --geom 240x320i10x5 --scale 2 --script "style:4" --out x.png
@@ -884,10 +1540,10 @@ index b514bcb..97b7bf9 100644
  	$(CC) $(UIFLAGS) -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 -o $@ uiFlowTest.c $(UIAPP) -lz -lm
  
 diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
-index 7ed09c3..f511b96 100644
+index 7b49069..1ee4a5c 100644
 --- a/tests/host/sim/ui_sim.c
 +++ b/tests/host/sim/ui_sim.c
-@@ -4365,6 +4365,15 @@ static bool run_token(char *t, char *err, size_t len)
+@@ -4436,6 +4436,15 @@ static bool run_token(char *t, char *err, size_t len)
  		advance(200);
  		return true;
  	}
@@ -901,13 +1557,13 @@ index 7ed09c3..f511b96 100644
 +	}
 +#endif
  	if (strcmp(t, "battery") == 0 && arg != NULL) {
- 		battery = (uint8_t)atoi(arg);
+ 		view.battery_pct = (uint8_t)atoi(arg);
  		advance(1100);
 diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
-index 335c08a..3879e9d 100644
+index 35b302f..18cb532 100644
 --- a/tests/host/uiFlowTest.c
 +++ b/tests/host/uiFlowTest.c
-@@ -2825,6 +2825,64 @@ static void factory_wiresx_checks(void)
+@@ -2916,6 +2916,69 @@ static void factory_wiresx_checks(void)
  #endif
  }
  
@@ -939,11 +1595,16 @@ index 335c08a..3879e9d 100644
 +	};
 +	for (unsigned g = 0; g < sizeof sizes / sizeof sizes[0]; g++) {
 +		for (unsigned k = 0; k < sizeof styles / sizeof styles[0]; k++) {
-+			char err[240] = "", issues[1][160], script[160];
++			char err[240] = "", issues[1][160], script[256];
 +			sim_reset(sim_geom_find(sizes[g]), SIM_MAP_K);
-+			snprintf(script, sizeof script, "ok 7 2 down down down down down down down down expect:shows=Visual_style "
-+				 "ok %s ok expect:shows=%s long:back wait:2000", styles[k].style == UI_STYLE_REFINED ? "ok ok" :
-+				 "ok ok ok", styles[k].name);
++			// OK steps the Visual style list one entry: press it until ours (the list's length depends on the build:
++			// with the Bubble styles or without)
++			snprintf(script, sizeof script, "ok 7 2 down down down down down down down down expect:shows=Visual_style");
++			if (sim_run(script, err, sizeof err))
++				for (unsigned n = 0; n < UI_STYLE_COUNT &&
++				     (unsigned)ui_svc_setting_get(UI_SET_CLASSIC_STYLE) != styles[k].style; n++)
++					sim_run("ok", err, sizeof err);
++			snprintf(script, sizeof script, "expect:shows=%s long:back wait:2000", styles[k].name);
 +			if (!sim_run(script, err, sizeof err) || (unsigned)ui_svc_setting_get(UI_SET_CLASSIC_STYLE) != styles[k].style ||
 +			    !sim_run("reboot battery:100 expect:shows=100%", err, sizeof err) ||
 +			    (unsigned)ui_svc_setting_get(UI_SET_CLASSIC_STYLE) != styles[k].style) {
@@ -972,16 +1633,17 @@ index 335c08a..3879e9d 100644
  static void factory_dual_zone_checks(void)
  {
  #if CONFIG_DUAL_WATCH
-@@ -3003,7 +3061,7 @@ static void m17_metadata_checks(void)
+@@ -3094,7 +3157,8 @@ static void m17_metadata_checks(void)
  #endif
  			const char *end = "expect:hides=N0CALL";
  #if CONFIG_UI_KAWAII
--            if (style == UI_STYLE_FACTORY) end = "expect:shows=Last_heard expect:shows=N0CALL";
-+            if (style >= UI_STYLE_FACTORY) end = "expect:shows=Last_heard expect:shows=N0CALL";	// and its panel styles
+-            if (style == UI_STYLE_FACTORY || style == UI_STYLE_FACTORY_CENTERED) end = "expect:shows=Last_heard expect:shows=N0CALL";
++            if (style == UI_STYLE_FACTORY || style >= UI_STYLE_FACTORY_CENTERED)	// Factory Classic and its variants
++                end = "expect:shows=Last_heard expect:shows=N0CALL";
  #endif
              if (!sim_run("dlmode:m17 m17rx:N0CALL,M17TEST,5 expect:shows=N0CALL expect:shows=M17TEST expect:shows=CAN_5 m17rxend", err, sizeof err) ||
                  !sim_run(end, err, sizeof err)) {
-@@ -3102,7 +3160,8 @@ static void scan_and_dv_checks(void)
+@@ -3193,7 +3257,8 @@ static void scan_and_dv_checks(void)
  // call's CAN and call signs, nothing of DMR's (Factory Classic changes only the strip's icons)
  static void hotspot_m17_style_checks(void)
  {
@@ -991,7 +1653,7 @@ index 335c08a..3879e9d 100644
  	for (size_t i = 0; i < sizeof styles / sizeof styles[0]; i++) {
  		char err[256] = "";
  		sim_reset(sim_geom_find("240x320i10x5"), SIM_MAP_K);
-@@ -3133,6 +3192,7 @@ int main(int argc, char **argv)
+@@ -3472,6 +3537,7 @@ int main(int argc, char **argv)
  	factory_digital_checks();
  	factory_wiresx_checks();
  	factory_dual_zone_checks();
@@ -999,7 +1661,7 @@ index 335c08a..3879e9d 100644
  #if CONFIG_HOTSPOT_M17
  	hotspot_m17_style_checks();
  #endif
-@@ -3159,6 +3219,7 @@ int main(int argc, char **argv)
+@@ -3498,6 +3564,7 @@ int main(int argc, char **argv)
  	centered_home_checks();
  	factory_classic_checks();
  	factory_menu_icon_checks();

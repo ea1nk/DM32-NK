@@ -11,12 +11,12 @@ index 877d19b..067a2b8 100644
  
  void position_load(const settings_t *s)
 diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
-index 4afcba6..a1bfe1f 100644
+index 4f1e601..cb43e74 100644
 --- a/core/radio/radio_sm.c
 +++ b/core/radio/radio_sm.c
-@@ -10310,8 +10310,11 @@ static bool monitor_stop(radio_sm_t *sm, uint32_t now_ms)
- static void monitor_command(radio_sm_t *sm, int32_t cmd, uint32_t now_ms)
- {
+@@ -10896,8 +10896,11 @@ static void monitor_command(radio_sm_t *sm, int32_t cmd, uint32_t now_ms)
+ 	}
+ #endif
  	if (cmd == RADIO_MONITOR_STOP) {
 -		sm->auto_suspended = sm->view.monitor_scan.auto_digital;
 +		bool was_auto = sm->view.monitor_scan.auto_digital;
@@ -27,7 +27,7 @@ index 4afcba6..a1bfe1f 100644
  		return;
  	}
  	struct mc_session *s = &sm->monitor_session;
-@@ -11047,7 +11050,8 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
+@@ -11743,7 +11746,8 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
  		monitor_command(sm, req->arg, now_ms);
  		return;
  	}
@@ -37,20 +37,20 @@ index 4afcba6..a1bfe1f 100644
  		if (req->type == RREQ_MONITOR) {
  			monitor_listen_key(sm, req->arg == 1, now_ms);
  			return;
-@@ -12655,6 +12659,8 @@ void radio_sm_tick(radio_sm_t *sm, uint32_t now_ms)
+@@ -13392,6 +13396,8 @@ void radio_sm_tick(radio_sm_t *sm, uint32_t now_ms)
  		monitor_tick(sm, now_ms);
  		return;
  	}
 +	if (sm->auto_suspended && sm->view.ch.rx_hz != sm->auto_suspended_hz)
 +		sm->auto_suspended = false;
  	if (sm->view.ch.mode == RADIO_MODE_AUTO && !sm->auto_suspended && !sm->view.scan &&
- 	    !radio_listen_band(sm->view.ch.rx_hz) && !sm->standby && !sm->hotspot && !sm->ptt) {
- 		uint32_t hz = sm->view.ch.rx_hz;
+ 	    !sm->standby && !sm->hotspot && !sm->ptt && monitor_auto_start(sm, now_ms, false))
+ 		return;
 diff --git a/core/radio/radio_sm.h b/core/radio/radio_sm.h
-index a4cc61c..5334020 100644
+index cf190d9..7d288ab 100644
 --- a/core/radio/radio_sm.h
 +++ b/core/radio/radio_sm.h
-@@ -239,12 +239,24 @@ static inline bool radio_auto_navigation(radio_req_type_t type)
+@@ -249,12 +249,24 @@ static inline bool radio_auto_navigation(radio_req_type_t type)
  	}
  }
  
@@ -77,16 +77,16 @@ index a4cc61c..5334020 100644
  	       type == RREQ_SETTINGS || type == RREQ_POWER_OFF || type == RREQ_STANDBY;
  }
  #endif
-@@ -337,6 +349,7 @@ typedef struct {
+@@ -347,6 +359,7 @@ typedef struct {
  	uint32_t monitor_probe_ms, monitor_clock;
  	uint32_t monitor_hold_clear_ms;
- 	bool auto_suspended, auto_voice_header;
+ 	bool auto_suspended, auto_voice_header, monitor_scan_visit;
 +	uint32_t auto_suspended_hz;	// where Stop suspended AUTO: another frequency resumes it
  	uint32_t auto_evidence_ms, auto_control_count;
  	uint16_t monitor_saved_number;
  	uint8_t monitor_probe, monitor_fm_polls;
 diff --git a/core/settings/settings.c b/core/settings/settings.c
-index fd7ba7f..1ad7cf8 100644
+index 1dde9d3..c3cab87 100644
 --- a/core/settings/settings.c
 +++ b/core/settings/settings.c
 @@ -269,6 +269,16 @@ settings_load_t settings_init(void)
@@ -107,10 +107,10 @@ index fd7ba7f..1ad7cf8 100644
  	return (settings_load_t)stats.load;
  }
 diff --git a/core/settings/settings.h b/core/settings/settings.h
-index 4e17b93..1aeedfd 100644
+index af3caba..ef56555 100644
 --- a/core/settings/settings.h
 +++ b/core/settings/settings.h
-@@ -296,6 +296,7 @@ typedef struct {
+@@ -301,6 +301,7 @@ typedef struct {
  #define SETTINGS_CP_ACCEPTED		0x01u
  #define SETTINGS_CP_RX_EXT		0x02u	// receive past the band table is on
  #define SETTINGS_CP_RX_EXT_SET		0x04u	// the boot default was applied or the owner changed the setting
@@ -133,10 +133,10 @@ index 85232b9..ad1fb04 100644
  }
  
 diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
-index 18736b2..36aa69a 100644
+index a14ef4c..fb3f438 100644
 --- a/core/ui/lang/es.po
 +++ b/core/ui/lang/es.po
-@@ -6777,6 +6777,11 @@ msgctxt "DIAG_HINT"
+@@ -6977,6 +6977,11 @@ msgctxt "DIAG_HINT"
  msgid "* more  Back"
  msgstr "* más  Atrás"
  
@@ -149,10 +149,10 @@ index 18736b2..36aa69a 100644
  msgctxt "STORE_ERR_CODEPLUG_WRITE"
  msgid "Couldn't write the codeplug: not saved"
 diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
-index d7169f6..8e749f1 100644
+index 30cf9b1..990cf1a 100644
 --- a/core/ui/lang/fr.po
 +++ b/core/ui/lang/fr.po
-@@ -6777,6 +6777,11 @@ msgctxt "DIAG_HINT"
+@@ -6977,6 +6977,11 @@ msgctxt "DIAG_HINT"
  msgid "* more  Back"
  msgstr "* plus  Retour"
  
@@ -165,10 +165,10 @@ index d7169f6..8e749f1 100644
  msgctxt "STORE_ERR_CODEPLUG_WRITE"
  msgid "Couldn't write the codeplug: not saved"
 diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
-index 363a127..bbfb85d 100644
+index 1abd593..1965e56 100644
 --- a/core/ui/lang/it.po
 +++ b/core/ui/lang/it.po
-@@ -6777,6 +6777,11 @@ msgctxt "DIAG_HINT"
+@@ -6977,6 +6977,11 @@ msgctxt "DIAG_HINT"
  msgid "* more  Back"
  msgstr "* altro  Indietro"
  
@@ -181,10 +181,10 @@ index 363a127..bbfb85d 100644
  msgctxt "STORE_ERR_CODEPLUG_WRITE"
  msgid "Couldn't write the codeplug: not saved"
 diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
-index c90e5cf..bc4f750 100644
+index 51ed082..53a17b5 100644
 --- a/core/ui/lang/zh.po
 +++ b/core/ui/lang/zh.po
-@@ -6779,6 +6779,11 @@ msgctxt "DIAG_HINT"
+@@ -6979,6 +6979,11 @@ msgctxt "DIAG_HINT"
  msgid "* more  Back"
  msgstr "* 更多  返回"
  
@@ -197,10 +197,10 @@ index c90e5cf..bc4f750 100644
  msgctxt "STORE_ERR_CODEPLUG_WRITE"
  msgid "Couldn't write the codeplug: not saved"
 diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
-index a8485e4..7e345e3 100644
+index f979b13..f13bff1 100644
 --- a/core/ui/ui_menus.c
 +++ b/core/ui/ui_menus.c
-@@ -3482,6 +3482,10 @@ static void ced_cm_set(channel_t *c, uint8_t m)
+@@ -3495,6 +3495,10 @@ static void ced_cm_set(channel_t *c, uint8_t m)
  		}
  	}
  #endif
@@ -211,7 +211,7 @@ index a8485e4..7e345e3 100644
  	c->kind = CODEPLUG_KIND_NONE;
  	c->system = CODEPLUG_SYSTEM_NONE;
  	switch (m) {
-@@ -8543,7 +8547,6 @@ static void monitor_save(void)
+@@ -8635,7 +8639,6 @@ static void monitor_save(void)
  }
  
  #if CONFIG_MONITOR_SCAN
@@ -220,10 +220,10 @@ index a8485e4..7e345e3 100644
  static void auto_site_open(const radio_monitor_view_t *m)
  {
 diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
-index 33d1699..c5f4288 100644
+index c1b5800..e3232a7 100644
 --- a/core/ui/ui_screens.c
 +++ b/core/ui/ui_screens.c
-@@ -693,10 +693,11 @@ static const char *mode_word(const radio_view_t *v)
+@@ -768,10 +768,11 @@ static const char *mode_word(const radio_view_t *v)
  {
  	if (v->am_unavailable)
  		return "AM";
@@ -237,7 +237,7 @@ index 33d1699..c5f4288 100644
  	if (v->monitor_scan.auto_digital && v->monitor_scan.state == MC_HELD) {
  		const radio_monitor_view_t *m = &v->monitor_scan;
  		switch (m->mode) {
-@@ -712,6 +713,9 @@ static const char *mode_word(const radio_view_t *v)
+@@ -787,6 +788,9 @@ static const char *mode_word(const radio_view_t *v)
  		}
  	}
  #endif
@@ -248,10 +248,10 @@ index 33d1699..c5f4288 100644
  }
  
 diff --git a/core/ui/ui_svc_storage.c b/core/ui/ui_svc_storage.c
-index 2db1d81..005835a 100644
+index 389b9b6..f0a3dfb 100644
 --- a/core/ui/ui_svc_storage.c
 +++ b/core/ui/ui_svc_storage.c
-@@ -959,6 +959,13 @@ static union {
+@@ -990,6 +990,13 @@ static union {
  		char name[CODEPLUG_NAME_LEN + 1];	// a name field's new text, UI_NAME_* in channel
  #if CONFIG_DMR
  		contact_t target;	// save_target_job's search: the stored contact found
@@ -265,7 +265,7 @@ index 2db1d81..005835a 100644
  #endif
  	};
  	uint32_t id;		// the talk target's, or the radio's own DMR ID
-@@ -1008,6 +1015,9 @@ static void zone_edit_job(void *ctx);
+@@ -1039,6 +1046,9 @@ static void zone_edit_job(void *ctx);
  #if CONFIG_KEY_ASSIGN
  static void key_write_job(void *ctx);
  #endif
@@ -275,7 +275,7 @@ index 2db1d81..005835a 100644
  static void (*const cp_jobs[])(void *ctx) = {
  	save_channel_job, write_channel_job, name_job,
  #if CONFIG_DMR
-@@ -1022,25 +1032,51 @@ static void (*const cp_jobs[])(void *ctx) = {
+@@ -1053,25 +1063,51 @@ static void (*const cp_jobs[])(void *ctx) = {
  #if CONFIG_KEY_ASSIGN
  	key_write_job,
  #endif
@@ -351,10 +351,10 @@ index 29a37ef..43b8581 100644
  
  - Codeplug to radio: `aprs_cp_path` holds what was last taken from the record, bits 0-2 the path (`aprs_path_t` + 1)
 diff --git a/docs/spec/channel-modes.md b/docs/spec/channel-modes.md
-index 3ee4d02..21e5a91 100644
+index 10e4e79..aaf782b 100644
 --- a/docs/spec/channel-modes.md
 +++ b/docs/spec/channel-modes.md
-@@ -165,6 +165,12 @@ Ids are only appended and never reused. A kind and a system type that belong tog
+@@ -169,6 +169,12 @@ Ids are only appended and never reused. A kind and a system type that belong tog
  | 2 | Reserved: P25 conventional system (identity and keys) | | | |
  | 3 | P25 trunked system | P25T | `CONFIG_P25_TRUNK` | [p25-codeplug.md](p25-codeplug.md) |
  
@@ -378,10 +378,10 @@ index 6822ecd..bdd8edc 100644
 -An optional site record starts with its control frequency in little-endian Hz, followed by up to eight eight-byte entries. An entry contains the receive frequency (u32), grant channel (u16), protocol (1 DMR, 2 P25 FDMA, 3 NXDN) and a zero reserved byte. The radio checks the full control frequency before using a record. Entries never configure transmit parameters.
 +An optional site record starts with its control frequency in little-endian Hz, followed by up to eight eight-byte entries. An entry contains the receive frequency (u32), grant channel (u16), protocol (1 DMR, 2 P25 FDMA, 3 NXDN) and a zero reserved byte. The radio checks the full control frequency before using a record. Entries never configure transmit parameters. The site screen writes an entry as a storage job, like any other codeplug write: with another firmware's codeplug loaded the radio asks first, and a full record reports "Couldn't save the RX mapping". After the write the receiver tunes again and uses the new entry.
 diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
-index 289aece..669b934 100644
+index bfe9e86..d126599 100644
 --- a/tests/host/radioCoreTest.c
 +++ b/tests/host/radioCoreTest.c
-@@ -4474,6 +4474,10 @@ void radio_req_dmr_focus(uint32_t id, bool p)
+@@ -4704,6 +4704,10 @@ void radio_req_dmr_focus(uint32_t id, bool p)
  	req(RREQ_DMR_FOCUS, (int32_t)((id & 0xFFFFFFu) | (p ? 1u << 24 : 0)));
  }
  void radio_req_dmr_privacy(uint8_t type, uint16_t key) { req(RREQ_DMR_PRIVACY, (int32_t)(((uint32_t)type << 16) | key)); }
@@ -392,7 +392,7 @@ index 289aece..669b934 100644
  static uint16_t input_long, input_repeat;
  void input_set_timing(uint16_t l, uint16_t r) { input_long = l; input_repeat = r; }
  static bool ptt_blocked;
-@@ -13711,6 +13715,28 @@ static void test_auto_maps(void)
+@@ -14354,6 +14358,28 @@ static void test_auto_maps(void)
  	auto_map_bind(&cache, control);
  	CHECK(auto_map_find(&cache, AUTO_MAP_DMR, 19) == other);
  	CHECK(!auto_map_write(&scratch, 0, AUTO_MAP_DMR, 19, voice));
@@ -421,11 +421,10 @@ index 289aece..669b934 100644
  }
  static void test_saved_auto_grant(void)
  {
-@@ -13798,6 +13824,40 @@ static void test_auto_digital(void)
- 	CHECK(!sm.monitor_session.owns_rx && !scan_hw_rx_only && sm.view.vfo && sm.view.ch.mode == RADIO_MODE_FM);
- 	CHECK(sm.view.ch.rx_hz == T3_RX_HZ);
+@@ -14478,6 +14504,40 @@ static void test_frequency_copy(void)
+ 	CHECK(!copy_searching && !copy_tones_on && !scan_hw_rx_only && hw.rx_hz == saved && !hw.audio);
  }
-+
+ 
 +// AUTO stays selected for hours: an alert or the volume doesn't take the receiver from it, and Stop holds it off
 +// only on that frequency
 +static void test_auto_alerts_and_stop(void)
@@ -459,10 +458,11 @@ index 289aece..669b934 100644
 +	run(100);
 +	CHECK(!sm.monitor_session.owns_rx);
 +}
- #endif
- 
- static void test_monitor_control(void)
-@@ -14389,6 +14449,7 @@ int main(int argc, char **argv)
++
+ static void test_auto_leaves_unsynchronized_dmr(void)
+ {
+ 	setup_codeplug();
+@@ -15093,6 +15153,7 @@ int main(int argc, char **argv)
  #if CONFIG_DMR_TRUNK_TX
  	test_auto_maps();
  	test_saved_auto_grant();
@@ -471,10 +471,10 @@ index 289aece..669b934 100644
  #endif
  	test_monitor_control();
 diff --git a/tests/host/settingsTest.c b/tests/host/settingsTest.c
-index cf7d62d..63502e6 100644
+index 4c45463..a3936d6 100644
 --- a/tests/host/settingsTest.c
 +++ b/tests/host/settingsTest.c
-@@ -1247,6 +1247,47 @@ static void test_rx_default_upgrade(void)
+@@ -1256,6 +1256,47 @@ static void test_rx_default_upgrade(void)
  }
  #endif
  
@@ -522,7 +522,7 @@ index cf7d62d..63502e6 100644
  #if CONFIG_STARTUP_PIN
  uint32_t hal_millis(void) { return 100; }
  
-@@ -1352,6 +1393,7 @@ int main(void)
+@@ -1361,6 +1402,7 @@ int main(void)
  #if CONFIG_RX_EXT && CONFIG_RX_EXT_ON
  	test_rx_default_upgrade();
  #endif
@@ -531,10 +531,10 @@ index cf7d62d..63502e6 100644
  	test_settings_cuts();
  	test_settings_versions();
 diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
-index 7ca3abc..0b8ff63 100644
+index b3ecda0..ea44c67 100644
 --- a/tests/host/sim/ui_sim.c
 +++ b/tests/host/sim/ui_sim.c
-@@ -1550,6 +1550,9 @@ static void changed(void)
+@@ -1555,6 +1555,9 @@ static void changed(void)
  	serial++;
  }
  
@@ -545,7 +545,7 @@ index 7ca3abc..0b8ff63 100644
  {
  	contact_t c;
 diff --git a/tests/host/sim/ui_sim.h b/tests/host/sim/ui_sim.h
-index def9f33..30d8f80 100644
+index ec14b9d..bd72200 100644
 --- a/tests/host/sim/ui_sim.h
 +++ b/tests/host/sim/ui_sim.h
 @@ -109,6 +109,7 @@ typedef struct {
@@ -557,12 +557,12 @@ index def9f33..30d8f80 100644
  
  #endif
 diff --git a/tests/host/uiSignalToolsTest.c b/tests/host/uiSignalToolsTest.c
-index 42b9c07..ab7f61d 100644
+index b82d971..2034d99 100644
 --- a/tests/host/uiSignalToolsTest.c
 +++ b/tests/host/uiSignalToolsTest.c
-@@ -271,6 +271,51 @@ static void signal_tools_access_test(const sim_geom_t *screen)
- 	CHECK(have_scan && have_morse);
+@@ -351,6 +351,51 @@ static void dtmf_power_test(const sim_geom_t *screen)
  }
+ #endif
  
 +// AUTO is receive only; stepping the channel editor's Mode past it gives the channel back what it had (a channel that
 +// transmits keeps transmitting)
@@ -612,7 +612,7 @@ index 42b9c07..ab7f61d 100644
  int main(void)
  {
  	const sim_geom_t *screen = sim_geom_find("160x128");
-@@ -283,6 +328,8 @@ int main(void)
+@@ -367,6 +412,8 @@ int main(void)
  	morse_source_test(screen);
  	morse_test(screen);
  	morse_send_test(screen);

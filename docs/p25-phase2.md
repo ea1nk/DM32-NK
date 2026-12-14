@@ -18,12 +18,42 @@ test talkgroup. Start with the system set to listen only. Select the stored chan
 tracks TDMA voice grants from supported FDMA and TDMA control channels and shows `P25 P2` on a Phase 2 channel.
 Operation after programming runs on the radio. The DM-32UV Phase 2 build omits DMR call replay to fit RAM.
 
-The build enables Phase 2 receive by default. To enable Phase 2 transmit for RF testing, pass
-`--p25-phase2-calibration FILE` with a measured profile for this board and configure an authorized system and unit
-ID. The profile is a JSON object keyed by board name, with a list of entries containing `low_hz`, `high_hz`,
-`power`, `gain_q12` and five ascending `drive` values starting at zero. These values come from measurements of
-the uplink modulation and power envelope. The radio checks the profile against the granted frequency, power level
-and factory calibration before opening the transmit path. Field interoperability remains experimental.
+The default Phase 2 image enables experimental transmit on DM-32UV units with the RF-B section. It takes the PA
+drive from the radio's factory calibration and uses the narrow FM RAM path with the modulation scale from the
+[RF-B D-STAR work](dstar-experimental.md). The factory path allows the L- and L power settings in the radio's
+configured TX bands within 136–174 MHz or 400–480 MHz. RF-A needs a measured profile for Phase 2 transmit.
+
+The build uses `targets/dm32-p25-phase2-tx.json` when present, or a file provided via `--p25-phase2-calibration FILE`.
+Either file replaces the factory path with its measured frequency and power entries.
+
+The JSON contains a `dm32` list of entries with `low_hz`, `high_hz`, `power`, `gain_q12` and five `drive` values
+starting at zero. The gain and drive values come from measurements of uplink modulation and the power envelope.
+The radio checks the granted frequency, selected power level and factory calibration before opening the transmit
+path. Phase 2 trunked TX also requires the channel's Trunk TX setting, an authorized system, and its assigned unit ID.
+The factory profile's Phase 2 modulation, slot envelope, and interoperability with a live system still need RF testing.
+
+During acquisition the receiver checks the cadence of synchronization headers across several burst pairs.
+It can lock when one S-ISCH per pair is lost. The following information-bearing header still identifies
+the slot, and the voice path still checks the group and encryption state before playing audio.
+
+## DM32 control and voice tracking in the experimental image
+
+The DM32 `-p25p2` build accepts either discriminator polarity on FDMA control and voice channels.
+If a trunking header has a matching NID but the signaling blocks fail CRC, the FDMA probe can stay
+for one extra dwell, up to 1200 ms in total. More failed blocks cannot extend it further. A valid block
+and the configured identity checks are still required to hold the site. After a voice call, the TDMA
+control receiver gets 600 ms to reacquire its first valid LCCH. The normal loss timer then returns to 240 ms.
+
+On a TDMA grant, a busy capture provider gets up to three retries after a successful tune. The receiver
+uses the known S-ISCH symbols to update level, offset and timing. A five-tap equalizer compensates for
+short echoes when its measured sync error drops by more than half and passes an absolute limit. A new
+tune, discontinuity or loss of lock clears the coefficients. Slot, group and clear-call checks still apply.
+
+The RSSI graph follows the actual control or voice frequency and clears its history when that frequency
+changes. Samples within 32 ms of tuning, failed tunes and an unlocked synthesizer leave gaps. A control
+channel and its voice carriers can differ substantially in strength.
+
+The host tests simulate echoes and changes in signal level. RF sensitivity and speaker audio still need verification on a DM32 handset.
 
 ## Initial modem assessment
 
@@ -72,7 +102,7 @@ dsd-fme (`p25p2_frame.c`, `p25p2_xcch.c`, `p25p2_vpdu.c`). The code is new.
 Encryption: MAC_PTT's algorithm ID, the ESS, or the encrypted bit of the voice channel user message marks a call
 encrypted. The receiver reports it and the radio would mute it. Nothing is decrypted, and there is no key input.
 
-### Inbound bursts (radio to site): an assumption
+### Initial simulator inbound bursts (radio to site)
 
 OP25, dsd-fme and sdrtrunk decode outbound only, and TIA-102.BBAC is not available here. The subscriber's inbound
 bursts are therefore built with:
@@ -80,8 +110,8 @@ bursts are therefore built with:
 - 20 zero dibits in place of the inbound physical framing (guard, ramp, sync).
 - Timing in the slot's positions of the received superframe, with no offset.
 
-The site simulator decodes them at those positions. Check the inbound burst structure and timing against
-TIA-102.BBAC before any Phase 2 PHY uses this code.
+The original site simulator decoded bursts at those positions. The radio build instead uses the subscriber uplink
+framing and modulation in `core/p25p2/uplink_voice.c` and `core/p25p2/uplink_pcm.c`.
 
 ## Validation (`tools/p25p2_validate.py`, results in `results/p25p2-validation.json`)
 
@@ -121,6 +151,4 @@ Host tests:
 
 ## Build
 
-`CONFIG_P25_PHASE2` (default on, needs `CONFIG_P25_TRUNK`) adds `core/p25p2` to the image. Nothing on the radio
-calls it, because there is no physical layer, so the linker drops it. The image is the same size with the switch on
-or off (466,576 / 466,588 bytes, alignment only).
+Use `--p25-phase2` to compose the radio-side TDMA modem and enable `CONFIG_P25` and `CONFIG_P25_TRUNK`.

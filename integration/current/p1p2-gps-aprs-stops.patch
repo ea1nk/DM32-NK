@@ -1,8 +1,8 @@
 diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
-index 5e2674e..3dd930f 100644
+index 638dcdf..7d215ff 100644
 --- a/core/ui/ui_app.c
 +++ b/core/ui/ui_app.c
-@@ -1075,44 +1075,121 @@ static void zone_go(uint16_t zi, bool home)
+@@ -1082,44 +1082,121 @@ static void zone_go(uint16_t zi, bool home)
  	ui_toast(msg);
  }
  
@@ -143,7 +143,7 @@ index 5e2674e..3dd930f 100644
  }
  
  // The hold of an arrow that holds to the zone (P1 / P2 on the DM-32UV): ACT_USER_1 / ACT_USER_4 as the long action of
-@@ -1129,6 +1206,24 @@ static bool arrow_hold(const input_event_t *ev)
+@@ -1136,6 +1213,24 @@ static bool arrow_hold(const input_event_t *ev)
  	return false;
  }
  
@@ -168,7 +168,7 @@ index 5e2674e..3dd930f 100644
  static void zone_step(int dir)
  {
  	zone_step_to(dir, false);
-@@ -3139,6 +3234,8 @@ void ui_app_key(const input_event_t *ev)
+@@ -3290,6 +3385,8 @@ void ui_app_key(const input_event_t *ev)
  		ui_push(SCR_QUICK, 0);
  		return;
  	}
@@ -178,7 +178,7 @@ index 5e2674e..3dd930f 100644
  		return;
  	if (d->flags & SF_LIST) {
 diff --git a/docs/user/07-channels-zones-vfo.md b/docs/user/07-channels-zones-vfo.md
-index 03870fd..f2a8423 100644
+index 65634e3..dfcef0f 100644
 --- a/docs/user/07-channels-zones-vfo.md
 +++ b/docs/user/07-channels-zones-vfo.md
 @@ -217,11 +217,14 @@ On a radio with a **VFO/MR** key, press it instead: it goes between the channel
@@ -202,18 +202,18 @@ index 03870fd..f2a8423 100644
  <img src="../ux/screens/160x120i5/home_vfo.png" width="200" alt="Home in the VFO">
  
 diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
-index 1c21dfd..b20d8bd 100644
+index 1ee4a5c..b3ecda0 100644
 --- a/tests/host/sim/ui_sim.c
 +++ b/tests/host/sim/ui_sim.c
-@@ -3170,6 +3170,7 @@ void sim_reset(const sim_geom_t *g, sim_map_t map)
+@@ -3220,6 +3220,7 @@ void sim_reset(const sim_geom_t *g, sim_map_t map)
  	ui_svc_setting_set(UI_SET_VOLUME, RADIO_VOLUME_DEFAULT);
  	ui_svc_setting_set(UI_SET_HINTS, 1);
  	ui_svc_setting_set(UI_SET_LARGE_TEXT, 0);
 +	ui_svc_setting_set(UI_SET_GPS, 0);	// gps:on lasts one script
  #if CONFIG_UI_KAWAII
- 	ui_svc_setting_set(UI_SET_CLASSIC_STYLE, UI_STYLE_PINK);
+ 	ui_svc_setting_set(UI_SET_CLASSIC_STYLE, UI_STYLE_DEFAULT);
  	ui_svc_setting_set(UI_SET_HOME_NAME_FIRST, 0);
-@@ -4352,6 +4353,10 @@ static bool run_token(char *t, char *err, size_t len)
+@@ -4436,6 +4437,10 @@ static bool run_token(char *t, char *err, size_t len)
  		advance(200);
  		return true;
  	}
@@ -225,10 +225,10 @@ index 1c21dfd..b20d8bd 100644
  	if (strcmp(t, "style") == 0 && arg != NULL) {	// Settings > Display > Visual style: a UI_STYLE_* number
  		int v = atoi(arg);
 diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
-index e454216..5ad3c3f 100644
+index 5f665fa..78e9a9c 100644
 --- a/tests/host/uiFlowTest.c
 +++ b/tests/host/uiFlowTest.c
-@@ -3146,21 +3146,37 @@ static void hotspot_m17_style_checks(void)
+@@ -3501,21 +3501,37 @@ static void factory_centered_checks(void)
  #endif
  
  #if CONFIG_VFO_FM || CONFIG_VFO_DMR
