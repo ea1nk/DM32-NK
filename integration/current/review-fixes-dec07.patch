@@ -11,10 +11,10 @@ index 877d19b..067a2b8 100644
  
  void position_load(const settings_t *s)
 diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
-index 4f1e601..cb43e74 100644
+index 68fdf31..c3e215e 100644
 --- a/core/radio/radio_sm.c
 +++ b/core/radio/radio_sm.c
-@@ -10896,8 +10896,11 @@ static void monitor_command(radio_sm_t *sm, int32_t cmd, uint32_t now_ms)
+@@ -10916,8 +10916,11 @@ static void monitor_command(radio_sm_t *sm, int32_t cmd, uint32_t now_ms)
  	}
  #endif
  	if (cmd == RADIO_MONITOR_STOP) {
@@ -27,7 +27,7 @@ index 4f1e601..cb43e74 100644
  		return;
  	}
  	struct mc_session *s = &sm->monitor_session;
-@@ -11743,7 +11746,8 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
+@@ -11763,7 +11766,8 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
  		monitor_command(sm, req->arg, now_ms);
  		return;
  	}
@@ -37,7 +37,7 @@ index 4f1e601..cb43e74 100644
  		if (req->type == RREQ_MONITOR) {
  			monitor_listen_key(sm, req->arg == 1, now_ms);
  			return;
-@@ -13392,6 +13396,8 @@ void radio_sm_tick(radio_sm_t *sm, uint32_t now_ms)
+@@ -13412,6 +13416,8 @@ void radio_sm_tick(radio_sm_t *sm, uint32_t now_ms)
  		monitor_tick(sm, now_ms);
  		return;
  	}
@@ -133,12 +133,12 @@ index 85232b9..ad1fb04 100644
  }
  
 diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
-index a14ef4c..fb3f438 100644
+index 4ef14c7..88c0c99 100644
 --- a/core/ui/lang/es.po
 +++ b/core/ui/lang/es.po
-@@ -6977,6 +6977,11 @@ msgctxt "DIAG_HINT"
- msgid "* more  Back"
- msgstr "* más  Atrás"
+@@ -7102,6 +7102,11 @@ msgctxt "APRS_ERR_COMMENT_NOT_SAVED"
+ msgid "Comment not saved: no APRS set in the codeplug"
+ msgstr "Comentario no guardado: sin APRS en el codeplug"
  
 +#: core/ui/ui_svc_storage.c
 +msgctxt "STORE_ERR_AUTO_MAP"
@@ -149,12 +149,12 @@ index a14ef4c..fb3f438 100644
  msgctxt "STORE_ERR_CODEPLUG_WRITE"
  msgid "Couldn't write the codeplug: not saved"
 diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
-index 30cf9b1..990cf1a 100644
+index 4c73012..6b02e58 100644
 --- a/core/ui/lang/fr.po
 +++ b/core/ui/lang/fr.po
-@@ -6977,6 +6977,11 @@ msgctxt "DIAG_HINT"
- msgid "* more  Back"
- msgstr "* plus  Retour"
+@@ -7102,6 +7102,11 @@ msgctxt "APRS_ERR_COMMENT_NOT_SAVED"
+ msgid "Comment not saved: no APRS set in the codeplug"
+ msgstr "Commentaire non enregistré : pas d'APRS dans le codeplug"
  
 +#: core/ui/ui_svc_storage.c
 +msgctxt "STORE_ERR_AUTO_MAP"
@@ -165,12 +165,12 @@ index 30cf9b1..990cf1a 100644
  msgctxt "STORE_ERR_CODEPLUG_WRITE"
  msgid "Couldn't write the codeplug: not saved"
 diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
-index 1abd593..1965e56 100644
+index de50137..6152ab6 100644
 --- a/core/ui/lang/it.po
 +++ b/core/ui/lang/it.po
-@@ -6977,6 +6977,11 @@ msgctxt "DIAG_HINT"
- msgid "* more  Back"
- msgstr "* altro  Indietro"
+@@ -7102,6 +7102,11 @@ msgctxt "APRS_ERR_COMMENT_NOT_SAVED"
+ msgid "Comment not saved: no APRS set in the codeplug"
+ msgstr "Commento non salvato: nessun APRS nel codeplug"
  
 +#: core/ui/ui_svc_storage.c
 +msgctxt "STORE_ERR_AUTO_MAP"
@@ -181,12 +181,12 @@ index 1abd593..1965e56 100644
  msgctxt "STORE_ERR_CODEPLUG_WRITE"
  msgid "Couldn't write the codeplug: not saved"
 diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
-index 51ed082..53a17b5 100644
+index d802b20..1842cc4 100644
 --- a/core/ui/lang/zh.po
 +++ b/core/ui/lang/zh.po
-@@ -6979,6 +6979,11 @@ msgctxt "DIAG_HINT"
- msgid "* more  Back"
- msgstr "* 更多  返回"
+@@ -7104,6 +7104,11 @@ msgctxt "APRS_ERR_COMMENT_NOT_SAVED"
+ msgid "Comment not saved: no APRS set in the codeplug"
+ msgstr ""
  
 +#: core/ui/ui_svc_storage.c
 +msgctxt "STORE_ERR_AUTO_MAP"
@@ -197,10 +197,10 @@ index 51ed082..53a17b5 100644
  msgctxt "STORE_ERR_CODEPLUG_WRITE"
  msgid "Couldn't write the codeplug: not saved"
 diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
-index f979b13..f13bff1 100644
+index 9e320af..0184162 100644
 --- a/core/ui/ui_menus.c
 +++ b/core/ui/ui_menus.c
-@@ -3495,6 +3495,10 @@ static void ced_cm_set(channel_t *c, uint8_t m)
+@@ -3510,6 +3510,10 @@ static void ced_cm_set(channel_t *c, uint8_t m)
  		}
  	}
  #endif
@@ -211,7 +211,7 @@ index f979b13..f13bff1 100644
  	c->kind = CODEPLUG_KIND_NONE;
  	c->system = CODEPLUG_SYSTEM_NONE;
  	switch (m) {
-@@ -8635,7 +8639,6 @@ static void monitor_save(void)
+@@ -8712,7 +8716,6 @@ static void monitor_save(void)
  }
  
  #if CONFIG_MONITOR_SCAN
@@ -220,10 +220,10 @@ index f979b13..f13bff1 100644
  static void auto_site_open(const radio_monitor_view_t *m)
  {
 diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
-index c1b5800..e3232a7 100644
+index bed7b71..40d2278 100644
 --- a/core/ui/ui_screens.c
 +++ b/core/ui/ui_screens.c
-@@ -768,10 +768,11 @@ static const char *mode_word(const radio_view_t *v)
+@@ -770,10 +770,11 @@ static const char *mode_word(const radio_view_t *v)
  {
  	if (v->am_unavailable)
  		return "AM";
@@ -237,7 +237,7 @@ index c1b5800..e3232a7 100644
  	if (v->monitor_scan.auto_digital && v->monitor_scan.state == MC_HELD) {
  		const radio_monitor_view_t *m = &v->monitor_scan;
  		switch (m->mode) {
-@@ -787,6 +788,9 @@ static const char *mode_word(const radio_view_t *v)
+@@ -789,6 +790,9 @@ static const char *mode_word(const radio_view_t *v)
  		}
  	}
  #endif
@@ -248,10 +248,10 @@ index c1b5800..e3232a7 100644
  }
  
 diff --git a/core/ui/ui_svc_storage.c b/core/ui/ui_svc_storage.c
-index 389b9b6..f0a3dfb 100644
+index 8a4d4e8..ffb91ab 100644
 --- a/core/ui/ui_svc_storage.c
 +++ b/core/ui/ui_svc_storage.c
-@@ -990,6 +990,13 @@ static union {
+@@ -991,6 +991,13 @@ static union {
  		char name[CODEPLUG_NAME_LEN + 1];	// a name field's new text, UI_NAME_* in channel
  #if CONFIG_DMR
  		contact_t target;	// save_target_job's search: the stored contact found
@@ -265,7 +265,7 @@ index 389b9b6..f0a3dfb 100644
  #endif
  	};
  	uint32_t id;		// the talk target's, or the radio's own DMR ID
-@@ -1039,6 +1046,9 @@ static void zone_edit_job(void *ctx);
+@@ -1043,6 +1050,9 @@ static void zone_edit_job(void *ctx);
  #if CONFIG_KEY_ASSIGN
  static void key_write_job(void *ctx);
  #endif
@@ -274,8 +274,8 @@ index 389b9b6..f0a3dfb 100644
 +#endif
  static void (*const cp_jobs[])(void *ctx) = {
  	save_channel_job, write_channel_job, name_job,
- #if CONFIG_DMR
-@@ -1053,25 +1063,51 @@ static void (*const cp_jobs[])(void *ctx) = {
+ #if CONFIG_NXDN || CONFIG_P25
+@@ -1060,25 +1070,51 @@ static void (*const cp_jobs[])(void *ctx) = {
  #if CONFIG_KEY_ASSIGN
  	key_write_job,
  #endif
@@ -334,12 +334,12 @@ index 389b9b6..f0a3dfb 100644
  {
  	if (job.held != 0) {
 diff --git a/docs/spec/aprs.md b/docs/spec/aprs.md
-index 29a37ef..43b8581 100644
+index 966cd6e..10a5d30 100644
 --- a/docs/spec/aprs.md
 +++ b/docs/spec/aprs.md
-@@ -437,6 +437,12 @@ to APRS-IS), `aprs_region`, `aprs_ssid`, `aprs_freq_hz`, `aprs_dmr_dst`, `aprs_i
- 64 bytes each) gives the SSID, path, symbol, comment and ambiguity when present; its fixed position and frequency
- encodings are unknown and not used. Of these the radio takes the comment, the path and the SSID.
+@@ -448,6 +448,12 @@ firmware's codeplug, APRS never set in the CPS) nothing is written or changed an
+ saved.
+ 
  
 +Mute APRS audio is bit 0x80 of `aprs_flags2` (`SETTINGS_APRS2_RX_MUTE`). An earlier fork build stored it in 0x40,
 +which is now `SETTINGS_APRS2_YSF_GPS`. At load, `settings_init` moves 0x40 to 0x80 once in a record without
@@ -351,7 +351,7 @@ index 29a37ef..43b8581 100644
  
  - Codeplug to radio: `aprs_cp_path` holds what was last taken from the record, bits 0-2 the path (`aprs_path_t` + 1)
 diff --git a/docs/spec/channel-modes.md b/docs/spec/channel-modes.md
-index 10e4e79..aaf782b 100644
+index d74d65a..f07c369 100644
 --- a/docs/spec/channel-modes.md
 +++ b/docs/spec/channel-modes.md
 @@ -169,6 +169,12 @@ Ids are only appended and never reused. A kind and a system type that belong tog
@@ -368,20 +368,20 @@ index 10e4e79..aaf782b 100644
  system block and channel tail, its targets' address format, its traffic keys' algorithm ids and its radio-wide
  record. The order of work is in [Adding a mode](../dev/adding-a-mode.md).
 diff --git a/docs/spec/codeplug-settings.md b/docs/spec/codeplug-settings.md
-index 6822ecd..bdd8edc 100644
+index 64726ed..cb92bf7 100644
 --- a/docs/spec/codeplug-settings.md
 +++ b/docs/spec/codeplug-settings.md
-@@ -385,4 +385,4 @@ radio advertises `SPLASH_COLOR`. Full CPS file exports include both records.
+@@ -383,4 +383,4 @@ radio advertises `SPLASH_COLOR`. Full CPS file exports include both records.
  
  ### AUTO receive channel mappings (0x2300 through 0x23FF)
  
 -An optional site record starts with its control frequency in little-endian Hz, followed by up to eight eight-byte entries. An entry contains the receive frequency (u32), grant channel (u16), protocol (1 DMR, 2 P25 FDMA, 3 NXDN) and a zero reserved byte. The radio checks the full control frequency before using a record. Entries never configure transmit parameters.
 +An optional site record starts with its control frequency in little-endian Hz, followed by up to eight eight-byte entries. An entry contains the receive frequency (u32), grant channel (u16), protocol (1 DMR, 2 P25 FDMA, 3 NXDN) and a zero reserved byte. The radio checks the full control frequency before using a record. Entries never configure transmit parameters. The site screen writes an entry as a storage job, like any other codeplug write: with another firmware's codeplug loaded the radio asks first, and a full record reports "Couldn't save the RX mapping". After the write the receiver tunes again and uses the new entry.
 diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
-index bfe9e86..d126599 100644
+index a098f45..5537087 100644
 --- a/tests/host/radioCoreTest.c
 +++ b/tests/host/radioCoreTest.c
-@@ -4704,6 +4704,10 @@ void radio_req_dmr_focus(uint32_t id, bool p)
+@@ -4741,6 +4741,10 @@ void radio_req_dmr_focus(uint32_t id, bool p)
  	req(RREQ_DMR_FOCUS, (int32_t)((id & 0xFFFFFFu) | (p ? 1u << 24 : 0)));
  }
  void radio_req_dmr_privacy(uint8_t type, uint16_t key) { req(RREQ_DMR_PRIVACY, (int32_t)(((uint32_t)type << 16) | key)); }
@@ -392,7 +392,7 @@ index bfe9e86..d126599 100644
  static uint16_t input_long, input_repeat;
  void input_set_timing(uint16_t l, uint16_t r) { input_long = l; input_repeat = r; }
  static bool ptt_blocked;
-@@ -14354,6 +14358,28 @@ static void test_auto_maps(void)
+@@ -14411,6 +14415,28 @@ static void test_auto_maps(void)
  	auto_map_bind(&cache, control);
  	CHECK(auto_map_find(&cache, AUTO_MAP_DMR, 19) == other);
  	CHECK(!auto_map_write(&scratch, 0, AUTO_MAP_DMR, 19, voice));
@@ -421,7 +421,7 @@ index bfe9e86..d126599 100644
  }
  static void test_saved_auto_grant(void)
  {
-@@ -14478,6 +14504,40 @@ static void test_frequency_copy(void)
+@@ -14535,6 +14561,40 @@ static void test_frequency_copy(void)
  	CHECK(!copy_searching && !copy_tones_on && !scan_hw_rx_only && hw.rx_hz == saved && !hw.audio);
  }
  
@@ -462,7 +462,7 @@ index bfe9e86..d126599 100644
  static void test_auto_leaves_unsynchronized_dmr(void)
  {
  	setup_codeplug();
-@@ -15093,6 +15153,7 @@ int main(int argc, char **argv)
+@@ -15150,6 +15210,7 @@ int main(int argc, char **argv)
  #if CONFIG_DMR_TRUNK_TX
  	test_auto_maps();
  	test_saved_auto_grant();
@@ -531,10 +531,10 @@ index 4c45463..a3936d6 100644
  	test_settings_cuts();
  	test_settings_versions();
 diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
-index b3ecda0..ea44c67 100644
+index 8c05207..f09264d 100644
 --- a/tests/host/sim/ui_sim.c
 +++ b/tests/host/sim/ui_sim.c
-@@ -1555,6 +1555,9 @@ static void changed(void)
+@@ -1565,6 +1565,9 @@ static void changed(void)
  	serial++;
  }
  

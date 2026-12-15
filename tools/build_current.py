@@ -28,7 +28,7 @@ SIGNAL_MODULES = {'monitor-scan': 'MONITOR_SCAN', 'cw': 'CW'}
 OPTIONAL_MODULES = {
 	'aprs': 'APRS', 'dstar': 'DSTAR', 'm17': 'M17', 'mdc1200': 'MDC1200',
 	'nxdn': 'NXDN', 'p25': 'P25', 'rssi-graph': 'RSSI_GRAPH', 'ysf': 'YSF',
-	**SIGNAL_MODULES,
+	**SIGNAL_MODULES, 'satellite': 'SATELLITE_TLE',
 }
 EXPERIMENTAL_MODULES = {'monitor-scan': 'MONITOR_SCAN', 'cw': 'CW', 'satellite': 'SATELLITE_TLE'}
 # UI catalogs that have a CONFIG_LANG_<CODE> switch. English is always built in and needs no switch.
@@ -643,26 +643,27 @@ def main():
 			run('git', 'apply', '--binary', PATCH_DIR / patch, cwd=tree)
 	if 'units' in extra:
 		run('git', 'apply', '--binary', '-C1', PATCH_DIR / 'units-setting.patch', cwd=tree)
+	run('git', 'apply', '--binary', PATCH_DIR / 'radio-issues-dec14.patch', cwd=tree)
 	run('git', 'apply', '--binary', '-C1', PATCH_DIR / 'factory-centered-scroll-ci.patch', cwd=tree)
+	# P1 / P2 on Home step past the last zone to the VFO, the GPS pages and the APRS stations heard
+	run('git', 'apply', '--binary', PATCH_DIR / 'fast-keys-home.patch', cwd=tree)
+	# APRS: the beacon symbol and comment set on the radio
+	run('git', 'apply', '--binary', PATCH_DIR / 'aprs-symbol-comment.patch', cwd=tree)
+	run('git', 'apply', '--binary', PATCH_DIR / 'my-radio-digital-identity.patch', cwd=tree)
 	# --- This fork's patches, after upstream's ---
 	# Visual styles Classic Refined and Cards: the Factory Classic layout on panels with a badge per mode
 	run('git', 'apply', '--binary', PATCH_DIR / 'panel-styles.patch', cwd=tree)
-	# P1 / P2 on Home step past the last zone to the VFO
-	run('git', 'apply', '--binary', PATCH_DIR / 'p1p2-vfo-stop.patch', cwd=tree)
 	# DM-32UV display (upstream PR #212 by HenriVSL): LCD bus wait on the cycle counter with the palette lookup inside
 	# it, transfer timing in the debug link and diagnostics, CHIP_REG chip 1 to try a shorter wait on the radio
 	run('git', 'apply', '--binary', PATCH_DIR / 'dm32-lcd-bus-timing.patch', cwd=tree)
 	# Gap 0: plain stores, no cycle counter read per byte (about half the transfer time at gap 0 with it)
 	run('git', 'apply', '--binary', PATCH_DIR / 'dm32-lcd-fast-path.patch', cwd=tree)
-	# P1 / P2 on Home: past the VFO, the GPS pages and the APRS stations heard while they are in use
-	run('git', 'apply', '--binary', PATCH_DIR / 'p1p2-gps-aprs-stops.patch', cwd=tree)
 	# Code review of the Dec 7 sync: Mute packets moved off the YSF position bit, AUTO keeps the receiver through alerts
 	# and resumes after a retune, its mappings saved as a storage job, the detected mode on Home for an AUTO memory,
 	# the channel editor's RX only restored past AUTO
 	run('git', 'apply', '--binary', PATCH_DIR / 'review-fixes-dec07.patch', cwd=tree)
-	# APRS: the beacon's symbol (a list of common ones) and comment set on the radio; the comment is the codeplug APRS
-	# record 1's, as the path and the SSID, so the CPS reads and edits the same one
-	run('git', 'apply', '--binary', PATCH_DIR / 'aprs-symbol-comment.patch', cwd=tree)
+	# Start-up and modem task stacks, 64 bytes each: the fork's patches take them just past what stack-check allows
+	run('git', 'apply', '--binary', PATCH_DIR / 'task-stacks.patch', cwd=tree)
 	run('python3', tree / 'tools/i18n.py', '--sync', cwd=tree)
 	# Pack the final generated UI assets, without dropping languages or visual styles.
 	run('python3', ROOT / 'tools/pack_ui_assets.py', tree, cwd=tree)
@@ -709,6 +710,10 @@ def main():
 		if not 0 <= args.lcd_gap_ns <= 100000:
 			raise SystemExit('--lcd-gap-ns: 0 to 100000')
 		options['DM32_LCD_GAP_NS'] = str(args.lcd_gap_ns)
+	# The published Full image has a satellite store. Keep the dedicated
+	# --with satellite preset and custom/Phase 2 configurations independent.
+	if preset == 'full':
+		options['SATELLITE_TLE'] = 'y'
 	for feature in sorted(caller):
 		options[feature.upper().replace('-', '_')] = 'y'
 	if 'units' in extra:
@@ -717,10 +722,7 @@ def main():
 		options['DMR_NETWORKS'] = 'y'
 	if 'repeaters' in extra:
 		options['REPEATER_LIST'] = 'y'
-	# Fork: LTO off unless --lto (boards/dm32/config.mk turns it on). With the fork's patches LTO inlines enough to take
-	# tasks past their stacks (stack-check fails: startup, radio, ui and the RF task); without it every task fits, the
-	# image at 99% of the flash
-	lto_options = ('LTO=1',) if args.lto else ('LTO=0',)
+	lto_options = ('LTO=1',) if args.lto or args.variant == 'full' else ()
 	run('make', '-j%d' % args.jobs, 'BOARD=dm32', 'CROSS=' + args.cross, 'GITVERSION=' + version,
 	    'GITDIRTY=', 'RFOUNDRY_GIT_TIME=' + git_time, 'RFOUNDRY_PRESET=' + preset, *variant, *bench_options, *lto_options,
 	    *(f'CONFIG_{name}={value}' for name, value in options.items()), *dstar_options, *p25_phase2_options, 'all', 'stack-check', cwd=tree)

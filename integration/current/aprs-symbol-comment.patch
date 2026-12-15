@@ -75,10 +75,10 @@ index 5f834a9..3163dea 100644
  // case, without an SSID (ours comes from the configuration). Reads storage: outside the lock
  void aprs_ax25_identity(void)
 diff --git a/core/codeplug/codeplug.c b/core/codeplug/codeplug.c
-index 2244d06..293160a 100644
+index 23ba492..b479e90 100644
 --- a/core/codeplug/codeplug.c
 +++ b/core/codeplug/codeplug.c
-@@ -1716,6 +1716,28 @@ bool codeplug_set_aprs_ssid(uint8_t n, uint8_t ssid)
+@@ -1747,6 +1747,28 @@ bool codeplug_set_aprs_ssid(uint8_t n, uint8_t ssid)
  	storage_unlock();
  	return ok;
  }
@@ -108,10 +108,10 @@ index 2244d06..293160a 100644
  
  bool codeplug_set_radio_name(const char *name)
 diff --git a/core/codeplug/codeplug.h b/core/codeplug/codeplug.h
-index 1282e29..e9b90bc 100644
+index 2d33758..4e7eb96 100644
 --- a/core/codeplug/codeplug.h
 +++ b/core/codeplug/codeplug.h
-@@ -246,6 +246,8 @@ bool codeplug_aprs(uint8_t n, codeplug_aprs_t *out);
+@@ -248,6 +248,8 @@ bool codeplug_aprs(uint8_t n, codeplug_aprs_t *out);
  bool codeplug_set_aprs_path(uint8_t n, const char *path1, const char *path2);
  // Rewrite configuration n's SSID (0-15), the same way
  bool codeplug_set_aprs_ssid(uint8_t n, uint8_t ssid);
@@ -121,10 +121,10 @@ index 1282e29..e9b90bc 100644
  
  // Re-read everything after the image was written underneath (the CPS); bumps the serial
 diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
-index c009a8e..a6f3c4f 100644
+index f116c16..649e609 100644
 --- a/core/ui/lang/es.po
 +++ b/core/ui/lang/es.po
-@@ -912,6 +912,91 @@ msgctxt "APRS_VALUE_REGION_BRAZIL"
+@@ -919,6 +919,91 @@ msgctxt "APRS_VALUE_REGION_BRAZIL"
  msgid "Brazil"
  msgstr "Brasil"
  
@@ -216,7 +216,7 @@ index c009a8e..a6f3c4f 100644
  #: core/ui/ui_aprs.c
  msgctxt "APRS_WHY_NO_CALLSIGN"
  msgid "Set your callsign (the radio name) in qdmr."
-@@ -1052,6 +1137,16 @@ msgctxt "APRS_LABEL_DMR_DST"
+@@ -1059,6 +1144,16 @@ msgctxt "APRS_LABEL_DMR_DST"
  msgid "DMR destination"
  msgstr "Destino DMR"
  
@@ -233,7 +233,7 @@ index c009a8e..a6f3c4f 100644
  #: core/ui/ui_aprs.c
  msgctxt "APRS_LABEL_NMEA_ON_USB"
  msgid "NMEA on USB"
-@@ -1097,6 +1192,11 @@ msgctxt "APRS_TOAST_BEACONS_OFF"
+@@ -1104,6 +1199,11 @@ msgctxt "APRS_TOAST_BEACONS_OFF"
  msgid "Beacons off"
  msgstr "Balizas off"
  
@@ -245,7 +245,7 @@ index c009a8e..a6f3c4f 100644
  #: core/ui/ui_aprs.c
  msgctxt "APRS_WHY_CANT_RECEIVE"
  msgid "This radio can't receive APRS"
-@@ -1267,11 +1367,6 @@ msgctxt "APRS_LABEL_COURSE"
+@@ -1274,11 +1374,6 @@ msgctxt "APRS_LABEL_COURSE"
  msgid "Course"
  msgstr "Rumbo"
  
@@ -257,7 +257,7 @@ index c009a8e..a6f3c4f 100644
  #: core/ui/ui_aprs.c
  msgctxt "APRS_LABEL_PACKETS"
  msgid "Packets"
-@@ -2292,11 +2387,6 @@ msgctxt "SHARE_ROW_REJECT"
+@@ -2304,11 +2399,6 @@ msgctxt "SHARE_ROW_REJECT"
  msgid "Reject"
  msgstr "Rechazar"
  
@@ -269,7 +269,7 @@ index c009a8e..a6f3c4f 100644
  #: core/ui/ui_menus.c
  msgctxt "SHARE_TOAST_IMPORTING"
  msgid "Importing..."
-@@ -3567,11 +3657,6 @@ msgctxt "MYID_TOAST_SAVED"
+@@ -3589,11 +3679,6 @@ msgctxt "MYID_TOAST_SAVED"
  msgid "DMR ID saved"
  msgstr "ID DMR guardado"
  
@@ -281,7 +281,7 @@ index c009a8e..a6f3c4f 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_TITLE_MY_RADIO"
  msgid "My Radio"
-@@ -6832,6 +6917,11 @@ msgctxt "DIAG_HINT"
+@@ -6949,6 +7034,11 @@ msgctxt "DIAG_HINT"
  msgid "* more  Back"
  msgstr "* más  Atrás"
  
@@ -291,13 +291,13 @@ index c009a8e..a6f3c4f 100644
 +msgstr "Comentario no guardado: sin APRS en el codeplug"
 +
  #: core/ui/ui_svc_storage.c
- msgctxt "STORE_ERR_AUTO_MAP"
- msgid "Couldn't save the RX mapping: map full"
+ msgctxt "STORE_ERR_CODEPLUG_WRITE"
+ msgid "Couldn't write the codeplug: not saved"
 diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
-index 469c13b..d32a888 100644
+index 2a096b9..a4fa031 100644
 --- a/core/ui/lang/fr.po
 +++ b/core/ui/lang/fr.po
-@@ -912,6 +912,91 @@ msgctxt "APRS_VALUE_REGION_BRAZIL"
+@@ -919,6 +919,91 @@ msgctxt "APRS_VALUE_REGION_BRAZIL"
  msgid "Brazil"
  msgstr "Brésil"
  
@@ -389,7 +389,7 @@ index 469c13b..d32a888 100644
  #: core/ui/ui_aprs.c
  msgctxt "APRS_WHY_NO_CALLSIGN"
  msgid "Set your callsign (the radio name) in qdmr."
-@@ -1052,6 +1137,16 @@ msgctxt "APRS_LABEL_DMR_DST"
+@@ -1059,6 +1144,16 @@ msgctxt "APRS_LABEL_DMR_DST"
  msgid "DMR destination"
  msgstr "Destination DMR"
  
@@ -406,7 +406,7 @@ index 469c13b..d32a888 100644
  #: core/ui/ui_aprs.c
  msgctxt "APRS_LABEL_NMEA_ON_USB"
  msgid "NMEA on USB"
-@@ -1097,6 +1192,11 @@ msgctxt "APRS_TOAST_BEACONS_OFF"
+@@ -1104,6 +1199,11 @@ msgctxt "APRS_TOAST_BEACONS_OFF"
  msgid "Beacons off"
  msgstr "Balises désactivées"
  
@@ -418,7 +418,7 @@ index 469c13b..d32a888 100644
  #: core/ui/ui_aprs.c
  msgctxt "APRS_WHY_CANT_RECEIVE"
  msgid "This radio can't receive APRS"
-@@ -1267,11 +1367,6 @@ msgctxt "APRS_LABEL_COURSE"
+@@ -1274,11 +1374,6 @@ msgctxt "APRS_LABEL_COURSE"
  msgid "Course"
  msgstr "Source"
  
@@ -430,7 +430,7 @@ index 469c13b..d32a888 100644
  #: core/ui/ui_aprs.c
  msgctxt "APRS_LABEL_PACKETS"
  msgid "Packets"
-@@ -2292,11 +2387,6 @@ msgctxt "SHARE_ROW_REJECT"
+@@ -2304,11 +2399,6 @@ msgctxt "SHARE_ROW_REJECT"
  msgid "Reject"
  msgstr "Rejeter"
  
@@ -442,7 +442,7 @@ index 469c13b..d32a888 100644
  #: core/ui/ui_menus.c
  msgctxt "SHARE_TOAST_IMPORTING"
  msgid "Importing..."
-@@ -3567,11 +3657,6 @@ msgctxt "MYID_TOAST_SAVED"
+@@ -3589,11 +3679,6 @@ msgctxt "MYID_TOAST_SAVED"
  msgid "DMR ID saved"
  msgstr "ID DMR enregistré"
  
@@ -454,7 +454,7 @@ index 469c13b..d32a888 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_TITLE_MY_RADIO"
  msgid "My Radio"
-@@ -6832,6 +6917,11 @@ msgctxt "DIAG_HINT"
+@@ -6949,6 +7034,11 @@ msgctxt "DIAG_HINT"
  msgid "* more  Back"
  msgstr "* plus  Retour"
  
@@ -464,13 +464,13 @@ index 469c13b..d32a888 100644
 +msgstr "Commentaire non enregistré : pas d'APRS dans le codeplug"
 +
  #: core/ui/ui_svc_storage.c
- msgctxt "STORE_ERR_AUTO_MAP"
- msgid "Couldn't save the RX mapping: map full"
+ msgctxt "STORE_ERR_CODEPLUG_WRITE"
+ msgid "Couldn't write the codeplug: not saved"
 diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
-index f34896e..7928ede 100644
+index 944a35d..001750b 100644
 --- a/core/ui/lang/it.po
 +++ b/core/ui/lang/it.po
-@@ -912,6 +912,91 @@ msgctxt "APRS_VALUE_REGION_BRAZIL"
+@@ -919,6 +919,91 @@ msgctxt "APRS_VALUE_REGION_BRAZIL"
  msgid "Brazil"
  msgstr "Brasile"
  
@@ -562,7 +562,7 @@ index f34896e..7928ede 100644
  #: core/ui/ui_aprs.c
  msgctxt "APRS_WHY_NO_CALLSIGN"
  msgid "Set your callsign (the radio name) in qdmr."
-@@ -1052,6 +1137,16 @@ msgctxt "APRS_LABEL_DMR_DST"
+@@ -1059,6 +1144,16 @@ msgctxt "APRS_LABEL_DMR_DST"
  msgid "DMR destination"
  msgstr "Destinazione DMR"
  
@@ -579,7 +579,7 @@ index f34896e..7928ede 100644
  #: core/ui/ui_aprs.c
  msgctxt "APRS_LABEL_NMEA_ON_USB"
  msgid "NMEA on USB"
-@@ -1097,6 +1192,11 @@ msgctxt "APRS_TOAST_BEACONS_OFF"
+@@ -1104,6 +1199,11 @@ msgctxt "APRS_TOAST_BEACONS_OFF"
  msgid "Beacons off"
  msgstr "Beacon off"
  
@@ -591,7 +591,7 @@ index f34896e..7928ede 100644
  #: core/ui/ui_aprs.c
  msgctxt "APRS_WHY_CANT_RECEIVE"
  msgid "This radio can't receive APRS"
-@@ -1267,11 +1367,6 @@ msgctxt "APRS_LABEL_COURSE"
+@@ -1274,11 +1374,6 @@ msgctxt "APRS_LABEL_COURSE"
  msgid "Course"
  msgstr "Rotta"
  
@@ -603,7 +603,7 @@ index f34896e..7928ede 100644
  #: core/ui/ui_aprs.c
  msgctxt "APRS_LABEL_PACKETS"
  msgid "Packets"
-@@ -2292,11 +2387,6 @@ msgctxt "SHARE_ROW_REJECT"
+@@ -2304,11 +2399,6 @@ msgctxt "SHARE_ROW_REJECT"
  msgid "Reject"
  msgstr "Rifiuta"
  
@@ -615,7 +615,7 @@ index f34896e..7928ede 100644
  #: core/ui/ui_menus.c
  msgctxt "SHARE_TOAST_IMPORTING"
  msgid "Importing..."
-@@ -3567,11 +3657,6 @@ msgctxt "MYID_TOAST_SAVED"
+@@ -3589,11 +3679,6 @@ msgctxt "MYID_TOAST_SAVED"
  msgid "DMR ID saved"
  msgstr "ID DMR salvato"
  
@@ -627,7 +627,7 @@ index f34896e..7928ede 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_TITLE_MY_RADIO"
  msgid "My Radio"
-@@ -6832,6 +6917,11 @@ msgctxt "DIAG_HINT"
+@@ -6949,6 +7034,11 @@ msgctxt "DIAG_HINT"
  msgid "* more  Back"
  msgstr "* altro  Indietro"
  
@@ -637,13 +637,13 @@ index f34896e..7928ede 100644
 +msgstr "Commento non salvato: nessun APRS nel codeplug"
 +
  #: core/ui/ui_svc_storage.c
- msgctxt "STORE_ERR_AUTO_MAP"
- msgid "Couldn't save the RX mapping: map full"
+ msgctxt "STORE_ERR_CODEPLUG_WRITE"
+ msgid "Couldn't write the codeplug: not saved"
 diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
-index f61b32a..a2c8ba9 100644
+index 4da1bc0..ef7b541 100644
 --- a/core/ui/lang/zh.po
 +++ b/core/ui/lang/zh.po
-@@ -914,6 +914,91 @@ msgctxt "APRS_VALUE_REGION_BRAZIL"
+@@ -921,6 +921,91 @@ msgctxt "APRS_VALUE_REGION_BRAZIL"
  msgid "Brazil"
  msgstr "巴西"
  
@@ -735,7 +735,7 @@ index f61b32a..a2c8ba9 100644
  #: core/ui/ui_aprs.c
  msgctxt "APRS_WHY_NO_CALLSIGN"
  msgid "Set your callsign (the radio name) in qdmr."
-@@ -1054,6 +1139,16 @@ msgctxt "APRS_LABEL_DMR_DST"
+@@ -1061,6 +1146,16 @@ msgctxt "APRS_LABEL_DMR_DST"
  msgid "DMR destination"
  msgstr "DMR 目标"
  
@@ -752,7 +752,7 @@ index f61b32a..a2c8ba9 100644
  #: core/ui/ui_aprs.c
  msgctxt "APRS_LABEL_NMEA_ON_USB"
  msgid "NMEA on USB"
-@@ -1099,6 +1194,11 @@ msgctxt "APRS_TOAST_BEACONS_OFF"
+@@ -1106,6 +1201,11 @@ msgctxt "APRS_TOAST_BEACONS_OFF"
  msgid "Beacons off"
  msgstr "信标关"
  
@@ -764,7 +764,7 @@ index f61b32a..a2c8ba9 100644
  #: core/ui/ui_aprs.c
  msgctxt "APRS_WHY_CANT_RECEIVE"
  msgid "This radio can't receive APRS"
-@@ -1269,11 +1369,6 @@ msgctxt "APRS_LABEL_COURSE"
+@@ -1276,11 +1376,6 @@ msgctxt "APRS_LABEL_COURSE"
  msgid "Course"
  msgstr "移动方位"
  
@@ -776,7 +776,7 @@ index f61b32a..a2c8ba9 100644
  #: core/ui/ui_aprs.c
  msgctxt "APRS_LABEL_PACKETS"
  msgid "Packets"
-@@ -2294,11 +2389,6 @@ msgctxt "SHARE_ROW_REJECT"
+@@ -2306,11 +2401,6 @@ msgctxt "SHARE_ROW_REJECT"
  msgid "Reject"
  msgstr "拒绝"
  
@@ -788,7 +788,7 @@ index f61b32a..a2c8ba9 100644
  #: core/ui/ui_menus.c
  msgctxt "SHARE_TOAST_IMPORTING"
  msgid "Importing..."
-@@ -3569,11 +3659,6 @@ msgctxt "MYID_TOAST_SAVED"
+@@ -3591,11 +3681,6 @@ msgctxt "MYID_TOAST_SAVED"
  msgid "DMR ID saved"
  msgstr "DMR ID 已保存"
  
@@ -800,7 +800,7 @@ index f61b32a..a2c8ba9 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_TITLE_MY_RADIO"
  msgid "My Radio"
-@@ -6834,6 +6919,11 @@ msgctxt "DIAG_HINT"
+@@ -6951,6 +7036,11 @@ msgctxt "DIAG_HINT"
  msgid "* more  Back"
  msgstr "* 更多  返回"
  
@@ -810,8 +810,8 @@ index f61b32a..a2c8ba9 100644
 +msgstr ""
 +
  #: core/ui/ui_svc_storage.c
- msgctxt "STORE_ERR_AUTO_MAP"
- msgid "Couldn't save the RX mapping: map full"
+ msgctxt "STORE_ERR_CODEPLUG_WRITE"
+ msgid "Couldn't write the codeplug: not saved"
 diff --git a/core/ui/ui_aprs.c b/core/ui/ui_aprs.c
 index 38dfc82..3498512 100644
 --- a/core/ui/ui_aprs.c
@@ -970,10 +970,10 @@ index 38dfc82..3498512 100644
  #if CONFIG_APRS_RX
  		if (hold) {
 diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
-index 50db691..0f732cc 100644
+index 71666ea..a0dfea6 100644
 --- a/core/ui/ui_menus.c
 +++ b/core/ui/ui_menus.c
-@@ -2246,9 +2246,14 @@ static char *text_target;
+@@ -2255,9 +2255,14 @@ static char *text_target;
  static void (*text_done)(void);		// called once the text is kept (NULL: none)
  static uint8_t text_max;
  #if CONFIG_DSTAR
@@ -1056,7 +1056,7 @@ index 79ab385..f337f54 100644
  
  #endif
 diff --git a/docs/spec/aprs.md b/docs/spec/aprs.md
-index 43b8581..fbf8fb9 100644
+index 29a37ef..966cd6e 100644
 --- a/docs/spec/aprs.md
 +++ b/docs/spec/aprs.md
 @@ -391,13 +391,17 @@ position now, Automatic beacons, Frequency (region: N America 144.390, Europe 14
@@ -1097,10 +1097,10 @@ index 43b8581..fbf8fb9 100644
  debug link (`rfoundry_debug.py aprs set`) and later by qdmr through the native codeplug.
  
  ## 11. Settings
-@@ -437,6 +441,13 @@ to APRS-IS), `aprs_region`, `aprs_ssid`, `aprs_freq_hz`, `aprs_dmr_dst`, `aprs_i
+@@ -436,6 +440,13 @@ to APRS-IS), `aprs_region`, `aprs_ssid`, `aprs_freq_hz`, `aprs_dmr_dst`, `aprs_i
+ ([position.md](position.md) 5): APRS never changes them, and its save keeps them. The codeplug's APRS record 1 (EEPROM 0x1588,
  64 bytes each) gives the SSID, path, symbol, comment and ambiguity when present; its fixed position and frequency
  encodings are unknown and not used. Of these the radio takes the comment, the path and the SSID.
- 
 +The comment is one, the codeplug APRS record 1's, as with the path and the SSID: the CPS reads and edits it there, and
 +the Comment row (10) writes it there by a storage job (`ui_svc_aprs_set_comment`, `aprs_set_comment`,
 +`codeplug_set_aprs_comment`); the change made last wins. The radio drops `|`, `~` and characters outside printable
@@ -1108,9 +1108,9 @@ index 43b8581..fbf8fb9 100644
 +firmware's codeplug, APRS never set in the CPS) nothing is written or changed and the UI says the comment wasn't
 +saved.
 +
- Mute APRS audio is bit 0x80 of `aprs_flags2` (`SETTINGS_APRS2_RX_MUTE`). An earlier fork build stored it in 0x40,
- which is now `SETTINGS_APRS2_YSF_GPS`. At load, `settings_init` moves 0x40 to 0x80 once in a record without
- `SETTINGS_CP_APRS2_V2` that has the APRS fields stored (`aprs_stored` 1). `position_cfg_store` sets that marker on
+ 
+ The path and the SSID live in both places, and the one changed last wins, each on its own:
+ 
 diff --git a/docs/user/13-aprs.md b/docs/user/13-aprs.md
 index f82f26c..7a16e33 100644
 --- a/docs/user/13-aprs.md
@@ -1274,10 +1274,10 @@ index 4b04dbe..2298fd0 100644
  }
  #endif
 diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
-index ea2b8d0..eefc7e6 100644
+index bfe9e86..0eaf20e 100644
 --- a/tests/host/radioCoreTest.c
 +++ b/tests/host/radioCoreTest.c
-@@ -922,6 +922,7 @@ void codeplug_radio_name(char out[CODEPLUG_NAME_LEN + 1]) { strcpy(out, cp_radio
+@@ -957,6 +957,7 @@ void codeplug_radio_name(char out[CODEPLUG_NAME_LEN + 1]) { strcpy(out, cp_radio
  bool codeplug_aprs(uint8_t n, codeplug_aprs_t *out) { memset(out, 0, sizeof(*out)); return false; }
  bool codeplug_set_aprs_path(uint8_t n, const char *path1, const char *path2) { return false; }
  bool codeplug_set_aprs_ssid(uint8_t n, uint8_t ssid) { return false; }
@@ -1286,10 +1286,10 @@ index ea2b8d0..eefc7e6 100644
  #if CONFIG_APRS
  // ... and no host link
 diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
-index 36db2dc..304923e 100644
+index 7b49069..266730b 100644
 --- a/tests/host/sim/ui_sim.c
 +++ b/tests/host/sim/ui_sim.c
-@@ -528,6 +528,7 @@ static struct {
+@@ -531,6 +531,7 @@ static struct {
  	bool no_pos;		// "aprs:nopos": no position of our own (no GPS fix, no fixed position)
  	aprs_cfg_t cfg;
  	uint32_t sent;
@@ -1297,7 +1297,7 @@ index 36db2dc..304923e 100644
  } aprs_sim;
  static void aprs_sim_reset(void)
  {
-@@ -537,6 +538,8 @@ static void aprs_sim_reset(void)
+@@ -540,6 +541,8 @@ static void aprs_sim_reset(void)
  	aprs_sim.cfg.ssid = 7;
  	aprs_sim.cfg.path = APRS_PATH_WIDE1_WIDE2;
  	aprs_sim.cfg.level = 50;
@@ -1306,7 +1306,7 @@ index 36db2dc..304923e 100644
  }
  bool ui_svc_aprs_view(aprs_view_t *v)
  {
-@@ -561,6 +564,12 @@ bool ui_svc_aprs_view(aprs_view_t *v)
+@@ -564,6 +567,12 @@ bool ui_svc_aprs_view(aprs_view_t *v)
  }
  void ui_svc_aprs_cfg(aprs_cfg_t *c) { *c = aprs_sim.cfg; }
  void ui_svc_aprs_set_cfg(const aprs_cfg_t *c) { aprs_sim.cfg = *c; }
@@ -1319,7 +1319,7 @@ index 36db2dc..304923e 100644
  bool ui_svc_aprs_send_now(void)
  {
  	if (aprs_sim.off || aprs_sim.no_call)
-@@ -3593,6 +3602,8 @@ static bool check(const char *kv, char *err, size_t len)
+@@ -3638,6 +3647,8 @@ static bool check(const char *kv, char *err, size_t len)
  	else if (strcmp(key, "pos_dmrgps") == 0) snprintf(got, sizeof got, "%d", (int)ui_svc_setting_get(UI_SET_POS_DMR_CALLS));
  	else if (strcmp(key, "aprs_kiss") == 0) snprintf(got, sizeof got, "%u", aprs_sim.cfg.kiss);
  	else if (strcmp(key, "aprs_mute") == 0) snprintf(got, sizeof got, "%u", aprs_sim.cfg.rx_mute);
@@ -1329,10 +1329,10 @@ index 36db2dc..304923e 100644
  	else if (strcmp(key, "roam") == 0) snprintf(got, sizeof got, "%u", view.roam.state);	// RROAM_STATE_*
  	else if (strcmp(key, "roamzone") == 0) snprintf(got, sizeof got, "%u", view.roam.zone_on);
 diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
-index 0dd0602..457b921 100644
+index 35b302f..5e08d82 100644
 --- a/tests/host/uiFlowTest.c
 +++ b/tests/host/uiFlowTest.c
-@@ -1293,6 +1293,21 @@ static const flow_t flows[] = {
+@@ -1345,6 +1345,21 @@ static const flow_t flows[] = {
  	{ "A mute APRS audio", "ok 6 " SIM_TOOLS_APRS " up up up up", "ok",
  	  "focus=Mute_APRS_audio aprs_mute=1", 1, false },
  #endif
