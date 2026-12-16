@@ -44,10 +44,10 @@ index 6720c37d..c319e40b 100644
  void radio_req_vfo_set(uint32_t hz);		// RX frequency; TX keeps a split's offset where it can transmit, else = RX
 diff --git a/core/radio/radio_rds.c b/core/radio/radio_rds.c
 new file mode 100644
-index 00000000..1a55ccb2
+index 00000000..ab0de020
 --- /dev/null
 +++ b/core/radio/radio_rds.c
-@@ -0,0 +1,99 @@
+@@ -0,0 +1,106 @@
 +// SPDX-License-Identifier: MIT
 +// Copyright (c) 2026 The RadioFoundry Authors
 +#include "radio/radio_rds.h"
@@ -67,13 +67,19 @@ index 00000000..1a55ccb2
 +	r->skip_pi = r->pi;
 +	r->skip_ms = now_ms;
 +	r->skip_for_ms = skip_for_ms;
++	r->skip_shown = !r->heard && skip_for_ms == RADIO_RDS_SKIP_MS;
 +	radio_rds_reset(r);
 +	return home_khz;
 +}
 +
 +uint32_t radio_rds_leave(radio_rds_t *r, uint32_t home_khz, uint32_t now_ms)
 +{
-+	return r->khz != 0 ? go_home(r, home_khz, now_ms, RADIO_RDS_SKIP_MS) : 0;
++	if (r->khz == 0) {
++		return 0;
++	}
++	uint32_t khz = go_home(r, home_khz, now_ms, RADIO_RDS_SKIP_MS);
++	r->skip_shown = false;	// the user has seen it
++	return khz;
 +}
 +
 +static uint32_t try_next(radio_rds_t *r, uint32_t home_khz, uint32_t now_ms)
@@ -105,7 +111,7 @@ index 00000000..1a55ccb2
 +			if (there && (alarm || traffic)) {
 +				r->heard = true;
 +				r->start_ms = r->seen_ms = now_ms;
-+			} else if ((in->pi != 0 && !there) ||
++			} else if ((in->pi != 0 && !there && now_ms - r->start_ms >= RADIO_RDS_SETTLE_MS) ||
 +				   now_ms - r->start_ms >= (there ? RADIO_RDS_CONFIRM_MS : RADIO_RDS_FIND_MS)) {
 +				return try_next(r, in->home_khz, now_ms);
 +			}
@@ -130,10 +136,11 @@ index 00000000..1a55ccb2
 +	if (in->mode == RADIO_RDS_OFF || r->alert != RDS_ALERT_NONE || in->pi == 0 || d->on_pi == 0 || d->on_count == 0) {
 +		return 0;
 +	}
-+	if (d->on_pi == r->skip_pi && now_ms - r->skip_ms < r->skip_for_ms) {
++	bool skip = d->on_pi == r->skip_pi && now_ms - r->skip_ms < r->skip_for_ms;
++	if (skip && !r->skip_shown) {
 +		return 0;
 +	}
-+	if (in->mode == RADIO_RDS_NOTIFY || !in->may_switch) {
++	if (skip || in->mode == RADIO_RDS_NOTIFY || !in->may_switch) {
 +		r->alert = RDS_ALERT_OTHER;
 +		r->alert_khz = d->on_khz[0];
 +		return 0;
@@ -149,10 +156,10 @@ index 00000000..1a55ccb2
 +#endif
 diff --git a/core/radio/radio_rds.h b/core/radio/radio_rds.h
 new file mode 100644
-index 00000000..b45799c4
+index 00000000..a5688e19
 --- /dev/null
 +++ b/core/radio/radio_rds.h
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,52 @@
 +// SPDX-License-Identifier: MIT
 +// Copyright (c) 2026 The RadioFoundry Authors
 +// Traffic news and alarms on broadcast FM (docs/spec/airband-and-broadcast.md 4.5): what RDS announces on the station
@@ -168,6 +175,7 @@ index 00000000..b45799c4
 +// How long a frequency has to show the network's PI, then its announcement; the RDS may be lost during one; one may last
 +#define RADIO_RDS_FIND_MS	2500u
 +#define RADIO_RDS_CONFIRM_MS	5000u
++#define RADIO_RDS_SETTLE_MS	1000u	// another station's PI counts only after this: the receiver may still give the last one's
 +#define RADIO_RDS_LOST_MS	8000u
 +#define RADIO_RDS_MAX_MS	600000u
 +// A network just left isn't visited again: after its announcement ended, and after a visit that failed or was cut
@@ -183,6 +191,7 @@ index 00000000..b45799c4
 +	uint32_t start_ms, seen_ms;
 +	uint16_t skip_pi;
 +	uint32_t skip_ms, skip_for_ms;
++	bool skip_shown;	// it wasn't found there: shown, as without going
 +	uint8_t alert;		// RDS_ALERT_*
 +	uint32_t alert_khz;	// where the traffic news is when it isn't at home, else 0
 +} radio_rds_t;
@@ -204,7 +213,7 @@ index 00000000..b45799c4
 +
 +#endif
 diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
-index 1c03763f..7192be5a 100644
+index 1c03763f..1d185a0b 100644
 --- a/core/radio/radio_sm.c
 +++ b/core/radio/radio_sm.c
 @@ -253,6 +253,7 @@ void radio_settings_default(radio_settings_t *s)
@@ -215,7 +224,19 @@ index 1c03763f..7192be5a 100644
  	s->beep_level = 50;
  	s->key_beep = true;
  	s->talk_permit = true;
-@@ -905,6 +906,8 @@ static void outputs(radio_sm_t *sm)
+@@ -532,7 +533,11 @@ bool radio_view_wakes(const radio_view_t *v)
+ 		return true;		// PTT held: the screen says why
+ 	case RS_RX:
+ 		if (v->bcast) {
++#if CONFIG_BCAST_FM
++			return v->rds_alert == RDS_ALERT_ALARM;
++#else
+ 			return false;	// a broadcast program plays on: not something new to look at
++#endif
+ 		}
+ #if CONFIG_DMR
+ 		if (v->ch.mode == RADIO_MODE_DMR) {
+@@ -905,6 +910,8 @@ static void outputs(radio_sm_t *sm)
  #if CONFIG_BCAST_FM
  	bcast = sm->view.bcast;
  	bool bcast_play = bcast && !tx && bcast_listening(sm);
@@ -224,7 +245,7 @@ index 1c03763f..7192be5a 100644
  	if (sm->bcast_on && sm->bcast_audio_out != (int8_t)((open || bcast_play) && bcast)) {
  		sm->bcast_audio_out = (int8_t)((open || bcast_play) && bcast);
  		board.bcast->audio((open || bcast_play) && bcast);
-@@ -1002,6 +1005,9 @@ static void bcast_power(radio_sm_t *sm, bool on)
+@@ -1002,6 +1009,9 @@ static void bcast_power(radio_sm_t *sm, bool on)
  // tuned; view.bcast_fault says it didn't answer. Never in hotspot mode, where the host link owns the radio
  static void bcast_tune(radio_sm_t *sm)
  {
@@ -234,7 +255,7 @@ index 1c03763f..7192be5a 100644
  	bool oirt = sm->view.vfo && (sm->oirt_mask & (1u << sm->view.vfo_index)) &&
  		    radio_oirt_available(&board, sm->view.ch.rx_hz) && sm->view.ch.mode == RADIO_MODE_FM;
  	sm->view.bcast = !sm->view.am && !sm->hotspot && (oirt || radio_bcast_channel(&sm->view.ch));
-@@ -1017,12 +1023,49 @@ static void bcast_tune(radio_sm_t *sm)
+@@ -1017,12 +1027,49 @@ static void bcast_tune(radio_sm_t *sm)
  	sm->view.bcast_fault = !sm->bcast_on || !board.bcast->tune(radio_bcast_khz(sm->view.ch.rx_hz));
  }
  
@@ -286,7 +307,7 @@ index 1c03763f..7192be5a 100644
  	uint8_t rssi = got ? bs.rssi : 0;
  	sm->view.bcast_khz = got ? bs.khz : 0;
  	if (got && !bs.pi && sm->view.rds_pi) {
-@@ -1039,6 +1082,8 @@ static void bcast_status(radio_sm_t *sm, radio_status_t *st)
+@@ -1039,6 +1086,8 @@ static void bcast_status(radio_sm_t *sm, radio_status_t *st)
  			changed(sm);
  		}
  	}
@@ -295,7 +316,7 @@ index 1c03763f..7192be5a 100644
  	st->rssi_dbm = (int16_t)(rssi + RADIO_BCAST_DBUV_DBM);
  	st->noise = radio_bcast_noise(rssi);
  	st->carrier = false;
-@@ -9529,6 +9574,9 @@ static void clamp_settings(radio_settings_t *s)
+@@ -9529,6 +9578,9 @@ static void clamp_settings(radio_settings_t *s)
  	if (s->bcast_step > RADIO_BCAST_STEP_100) {
  		s->bcast_step = RADIO_BCAST_STEP_200_ODD;
  	}
@@ -305,7 +326,7 @@ index 1c03763f..7192be5a 100644
  	if (s->airband_step > RADIO_AIRBAND_STEP_833) {
  		s->airband_step = RADIO_AIRBAND_STEP_25K;
  	}
-@@ -9601,8 +9649,12 @@ static void settings_to_radio(const settings_t *st, radio_settings_t *s)
+@@ -9601,8 +9653,12 @@ static void settings_to_radio(const settings_t *st, radio_settings_t *s)
  		s->dual_delay_ms = (uint16_t)((st->rs_dual_delay - 1u) * 100u);
  		clamp_settings(s);
  	}
@@ -320,7 +341,7 @@ index 1c03763f..7192be5a 100644
  		clamp_settings(s);
  	}
  	if (st->rs_airband_step != 0) {
-@@ -9689,7 +9741,7 @@ static void radio_to_settings(const radio_settings_t *s, uint32_t now_ms)
+@@ -9689,7 +9745,7 @@ static void radio_to_settings(const radio_settings_t *s, uint32_t now_ms)
  	st->rs_backlight_off_s = s->backlight_off_s;
  	st->rs_reply_s = s->reply_s;
  	st->rs_dual_delay = (uint8_t)(s->dual_delay_ms / 100u + 1u);
@@ -329,7 +350,7 @@ index 1c03763f..7192be5a 100644
  	st->rs_airband_step = (uint8_t)(s->airband_step + 1u);
  	settings_set_tones_off(st, s->tones_off);
  	st->rs_stored = 1;
-@@ -11223,7 +11275,7 @@ static void monitor_tick(radio_sm_t *sm, uint32_t now_ms)
+@@ -11223,7 +11279,7 @@ static void monitor_tick(radio_sm_t *sm, uint32_t now_ms)
  	radio_status_t st = { 0 };
  #if CONFIG_BCAST_FM
  	if (sm->view.bcast) {
@@ -338,7 +359,7 @@ index 1c03763f..7192be5a 100644
  		if (!sm->view.bcast_fault && sm->view.bcast_khz == 0 &&
  		    now_ms - sm->monitor_probe_ms < RADIO_BCAST_SCAN_TUNE_MS)
  			return;
-@@ -11937,6 +11989,13 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
+@@ -11937,6 +11993,13 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
  		if (!busy)
  			bcast_key_toggle(sm, now_ms);
  		break;
@@ -352,7 +373,7 @@ index 1c03763f..7192be5a 100644
  #endif
  	case RREQ_VFO_SET:
  		if (busy || !VFO_AVAILABLE || req->arg <= 0 || !board_in_band((uint32_t)req->arg, false)) {
-@@ -13130,7 +13189,7 @@ void radio_sm_poll(radio_sm_t *sm, uint32_t now_ms)
+@@ -13130,7 +13193,7 @@ void radio_sm_poll(radio_sm_t *sm, uint32_t now_ms)
  #endif
  #if CONFIG_BCAST_FM
  	if (sm->view.bcast && own_rx)
@@ -603,7 +624,7 @@ index 372eb375..c5ed5064 100644
  msgctxt "HOME_AM_UNAVAILABLE"
  msgid "AM unavailable"
 diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
-index 7d215ffc..27ce9e4a 100644
+index 7d215ffc..93525842 100644
 --- a/core/ui/ui_app.c
 +++ b/core/ui/ui_app.c
 @@ -1512,6 +1512,10 @@ bool ui_home_key(const input_event_t *ev)
@@ -617,6 +638,22 @@ index 7d215ffc..27ce9e4a 100644
  		} else if (ui_st.scanning) {
  			ui_svc_scan(false);
  			ui_st.scanning = false;
+@@ -3544,6 +3548,15 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
+ #endif
+ 	now = now_ms;
+ 	ui_st.now_ms = now_ms;
++#if CONFIG_BCAST_FM
++	// Traffic news or an alarm in RDS starts: the screen says which. An alarm keeps it lit (radio_view_wakes)
++	static uint8_t rds_seen;
++	if (v->rds_alert != rds_seen) {
++		if (v->rds_alert != RDS_ALERT_NONE && !soft_off)
++			wake_req = true;
++		rds_seen = v->rds_alert;
++	}
++#endif
+ #if CONFIG_RSSI_GRAPH
+ 	if (ui_app_rssi_graph_open())
+ 		ui_rssi_tick(v, now_ms);
 diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
 index 24522a3d..11426554 100644
 --- a/core/ui/ui_menus.c
@@ -654,10 +691,38 @@ index 24522a3d..11426554 100644
  #if CONFIG_AM_RX
  	if (s->type != ST_ACTION && s->id == UI_SET_AIRBAND_STEP)
 diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
-index ee69af6f..17107e65 100644
+index 40d22783..4a24e97a 100644
 --- a/core/ui/ui_screens.c
 +++ b/core/ui/ui_screens.c
-@@ -3657,13 +3657,34 @@ static void draw_activity(const radio_view_t *v, const ui_state_t *s)
+@@ -3623,6 +3623,27 @@ static bool draw_dstar_message(const radio_view_t *v, const font_t *f, int y, bo
+ }
+ #endif
+ 
++#if CONFIG_BCAST_FM
++// A page of RadioText into out: up to chars characters, whole words unless one is longer. Where the next one starts
++static const char *rds_page(const char *p, unsigned chars, char *out)
++{
++	unsigned n = 0, cut = 0;
++	while (n < chars && p[n]) {
++		if (p[n] == ' ')
++			cut = n;
++		n++;
++	}
++	if (p[n] && p[n] != ' ' && cut)
++		n = cut;
++	memcpy(out, p, n);
++	out[n] = 0;
++	p += n;
++	while (*p == ' ')
++		p++;
++	return p;
++}
++#endif
++
+ static void draw_activity(const radio_view_t *v, const ui_state_t *s)
+ {
+ 	const ui_layout_t *L = &ui_layout;
+@@ -3638,20 +3659,44 @@ static void draw_activity(const radio_view_t *v, const ui_state_t *s)
  	sb_init(&b, buf, sizeof buf);
  
  #if CONFIG_BCAST_FM
@@ -698,6 +763,19 @@ index ee69af6f..17107e65 100644
  		if (v->rds_text[0] && L->activity_h >= 2 * sm->h) {
  			unsigned chars = (unsigned)(w / sm->w);
  			if (chars > sizeof fit - 1) chars = sizeof fit - 1;
+ 			if (chars) {
+-				unsigned pages = (unsigned)(strlen(v->rds_text) + chars - 1) / chars;
+-				unsigned off = (s->now_ms / 3000u % pages) * chars;
+-				gfx_text_fit(sm, v->rds_text + off, w, fit, sizeof fit);
++				unsigned pages = 0;
++				for (const char *p = v->rds_text; *p; pages++)
++					p = rds_page(p, chars, fit);
++				const char *p = v->rds_text;
++				for (unsigned i = pages ? s->now_ms / 3000u % pages + 1u : 0; i; i--)
++					p = rds_page(p, chars, fit);
+ 				gfx_text(sm, 0, y + sm->h, fit, ui_col.dim);
+ 			}
+ 		}
 diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
 index 88d98551..64d4955b 100644
 --- a/core/ui/ui_svc.h
@@ -747,10 +825,10 @@ index ffb91ab0..832b2153 100644
  #if CONFIG_DMR_ROAMING
  	case UI_SET_ROAM_SURVEY:
 diff --git a/docs/spec/airband-and-broadcast.md b/docs/spec/airband-and-broadcast.md
-index de15edbf..02a7f455 100644
+index de15edbf..25806bc7 100644
 --- a/docs/spec/airband-and-broadcast.md
 +++ b/docs/spec/airband-and-broadcast.md
-@@ -154,7 +154,34 @@ A broadcast VFO band scan follows the configured grid, including the wrap at the
+@@ -154,7 +154,42 @@ A broadcast VFO band scan follows the configured grid, including the wrap at the
  for the tuner to report that it has reached each frequency. The scan compares that frequency's RSSI against the
  squelch threshold on the first valid reading. Where the radio also receives the air band, the scan stays below it.
  
@@ -759,6 +837,12 @@ index de15edbf..02a7f455 100644
 +
 +The driver reads these from RDS (IEC 62106-2). Blocks 3 and 4 have no error flag on this chip, so a state is believed
 +only when it is repeated, and the same group read twice within its 87.6 ms counts once.
++
++The chip also passes damaged groups as good ones, so the station's PI is believed after 3 groups in a row and a group
++with another PI is dropped: it doesn't clear what is known. A group that changes while it is read, or whose block 2
++needed more than two bits repaired, is dropped too. After 30 groups in a row without the station's PI the chip's RDS
++decoder is switched off and on, since it can lock on wrongly in the noise before a station. `rda5807m_t.rds_diag`
++counts all this for the bench.
 +
 +| Field | Group | Believed after | Use |
 +|---|---|---|---|
@@ -778,15 +862,17 @@ index de15edbf..02a7f455 100644
 +
 +A visit only moves the broadcast receiver: the channel or the VFO, and what Home shows as its frequency, stay. The
 +speaker is silent until the network's PI is heard (2.5 s a frequency) and its announcement with it (5 s); if none has
-+them the receiver goes home and that network is left alone for 10 minutes. It goes home when the announcement ends,
++them the receiver goes home and for 10 minutes that network's news is only shown. The chip keeps the last station's
++group after a tune, so that group is ignored until another comes. It goes home when the announcement ends,
 +after 8 s without its RDS, after 10 minutes, with Back, or when a scan starts. Tuning anywhere ends it too. These
-+functions work only while a broadcast station plays.
++functions work only while a broadcast station plays. The screen lights when a notice starts and stays lit
++during an alarm.
 +
 +### 4.6 Board glue
  
  The HR_C7000 boards share one composition, `platform/hrc7000/bcast_hrc.c` (`hrc_bcast_init`): the RDA5807M driver on
  a bit-banged I2C bus (open-drain SDA) on the board's two pins, an optional enable pin and level, and the board's
-@@ -179,6 +206,7 @@ The board must also set the capability bits; without them the code does nothing
+@@ -179,6 +214,7 @@ The board must also set the capability bits; without them the code does nothing
  | Test | Covers |
  |---|---|
  | `tests/host/radioListenBandsTest.c` | AM and broadcast channels and VFO (manual AM in the RX-only bands), TX refusal, squelch, the steps (the air band step setting), a dead receiver |
@@ -808,7 +894,7 @@ index b4da4ca6..63566844 100644
  | zone journal | Page 1, appended for the zone editor: `zone_jrn_kind` (0 none, 1 add, 2 delete), `zone_jrn_index` (the index added at or deleted from), `zone_jrn_count` (the stored zone count before it, 0 with only the built-in zone). Written before a zone write that moves zone indexes and cleared in the record that moves `zone_index` and `roam_zones` to match; set at power on, the change is finished from the zone list (`zone_edit_settle`, [ui.md](ui.md) 2.2). 0 (no page 1, an older record) = none |
  | language | Page 1, after the zone journal (was reserved): `lang`, the UI's language as its two ISO 639-1 letters (`es`), English `en`; both 0 = never picked, which reads as the build's default language (`CONFIG_LANG_DEFAULT_<CODE>`, else English). A language this image wasn't built with reads as English ([ui.md](ui.md) 4) |
 diff --git a/docs/user/07-channels-zones-vfo.md b/docs/user/07-channels-zones-vfo.md
-index fdc09dd6..33fb26af 100644
+index fdc09dd6..feec7ff4 100644
 --- a/docs/user/07-channels-zones-vfo.md
 +++ b/docs/user/07-channels-zones-vfo.md
 @@ -516,6 +516,14 @@ Either way you can type any frequency, 90.2 for example. In the air band **Auto*
@@ -817,7 +903,7 @@ index fdc09dd6..33fb26af 100644
  
 +While you listen to a station, Home shows its name and text from RDS, and what else it offers: **TP** traffic news, **EON**
 +news about the broadcaster's other stations, **TMC** data for navigation devices, which the radio doesn't read. When traffic news or an alarm
-+starts, the radio sounds a tone and shows it. With **Settings > Talk & listen > RDS alerts** on **Go and
++starts, the radio sounds a tone, lights the screen and shows it. With **Settings > Talk & listen > RDS alerts** on **Go and
 +return** it also goes to the broadcaster's other station when the news is there, and comes back when it ends. **Back**
 +returns sooner, and so does tuning. The screen keeps showing your own frequency, with the other one beside the notice.
 +Not every station sends these signals, and they are only heard while a station plays. Don't rely on the radio for
@@ -839,10 +925,46 @@ index 1958c7cd..fc5731ae 100644
  | Show talker alias | On, Off | On | Show received talker aliases (names) under the caller's ID | Works |
  | Dual watch talk back | On, Off | Off | Off: a call on the other channel never moves **PTT**. On: when a call ends on the other channel, that channel becomes the selected one for 10 s (restarting with each reply and call there), so **PTT** answers there ([Dual watch](12-scan.md#talk-back)) | Works |
 diff --git a/drivers/bcast/rda5807m/rda5807m.c b/drivers/bcast/rda5807m/rda5807m.c
-index bb969d5f..e388dff7 100644
+index bb969d5f..3f787492 100644
 --- a/drivers/bcast/rda5807m/rda5807m.c
 +++ b/drivers/bcast/rda5807m/rda5807m.c
-@@ -139,12 +139,150 @@ bool rda5807m_mute(rda5807m_t *dev, bool mute)
+@@ -86,6 +86,17 @@ bool rda5807m_power(rda5807m_t *dev, bool on, uint32_t khz)
+ 	return ok && rda5807m_tune(dev, khz);
+ }
+ 
++// The station changes: nothing known of the new one. The chip's group registers keep the old one's last group
++static void rds_forget(rda5807m_t *dev)
++{
++	uint16_t last[4];
++	bool any = dev->rds.pi != 0 || dev->rds.stale;
++	memcpy(last, dev->rds.last, sizeof last);
++	memset(&dev->rds, 0, sizeof dev->rds);
++	memcpy(dev->rds.last, last, sizeof last);
++	dev->rds.stale = any;
++}
++
+ bool rda5807m_tune(rda5807m_t *dev, uint32_t khz)
+ {
+ 	uint8_t band;
+@@ -97,7 +108,7 @@ bool rda5807m_tune(rda5807m_t *dev, uint32_t khz)
+ 		dev->r02 &= (uint16_t)~RDA5807M_SEEK;	// a tune ends a seek still running
+ 		wr(dev, RDA5807M_REG_CTRL, dev->r02);
+ 	}
+-	memset(&dev->rds, 0, sizeof dev->rds);
++	rds_forget(dev);
+ 	dev->band = band;
+ 	dev->r03 = (uint16_t)(((uint16_t)chan << RDA5807M_CHAN_SHIFT) | ((uint16_t)band << RDA5807M_BAND_SHIFT) |
+ 		RDA5807M_SPACE_50K);
+@@ -112,7 +123,7 @@ bool rda5807m_seek(rda5807m_t *dev, bool up)
+ 	if (!dev->on) {
+ 		return false;
+ 	}
+-	memset(&dev->rds, 0, sizeof dev->rds);
++	rds_forget(dev);
+ 	dev->r02 &= (uint16_t)~(RDA5807M_SEEKUP | RDA5807M_SKMODE);	// wrap at the band edge: one round
+ 	dev->r02 |= RDA5807M_SEEK | (up ? RDA5807M_SEEKUP : 0u);
+ 	return wr(dev, RDA5807M_REG_CTRL, dev->r02);
+@@ -139,12 +150,159 @@ bool rda5807m_mute(rda5807m_t *dev, bool mute)
  
  // IEC 62106 groups 0A/0B and 2A/2B. Keep broadcast control bytes out of
  // the UI, including its in-band formatting commands. CR terminates RadioText.
@@ -991,23 +1113,55 @@ index bb969d5f..e388dff7 100644
 +	}
 +}
 +
++// The chip's RDS decoder can lock on the noise before a station or on the wrong bit, and stay there
++static void rds_restart(rda5807m_t *dev)
++{
++	dev->rds_diag.restarts++;
++	dev->rds.lost = 0;
++	wr(dev, RDA5807M_REG_CTRL, (uint16_t)(dev->r02 & ~RDA5807M_RDS_EN));
++	wr(dev, RDA5807M_REG_CTRL, dev->r02);
++}
++
 +static void rds_group(rda5807m_t *dev, uint32_t khz)
  {
  	uint16_t g[4];
  	for (uint8_t i = 0; i < 4; i++)
-@@ -152,11 +290,19 @@ static void rds_group(rda5807m_t *dev)
+@@ -152,11 +310,42 @@ static void rds_group(rda5807m_t *dev)
  			return;
  	if (!g[0])
  		return;
 +	// A group lasts 87.6 ms and is read every 25: the same one again too soon isn't a repetition
-+	if (dev->rds.age < RDA5807M_GROUP_READS && memcmp(g, dev->rds.last, sizeof g) == 0)
++	if ((dev->rds.stale || dev->rds.age < RDA5807M_GROUP_READS) && memcmp(g, dev->rds.last, sizeof g) == 0)
 +		return;
- 	if (g[0] != dev->rds.pi) {
- 		memset(&dev->rds, 0, sizeof dev->rds);
- 		dev->rds.pi = g[0];
- 	}
++	dev->rds.stale = false;
++	// Read while the next group arrived: half of each
++	uint16_t again;
++	if (!dev->bus->read(dev->bus->ctx, 0x0Du, &again) || again != g[1]) {
++		dev->rds_diag.torn++;
++		return;
++	}
 +	memcpy(dev->rds.last, g, sizeof g);
 +	dev->rds.age = 0;
++	// The chip passes damaged groups as good ones. Another PI is a damaged one, not another station, until it repeats:
++	// the station changes only with the frequency, or where two share one
+ 	if (g[0] != dev->rds.pi) {
++		dev->rds_diag.other_pi++;
++		if (g[0] != dev->rds.new_pi) {
++			dev->rds.new_pi = g[0];
++			dev->rds.new_count = 0;
++		}
++		if (++dev->rds.new_count < RDA5807M_PI_SURE) {
++			if (++dev->rds.lost >= RDA5807M_RDS_LOST) {
++				rds_restart(dev);
++			}
++			return;
++		}
+ 		memset(&dev->rds, 0, sizeof dev->rds);
+ 		dev->rds.pi = g[0];
++		memcpy(dev->rds.last, g, sizeof g);
+ 	}
++	dev->rds.new_count = dev->rds.lost = 0;
++	dev->rds_diag.good++;
 +	announce_group(dev, g);
  	unsigned type = g[1] >> 12;
 +	if (type == 14)
@@ -1015,7 +1169,7 @@ index bb969d5f..e388dff7 100644
  	if (type == 0) {
  		unsigned seg = g[1] & 3u;
  		dev->rds.ps[2 * seg] = display_char((uint8_t)(g[3] >> 8));
-@@ -192,11 +338,13 @@ bool rda5807m_status(rda5807m_t *dev, rda5807m_status_t *st)
+@@ -192,11 +381,18 @@ bool rda5807m_status(rda5807m_t *dev, rda5807m_status_t *st)
  	st->khz = rda5807m_khz(dev->band, (uint16_t)(a & RDA5807M_READCHAN_MASK));
  	st->done = (a & RDA5807M_STC) != 0;
  	st->seek_failed = (a & RDA5807M_SF) != 0;
@@ -1023,15 +1177,22 @@ index bb969d5f..e388dff7 100644
 +		dev->rds.age++;
  	// RDA5807M v1.1, 0x0A/0x0B. Ignore block E and uncorrectable A or B.
  	// An RDS read failure must never interrupt FM audio.
- 	if (st->done && !st->seek_failed && (a & RDA5807M_RDS_READY) && !(a & 0x0800u) &&
- 	    !(b & 0x10u) && (b & 12u) != 12u && (b & 3u) != 3u)
+-	if (st->done && !st->seek_failed && (a & RDA5807M_RDS_READY) && !(a & 0x0800u) &&
+-	    !(b & 0x10u) && (b & 12u) != 12u && (b & 3u) != 3u)
 -		rds_group(dev);
-+		rds_group(dev, st->khz);
++	dev->rds_diag.status = a;
++	dev->rds_diag.rssi = b;
++	if (st->done && !st->seek_failed && (a & RDA5807M_RDS_READY) && !(a & 0x0800u) && !(b & 0x10u)) {
++		if ((b & 12u) != 12u && (b & 3u) <= 1u)	// block 2 decides what the rest is: at most two bits repaired
++			rds_group(dev, st->khz);
++		else
++			dev->rds_diag.errors++;
++	}
  	st->stereo = (a & RDA5807M_ST) != 0;
  	st->station = (b & RDA5807M_FM_TRUE) != 0;
  	st->rssi = (uint8_t)(b >> RDA5807M_RSSI_SHIFT);
 diff --git a/drivers/bcast/rda5807m/rda5807m.h b/drivers/bcast/rda5807m/rda5807m.h
-index a9cf5ffc..8d9e1929 100644
+index a9cf5ffc..cfc7b234 100644
 --- a/drivers/bcast/rda5807m/rda5807m.h
 +++ b/drivers/bcast/rda5807m/rda5807m.h
 @@ -14,6 +14,7 @@
@@ -1042,21 +1203,27 @@ index a9cf5ffc..8d9e1929 100644
  
  #define RDA5807M_I2C_ADDR	0x11u	// random access
  #define RDA5807M_CHIP_ID	0x58u	// register 0x00 bits 15:8
-@@ -73,6 +74,8 @@
+@@ -73,6 +74,10 @@
  
  // Bands the driver uses (BAND field values) and the 50 kHz grid
  enum { RDA5807M_BAND_WORLD = 2, RDA5807M_BAND_EAST = 3 };	// 76-108 MHz, 65-76 MHz (with RDA5807M_65M_MODE)
 +#define RDA5807M_GROUP_READS	4u	// status reads (25 ms apart) after which the same group is a new one
++#define RDA5807M_PI_SURE	3u	// times in a row a PI is heard before it is the station's
++#define RDA5807M_RDS_LOST	30u	// groups (about 2.6 s) without the station's PI: the RDS decoder is restarted
 +#define RDA5807M_EON_NETS	6u	// other networks kept (group 14)
  #define RDA5807M_LO_KHZ		65000u
  #define RDA5807M_SPLIT_KHZ	76000u
  #define RDA5807M_HI_KHZ		108000u
-@@ -97,6 +100,20 @@ typedef struct {
+@@ -97,7 +102,30 @@ typedef struct {
  		uint16_t pi;
  		uint8_t ps_mask, format;
  		char ps[9], text[65];
++		uint16_t new_pi;	// another PI than pi, heard new_count times in a row
++		uint8_t new_count;
++		uint8_t lost;		// groups in a row without pi: the chip's RDS decoder may have locked on wrongly
 +		uint16_t last[4];	// the group read last, and the status reads since: the chip may offer it again
 +		uint8_t age;
++		bool stale;		// last[] is from before a tune: the chip offers it until the new station's first group
 +		uint8_t pty_heard, pty_count;	// TP and PTY as last heard (block 2 bits 10:5), times in a row
 +		bool ta_heard;
 +		uint8_t ta_count;
@@ -1070,8 +1237,14 @@ index a9cf5ffc..8d9e1929 100644
 +		uint8_t net_next;	// the one replaced when they are full
 +		bcast_rds_t info;
  	} rds;
++	// For the bench (the debug link's peek): status and signal as last read, groups taken and refused, RDS restarts
++	struct {
++		uint16_t status, rssi;
++		uint32_t good, errors, torn, other_pi, restarts;
++	} rds_diag;
  	const rda5807m_bus_t *bus;
  	rda5807m_cfg_t cfg;
+ 	uint16_t r02, r03, r04, r05, r07;	// shadows (TUNE / SEEK never kept set)
 diff --git a/drivers/bcast/rda5807m/rda5807m_hal.c b/drivers/bcast/rda5807m/rda5807m_hal.c
 index 36eb5c3b..aa9cc96a 100644
 --- a/drivers/bcast/rda5807m/rda5807m_hal.c
@@ -1119,7 +1292,7 @@ index c860449f..7028dc06 100644
  
  typedef struct {
 diff --git a/tests/host/Makefile b/tests/host/Makefile
-index daf52798..19eef897 100644
+index ea51772e..b56be287 100644
 --- a/tests/host/Makefile
 +++ b/tests/host/Makefile
 @@ -369,7 +369,7 @@ T3RADIO := $(CORE)/radio/radio_trunk.c $(CORE)/radio/radio_trunk_cp.c $(CORE)/co
@@ -1175,7 +1348,7 @@ index daf52798..19eef897 100644
  # The About page's data header, as the firmware build makes it (tools/gen_about.py; the STM32F4 list stands in)
  ABOUT_H := out/gen/rfoundry_about.h
  $(shell python3 $(ROOT)/tools/gen_about.py $(ROOT)/AUTHORS $(ROOT)/platform/stm32f4/THIRD_PARTY $(ABOUT_H) >/dev/null)
-@@ -1484,6 +1484,15 @@ rda5807mTest: rda5807mTest.c $(RDA)/rda5807m.c $(RDA)/rda5807m.h $(RDA)/rda5807m
+@@ -1488,6 +1488,15 @@ rda5807mTest: rda5807mTest.c $(RDA)/rda5807m.c $(RDA)/rda5807m.h $(RDA)/rda5807m
  		$(I2CG)/i2c_gpio.c $(I2CG)/i2c_gpio.h $(ROOT)/hal/hal_bcast.h
  	$(CC) $(CFLAGS) -I$(ROOT)/hal -Wshadow -o $@ rda5807mTest.c $(RDA)/rda5807m.c $(RDA)/rda5807m_hal.c $(I2CG)/i2c_gpio.c
  
@@ -1192,7 +1365,7 @@ index daf52798..19eef897 100644
  TESTS   += lis3dhTest
  lis3dhTest: lis3dhTest.c $(ROOT)/drivers/sensor/lis3dh/lis3dh.c $(ROOT)/drivers/sensor/lis3dh/lis3dh.h
 diff --git a/tests/host/radioListenBandsTest.c b/tests/host/radioListenBandsTest.c
-index 12cf2412..ca99c61f 100644
+index 12cf2412..049947a6 100644
 --- a/tests/host/radioListenBandsTest.c
 +++ b/tests/host/radioListenBandsTest.c
 @@ -47,6 +47,10 @@ static struct {
@@ -1218,7 +1391,7 @@ index 12cf2412..ca99c61f 100644
  	return true;
  }
  static void b_audio(bool on) { bc.audio = on; }
-@@ -893,6 +902,87 @@ static void test_bcast_key(void)
+@@ -893,6 +902,93 @@ static void test_bcast_key(void)
  }
  #endif
  
@@ -1244,6 +1417,12 @@ index 12cf2412..ca99c61f 100644
 +	rds_station(98000, 0xE211, "ONE", true);
 +	run(100);
 +	CHECK(sm.view.rds_alert == RDS_ALERT_TRAFFIC && sm.view.rds_alert_khz == 0 && bc.audio && sm.view.rds_tp);
++	CHECK(!radio_view_wakes(&sm.view));	// the UI lights the screen once for it; for an alarm it stays lit
++	bc.rds.pty = BCAST_PTY_ALARM;
++	run(100);
++	CHECK(sm.view.rds_alert == RDS_ALERT_ALARM && radio_view_wakes(&sm.view));
++	bc.rds.pty = 10;
++	run(100);
 +	// An update from another network: shown, the receiver stays
 +	rds_station(98000, 0xE211, "ONE", false);
 +	bc.rds.on_pi = 0xE212;
@@ -1306,7 +1485,7 @@ index 12cf2412..ca99c61f 100644
  static void test_bcast_vfo(void)
  {
  	start();
-@@ -930,7 +1020,7 @@ static void test_bcast_vfo(void)
+@@ -930,7 +1026,7 @@ static void test_bcast_vfo(void)
  	CHECK(sm.view.ch.rx_hz == 90000000 && bc.khz == 90000);
  	settings_t st;
  	settings_read(&st);
@@ -1315,7 +1494,7 @@ index 12cf2412..ca99c61f 100644
  	s.bcast_step = RADIO_BCAST_STEP_200_ODD;
  	radio_sm_set_settings(&sm, &s, now);
  	CHECK(sm.view.vfo_step_hz == 200000);
-@@ -1416,6 +1506,7 @@ int main(void)
+@@ -1416,6 +1512,7 @@ int main(void)
  #if CONFIG_KEY_ASSIGN && CONFIG_BCAST_FM && CONFIG_VFO_FM
  	test_bcast_key();
  #endif
@@ -1325,10 +1504,10 @@ index 12cf2412..ca99c61f 100644
  #if CONFIG_SCAN
 diff --git a/tests/host/radioRdsTest.c b/tests/host/radioRdsTest.c
 new file mode 100644
-index 00000000..08aaf672
+index 00000000..1693387d
 --- /dev/null
 +++ b/tests/host/radioRdsTest.c
-@@ -0,0 +1,179 @@
+@@ -0,0 +1,182 @@
 +// SPDX-License-Identifier: MIT
 +// Copyright (c) 2026 The RadioFoundry Authors
 +// core/radio/radio_rds.c: when traffic news and alarms are shown, and a visit to another station from start to end
@@ -1431,14 +1610,17 @@ index 00000000..08aaf672
 +	start(RADIO_RDS_SWITCH);
 +	other();
 +	CHECK(step(25) == 104300);
++	tuned(0xE211, false);	// what the receiver still gives of ours isn't an answer
++	CHECK(step(50) == 0 && r.khz == 104300);
 +	tuned(0x1234, true);
-+	CHECK(step(500) == 98500 && !r.heard);
++	CHECK(step(500) == 0 && step(500) == 98500 && !r.heard);
 +	tuned(0, false);
 +	CHECK(step(RADIO_RDS_FIND_MS - 1) == 0);
 +	CHECK(step(1) == 98000 && r.khz == 0);
 +	tuned(0xE211, false);
 +	other();
 +	CHECK(step(60000) == 0 && step(60000) == 0);
++	CHECK(r.alert == RDS_ALERT_OTHER && r.alert_khz == 104300);	// but shown
 +	CHECK(step(RADIO_RDS_SKIP_MS) == 104300);
 +
 +	// The right network without an announcement
@@ -1482,7 +1664,7 @@ index 00000000..08aaf672
 +	CHECK(radio_rds_leave(&r, 98000, now) == 98000 && r.khz == 0);
 +	tuned(0xE211, false);
 +	other();
-+	CHECK(step(60000) == 0);
++	CHECK(step(60000) == 0 && r.alert == RDS_ALERT_NONE);	// left by the user: not even shown
 +	start(RADIO_RDS_SWITCH);
 +	other();
 +	step(25);
@@ -1509,10 +1691,48 @@ index 00000000..08aaf672
 +	return failures != 0;
 +}
 diff --git a/tests/host/rda5807mTest.c b/tests/host/rda5807mTest.c
-index 41360695..70e141d7 100644
+index 41360695..f11726ca 100644
 --- a/tests/host/rda5807mTest.c
 +++ b/tests/host/rda5807mTest.c
-@@ -597,9 +597,110 @@ static void test_rds(void)
+@@ -566,6 +566,17 @@ static void test_hal(void)
+ 	CHECK(!brd.enabled);
+ }
+ 
++// A station's PI is believed after a few groups with it (these are 8A, which set nothing else)
++static void station(rda5807m_t *d, uint16_t pi)
++{
++	rda5807m_status_t st;
++	chip.reg[12] = pi;
++	for (uint16_t i = 0; i < RDA5807M_PI_SURE; i++) {
++		chip.reg[13] = (uint16_t)(0x8000 | i);
++		CHECK(rda5807m_status(d, &st));
++	}
++}
++
+ static void test_rds(void)
+ {
+ 	rda5807m_t d;
+@@ -575,7 +586,7 @@ static void test_rds(void)
+ 	CHECK(rda5807m_power(&d, true, 87600) && (d.r02 & RDA5807M_RDS_EN));
+ 	poll_done(&d, &st);
+ 	chip.reg[10] = RDA5807M_RDS_READY;
+-	chip.reg[12] = 0x1234;
++	station(&d, 0x1234);
+ 	for (int i = 3; i >= 0; i--) {
+ 		chip.reg[13] = (uint16_t)i;
+ 		chip.reg[15] = (uint16_t)(0x4142 + i * 0x202);
+@@ -592,14 +603,147 @@ static void test_rds(void)
+ 	chip.reg[12] = 0x4321;
+ 	chip.reg[11] = 3;
+ 	CHECK(rda5807m_status(&d, &st) && d.rds.pi == 0x1234);
++	chip.reg[11] = 2;	// block 2 repaired in too many places
++	chip.reg[13] = 0x2811;
++	CHECK(rda5807m_status(&d, &st) && d.rds.pi == 0x1234 && d.rds.new_count == 0);
+ 	chip.reg[11] = 0;
+-	CHECK(rda5807m_status(&d, &st) && d.rds.pi == 0x4321 && !d.rds.ps_mask);
++	CHECK(rda5807m_status(&d, &st) && d.rds.pi == 0x1234 && d.rds.ps_mask == 15);	// once: a damaged group
++	station(&d, 0x4321);
++	CHECK(d.rds.pi == 0x4321 && !d.rds.ps_mask);
  	CHECK(rda5807m_tune(&d, 99900) && !d.rds.pi && !d.rds.text[0]);
  }
  
@@ -1538,7 +1758,7 @@ index 41360695..70e141d7 100644
 +	CHECK(rda5807m_tune(&d, 98000));
 +	poll_done(&d, &st);
 +	chip.reg[10] = RDA5807M_RDS_READY;
-+	chip.reg[12] = 0xE211;
++	station(&d, 0xE211);
 +
 +	// The upper half of the character table: "Espa" "n~a" and "e'" as Latin-1
 +	group(&d, 0x0000, 0, 0x4573);
@@ -1612,6 +1832,33 @@ index 41360695..70e141d7 100644
 +	group(&d, 0x0403 | 10u << 5, 0, 0x2020);
 +	r = group(&d, 0xEC18 | 10u << 5, 0xE211, 0x1027);
 +	CHECK(r.on_pi == 0x1027 && r.on_count == 2);
++	// The chip still offers the last station's group after a tune: it isn't the new one's. Its own next group is heard
++	chip.reg[12] = 0xE211;
++	group(&d, 0x0403 | 10u << 5, 0, 0x2020);
++	CHECK(d.rds.pi == 0xE211 && rda5807m_tune(&d, 98500));
++	for (int i = 0; i < 20; i++)
++		CHECK(rda5807m_status(&d, &st) && d.rds.pi == 0);
++	station(&d, 0xE212);
++	CHECK(d.rds.pi == 0xE212);
++
++	// Damaged groups among the good ones take nothing away: an alarm is found with two of three lost
++	group(&d, 0x0400 | 10u << 5, 0, 0x4142);
++	for (uint16_t i = 0; i < 9; i++) {
++		chip.reg[12] = (uint16_t)(0x1357 + i * 0x1111);
++		group(&d, (uint16_t)(i * 0x0731), 0, 0xFFFF);
++		group(&d, (uint16_t)(i * 0x0913 + 1), 0, 0xFFFF);
++		chip.reg[12] = 0xE212;
++		r = group(&d, (uint16_t)(0x0400 | 31u << 5 | i % 4), 0, (uint16_t)(0x4142 + i));
++	}
++	CHECK(d.rds.pi == 0xE212 && r.pty == BCAST_PTY_ALARM && r.tp && d.rds.ps_mask == 15 && d.rds_diag.restarts == 0);
++	// Nothing but damaged ones: the chip's decoder is restarted, its other settings kept
++	uint16_t ctrl = d.r02;
++	for (uint16_t i = 0; i < RDA5807M_RDS_LOST; i++) {
++		chip.reg[12] = (uint16_t)(0x2000 + i * 7u);
++		group(&d, (uint16_t)(0x8000 | i % 32u), 0, i);
++	}
++	CHECK(d.rds_diag.restarts == 1 && chip.reg[2] == ctrl && d.r02 == ctrl && (ctrl & RDA5807M_RDS_EN));
++	chip.reg[12] = 0xE212;
 +	// Tuning forgets it all
 +	CHECK(rda5807m_tune(&d, 99900) && d.rds.info.on_pi == 0 && !d.rds.info.eon);
 +}
@@ -1624,7 +1871,7 @@ index 41360695..70e141d7 100644
  	test_power_and_tune();
  	test_seek();
 diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
-index f09264d2..0811bd42 100644
+index f09264d2..a786b797 100644
 --- a/tests/host/sim/ui_sim.c
 +++ b/tests/host/sim/ui_sim.c
 @@ -1781,6 +1781,12 @@ void radio_req_vfo_set(uint32_t hz)
@@ -1650,7 +1897,7 @@ index f09264d2..0811bd42 100644
 +	if (strcmp(t, "rds") == 0 && arg != NULL && sscanf(arg, "%u,%u", &rds_alert, &rds_khz) == 2) {
 +		view.rds_pi = 0xE211;
 +		strcpy(view.rds_ps, "RADIO 5");
-+		strcpy(view.rds_text, "Informaci\xF3n y m\xFAsica");
++		strcpy(view.rds_text, "Emisora A \xF1 \xE9 tono de 400 Hz");
 +		view.rds_tp = view.rds_eon = true;
 +		view.rds_alert = (uint8_t)rds_alert;
 +		view.rds_alert_khz = rds_khz;
@@ -1663,10 +1910,10 @@ index f09264d2..0811bd42 100644
  	if (strcmp(t, "p25rx") == 0) {		// a P25 call: src,dst[,u|e|o] (unit call, encrypted, other talk group)
  		unsigned src = 0, dst = 0;
 diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
-index 250312cf..88c5cc2f 100644
+index 250312cf..6f44360e 100644
 --- a/tests/host/uiFlowTest.c
 +++ b/tests/host/uiFlowTest.c
-@@ -526,6 +526,13 @@ static const flow_t flows[] = {
+@@ -526,6 +526,14 @@ static const flow_t flows[] = {
  	{ "Broadcast FM tunes with RX past bands on", "bcast " TOOLS_LAST_EXISTING " ok showhome ok 4 up ok", "0 8 8 1 ok",
  	  "screen=home freq=88100000 mode=fm shows=Broadcast_FM", 5, false },
  #if CONFIG_KEY_ASSIGN && CONFIG_BCAST_FM && CONFIG_VFO_FM
@@ -1675,6 +1922,7 @@ index 250312cf..88c5cc2f 100644
 +	{ "RDS: traffic news elsewhere", BCAST_881, "rds:2,104300", "shows=Traffic_news_104.3", 0, false },
 +	{ "RDS: an alarm", BCAST_881, "rds:3,0", "shows=ALARM_RADIO_5", 0, false },
 +	{ "RDS: Back leaves the other station", BCAST_881 " rds:1,104300", "back", "screen=home shows=PI_E211 hides=Traffic_news", 1, false },
++	{ "RDS: the screen lights for a notice", BCAST_881 " rds:0,0 expect:wake=*", "expect:wake=0 rds:1,0 expect:wake=1 expect:wake=0 rds:3,0", "wake=1", 0, false },
 +	{ "RDS: the setting", "bcast ok 7 3 up", "", "shows=RDS_alerts", 0, false },
 +	{ "RDS: the setting needs a receiver", "ok 7 3 up", "", "hides=RDS_alerts", 0, false },
  	{ "Broadcast FM key tunes the receiver", "bcast", "bcastkey", "vfo=1 freq=88100000 shows=Broadcast_FM", 1, false },

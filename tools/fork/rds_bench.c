@@ -4,12 +4,13 @@
 //
 //   cc -O2 -o build/rds_bench tools/fork/rds_bench.c -lm
 //   build/rds_bench build/rds.iq 98000 98800      write the signal for stations A and B (kHz)
-//   build/rds_bench --check build/rds.iq          decode both stations from the file and list what they say
+//   build/rds_bench --check build/rds.iq 98000 98800     decode both stations from the file and list what they say
 //
 // Center (A + B) / 2, 2.28 Msps. The script, in seconds:
 //    0 both normal            15 traffic news on A (TA)       30 normal
 //   40 traffic news on B (TA there, EON 14A / 14B on A)      70 normal
 //   85 alarm on A (PTY 31)   100 normal, end at 110
+// With a fifth argument, ta, other or alarm, only that one for 60 s, on from 10 to 50: time to look at the screen.
 // A plays a 400 Hz tone and B 1 kHz, so the ear tells which is heard.
 #include <math.h>
 #include <stdint.h>
@@ -49,12 +50,17 @@ typedef struct {
 } station_t;
 
 static int khz_a, khz_b;
+static const char *scene;	// NULL = the whole script
+static int on(const char *name, double t, double from, double to)
+{
+	return scene == NULL ? t >= from && t < to : strcmp(scene, name) == 0 && t >= 10 && t < 50;
+}
 static int code(int khz) { return (khz - 87500) / 100; }
 
 static void make_group(station_t *s, double t)
 {
 	int is_a = s->pi == PI_A;
-	int ta_a = t >= 15 && t < 30, ta_b = t >= 40 && t < 70, alarm = t >= 85 && t < 100;
+	int ta_a = on("ta", t, 15, 30), ta_b = on("other", t, 40, 70), alarm = on("alarm", t, 85, 100);
 	int ta = is_a ? ta_a : ta_b;
 	uint16_t common = (uint16_t)(0x0400 | (is_a && alarm ? 31 : 10) << 5), b, c, d;
 	unsigned n = s->group++, seg = n / 2 % 4;
@@ -139,7 +145,8 @@ static int write_iq(const char *path)
 	make_wave();
 	static int8_t out[2 * UP * 4096];
 	size_t k = 0;
-	for (long n = 0; n < (long)SECONDS * MPX; n++) {
+	int seconds = scene == NULL ? SECONDS : 60;
+	for (long n = 0; n < (long)seconds * MPX; n++) {
 		double v[2] = { mpx(&s[0], n), mpx(&s[1], n) };
 		for (int u = 0; u < UP; u++) {
 			double i = 0, q = 0;
@@ -160,7 +167,7 @@ static int write_iq(const char *path)
 		}
 	}
 	fwrite(out, 1, k, f);
-	printf("center %d Hz, %d samples a second, %d s\n", (khz_a + khz_b) * 500, RATE, SECONDS);
+	printf("center %d Hz, %d samples a second, %d s\n", (khz_a + khz_b) * 500, RATE, seconds);
 	return fclose(f) != 0;
 }
 
@@ -256,21 +263,25 @@ static void check_station(FILE *f, double off)
 
 int main(int argc, char **argv)
 {
-	if (argc == 3 && strcmp(argv[1], "--check") == 0) {
+	int check = argc == 5 && strcmp(argv[1], "--check") == 0;
+	khz_a = argc >= 4 ? atoi(argv[2 + check]) : 0;
+	khz_b = argc >= 4 ? atoi(argv[3 + check]) : 0;
+	if (argc == 5 && !check)
+		scene = argv[4];
+	if (argc > 5 || (scene != NULL && strcmp(scene, "ta") && strcmp(scene, "other") && strcmp(scene, "alarm")) ||
+	    khz_b - khz_a < 500 || khz_b - khz_a > 1800 || khz_a < 87600 || khz_b > 107900 || khz_a % 100 || khz_b % 100) {
+		fprintf(stderr, "usage: rds_bench OUT.iq A_KHZ B_KHZ [ta|other|alarm] (B 500 to 1800 above A, 87600 to 107900) | --check FILE.iq A_KHZ B_KHZ\n");
+		return 2;
+	}
+	if (check) {
 		FILE *f = fopen(argv[2], "rb");
 		if (f == NULL)
 			return perror(argv[2]), 1;
 		printf("A (below the center)\n");
-		check_station(f, -400000.0);
+		check_station(f, (khz_a - khz_b) * 500.0);
 		printf("B (above it)\n");
-		check_station(f, 400000.0);
+		check_station(f, (khz_b - khz_a) * 500.0);
 		return fclose(f);
-	}
-	khz_a = argc == 4 ? atoi(argv[2]) : 0;
-	khz_b = argc == 4 ? atoi(argv[3]) : 0;
-	if (khz_b - khz_a != 800 || khz_a < 87600 || khz_b > 107900 || khz_a % 100) {
-		fprintf(stderr, "usage: rds_bench OUT.iq A_KHZ B_KHZ (B 800 above A, 87600 to 107900) | --check FILE.iq\n");
-		return 2;
 	}
 	return write_iq(argv[1]);
 }
