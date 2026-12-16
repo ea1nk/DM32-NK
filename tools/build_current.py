@@ -682,6 +682,8 @@ def main():
 	run('git', 'apply', '--binary', PATCH_DIR / 'start-identity-stack.patch', cwd=tree)
 	# UTM / MGRS and the iMet coordinates in integers: nothing else links double and its libm, about 8 KB of flash
 	run('git', 'apply', '--binary', PATCH_DIR / 'gps-integer-math.patch', cwd=tree)
+	# The 64-bit divisions in one assembly body for the four: smaller than libgcc's and no slower in any case
+	run('git', 'apply', '--binary', PATCH_DIR / 'div64.patch', cwd=tree)
 	run('python3', tree / 'tools/i18n.py', '--sync', cwd=tree)
 	# Pack the final generated UI assets, without dropping languages or visual styles.
 	run('python3', ROOT / 'tools/pack_ui_assets.py', tree, cwd=tree)

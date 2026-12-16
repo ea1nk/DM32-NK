@@ -45,6 +45,9 @@ for t in $UI $CORE; do
 		fail=1
 	fi
 done
+python3 div64Sim.py "$ROOT/build/current/build/dm32/rfoundry_dm32.elf" > "$LOGS/check-div64.log" 2>&1 || {
+	echo "FAIL div64Sim"; fail=1; }
+tail -1 "$LOGS/check-div64.log"
 make check-classic-ui > "$LOGS/check-classic-ui.log" 2>&1 || { echo "FAIL check-classic-ui"; fail=1; }
 cd "$ROOT/build/current" || exit 1
 # Each check's own exit status (through a pipe, tail's would count)
