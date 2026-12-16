@@ -32,7 +32,7 @@ fi
 
 cd build/current/tests/host || exit 1
 UI="uiFlowTest uiFlowTestClassic uiFlowTestDstar uiFlowTestNoColor settingsTest gfxTest gfxTestZh st7789Test debuglinkTest"
-CORE="aprsTest utmTest aprsRadioTest aprsRadioMdcTest radioCoreTestMonitor radioCoreTestCw radioCoreTestMonitorCw
+CORE="aprsTest utmTest rda5807mTest radioRdsTest aprsRadioTest aprsRadioMdcTest radioCoreTestMonitor radioCoreTestCw radioCoreTestMonitorCw
 	radioCoreTestCwAprs cwAudioTest hrc7000FmRxTest uiSignalToolsTest radioFeaturesTest radioFeaturesTestNoDual
 	radioCoreTest radioCoreTestYsf radioCoreTestP25 radioCoreTestP25T p25Test p25TrunkTest radioListenBandsTest
 	radioListenBandsTestMonitor"
@@ -51,6 +51,7 @@ done
 python3 div64Sim.py "$ROOT/build/current/build/dm32/rfoundry_dm32.elf" > "$LOGS/check-div64.log" 2>&1 || {
 	echo "FAIL div64Sim"; fail=1; }
 tail -1 "$LOGS/check-div64.log"
+make check-run > "$LOGS/check-run.log" 2>&1 || { echo "FAIL check-run: $(tail -1 "$LOGS/check-run.log")"; fail=1; }	# upstream's CI
 make check-classic-ui > "$LOGS/check-classic-ui.log" 2>&1 || { echo "FAIL check-classic-ui"; fail=1; }
 cd "$ROOT/build/current" || exit 1
 # Each check's own exit status (through a pipe, tail's would count)
