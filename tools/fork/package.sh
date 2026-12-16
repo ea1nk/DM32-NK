@@ -21,6 +21,9 @@ PIN=$(python3 -c "import sys; sys.path.insert(0, 'tools'); import build_current;
 if [ -d build/current/.git ]; then
 	git -C build/current reset -q --hard "$PIN"
 fi
+# The objects go too: call graphs (.ci) left from a build with other options, such as LTO off, would be merged into
+# stack-check's and give wrong figures
+rm -rf build/current/build/dm32
 python3 tools/build_current.py --jobs 8 > "$LOGS/package-build.log" 2>&1 || {
 	echo "firmware build failed (see $LOGS/package-build.log)" >&2
 	tail -15 "$LOGS/package-build.log" >&2

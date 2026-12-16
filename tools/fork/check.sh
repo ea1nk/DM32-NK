@@ -17,6 +17,9 @@ PIN=$(python3 -c "import sys; sys.path.insert(0, 'tools'); import build_current;
 if [ -d build/current/.git ]; then
 	git -C build/current reset -q --hard "$PIN"	# build_current.py starts from the pin
 fi
+# The objects go too: call graphs (.ci) left from a build with other options, such as LTO off, would be merged into
+# stack-check's and give wrong figures
+rm -rf build/current/build/dm32
 
 python3 tools/test_signal_tools_defaults.py > "$LOGS/check-signal-tools.log" 2>&1 || { echo "FAIL signal tools defaults"; fail=1; }
 if python3 tools/build_current.py --jobs 8 > "$LOGS/check-build.log" 2>&1; then
