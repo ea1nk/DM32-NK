@@ -12,34 +12,42 @@
 | Función | Qué hace | Dónde |
 |---|---|---|
 | Estilos **Clásico refinado** y **Tarjetas** | Dos estilos visuales sobre paneles, con el modo en su color y el menú principal en cuadrícula. Probados en un DM-32UV | [Estilos visuales](#estilos-visuales-clásico-refinado-y-tarjetas), [capturas](docs/estilos/README.md) |
-| **P1 / P2** más allá de las zonas | Después de la última zona, P1 y P2 llegan al VFO, a las páginas GPS (con el GPS activo) y a las estaciones APRS oídas (con APRS en uso) | [VFO con P1 y P2](#vfo-con-p1-y-p2) |
-| **Icono y comentario APRS** desde la radio | En **Herramientas > APRS**: el icono de la baliza (16 habituales, Persona por defecto) y el comentario, que se guarda en la configuración APRS 1 del codeplug, la misma que edita el CPS | [APRS](docs/user/13-aprs.md) |
-| Pantalla más rápida en el DM-32UV | El bus del LCD sin esperas: una pantalla completa en unos 18 ms en lugar de 133 ms. Es el PR [#212](https://github.com/donttellmeimcute/DM32-nxdn-p25/pull/212) de HenriVSL, aún sin integrar en el original | `integration/current/dm32-lcd-*.patch` |
+| Pantalla más rápida en el DM-32UV | El bus del LCD sin esperas: una pantalla completa en unos 18 ms en lugar de 133 ms. Es el PR [#212](https://github.com/donttellmeimcute/DM32-nxdn-p25/pull/212) de HenriVSL, cerrado en el original sin integrar | `integration/current/dm32-lcd-*.patch` |
 | Correcciones de la recepción **AUTO** | Pitidos, avisos y volumen funcionan mientras AUTO escucha; tras **Parar**, AUTO vuelve al cambiar de frecuencia; el mapeo de canales se guarda como cualquier escritura del codeplug (pregunta con un codeplug ajeno); una memoria AUTO muestra en Home el modo detectado; el editor de canales no deja el canal en solo RX al pasar por AUTO | `integration/current/review-fixes-dec07.patch` |
-| Monitor en **Frequency Scan** y **Mute APRS audio** | El Monitor abre el altavoz cuando el escaneo se para en una señal. Con el silencio APRS activo, el LED verde sigue marcando los paquetes y el Monitor abre el altavoz. Enviado al original en el PR [#316](https://github.com/donttellmeimcute/DM32-nxdn-p25/pull/316), pendiente | `integration/current/aprs-rx-mute.patch`, `monitor-analog-listen.patch` |
 | Scripts de compilación del fork | Compilación completa con pruebas y empaquetado del `.bin` y su `.json` para el flasher web (*Use my own firmware build*) | [`tools/fork/`](tools/fork/) |
 
-### Aportado al original
+### Enviado al original, pendiente de revisión
+
+Este fork ya lo incluye. Cuando el original lo integre, dejará de ser una diferencia.
 
 | Aporte | Estado |
 |---|---|
-| **Silenciar paquetes APRS** (petición [#271](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/271) de KD5FMU): primero implementado aquí | El original añadió su propia versión, *Mute APRS audio*. Este fork la usa, con los cambios del PR #316 |
-| Test `radioListenBandsTest` que desbordaba el nombre del canal ([#274](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/274), PR [#275](https://github.com/donttellmeimcute/DM32-nxdn-p25/pull/275)) | Integrado |
-| P25 troncal: una llamada sin voz decodificada termina con su propio TDULC y conserva la espera en el talkgroup ([#317](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/317), PR [#318](https://github.com/donttellmeimcute/DM32-nxdn-p25/pull/318)) | Integrado |
-| Monitor en Frequency Scan y LED con *Mute APRS audio* (PR [#316](https://github.com/donttellmeimcute/DM32-nxdn-p25/pull/316)) | Pendiente de revisión; incluido en este fork |
+| **10,2 KB de flash libres** sin quitar funciones: UTM, MGRS e iMet con enteros ([#507](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/507)), una sola rutina para las divisiones de 64 bits ([#508](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/508)) y más pila libre en el arranque ([#509](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/509)) | PR [#510](https://github.com/donttellmeimcute/DM32-nxdn-p25/pull/510) |
+| **RDS estable** en FM comercial: los grupos dañados ya no borran el nombre ni el texto ([#517](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/517)); la barra de señal se ve junto al RDS, con acentos y ñ ([#518](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/518)) | PR [#520](https://github.com/donttellmeimcute/DM32-nxdn-p25/pull/520) |
+| **Avisos RDS**: tráfico (TA), salto a la otra emisora del grupo y vuelta (EON), y alarma PTY 31 ([#519](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/519)). Probado con señal sintética, entre Radio 3 y Radio 5, y comparado con un equipo de medida GSERTEL. Se ajusta en **Ajustes > Hablar y escuchar > Avisos RDS** | PR [#520](https://github.com/donttellmeimcute/DM32-nxdn-p25/pull/520) |
+
+### Integrado en el original
+
+| Aporte | Referencia |
+|---|---|
+| **P1 / P2** más allá de las zonas: al [VFO](#vfo-con-p1-y-p2), a las páginas GPS y a las estaciones APRS oídas | [#462](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/462), PR [#463](https://github.com/donttellmeimcute/DM32-nxdn-p25/pull/463) |
+| **Icono y comentario APRS** desde la radio, en **Herramientas > APRS** | [#464](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/464), PR [#465](https://github.com/donttellmeimcute/DM32-nxdn-p25/pull/465) |
+| Monitor en **Frequency Scan**, y LED verde con *Mute APRS audio* | PR [#316](https://github.com/donttellmeimcute/DM32-nxdn-p25/pull/316) |
+| P25 troncal: una llamada sin voz decodificada termina con su propio TDULC y conserva la espera en el talkgroup | [#317](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/317), PR [#318](https://github.com/donttellmeimcute/DM32-nxdn-p25/pull/318) |
+| Test `radioListenBandsTest`, que desbordaba el nombre del canal | [#274](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/274), PR [#275](https://github.com/donttellmeimcute/DM32-nxdn-p25/pull/275) |
+| **Silenciar paquetes APRS** (petición [#271](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/271) de KD5FMU): implementado primero aquí | El original añadió su propia versión, *Mute APRS audio*, que este fork usa |
 
 Este fork no publica binarios: se compila con `sh tools/fork/package.sh`, que deja el `.bin` y el `.json` en
 `build/release-local/`. Los problemas del firmware común se comunican en el
 [repositorio original](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues).
 
 **English.** This is **EA1NK**'s fork of
-[donttellmeimcute/DM32-nxdn-p25](https://github.com/donttellmeimcute/DM32-nxdn-p25), synced with it regularly. It
-adds the Classic Refined and Cards visual styles, P1/P2 stepping past the last zone to the VFO, the GPS pages and the
-APRS stations heard, the APRS beacon symbol and comment set on the radio, the faster DM-32UV LCD bus (upstream PR #212 by HenriVSL, not merged there), fixes to AUTO
-digital reception, and Monitor during Frequency Scan with the green LED kept under Mute APRS audio (upstream PR #316,
-pending). Contributed upstream and merged: the `radioListenBandsTest` name fix (#274, PR #275) and the P25 trunk
-terminator fix (#317, PR #318). The fork implemented the APRS packet mute requested in #271 first; upstream then
-added its own version, which this fork now uses.
+[donttellmeimcute/DM32-nxdn-p25](https://github.com/donttellmeimcute/DM32-nxdn-p25), synced with it regularly. Only in this fork: the
+Classic Refined and Cards visual styles, the faster DM-32UV LCD bus (upstream PR #212 by HenriVSL, closed there without
+merging) and fixes to AUTO digital reception. Sent upstream and pending, already included here: 10.2 KB of flash freed
+(PR #510), and steady RDS with traffic announcements, EON and the PTY 31 alarm (PR #520). Merged upstream: P1 / P2 past
+the zones (PR #463), the APRS beacon symbol and comment on the radio (PR #465), Monitor in Frequency Scan (PR #316),
+the P25 trunk terminator fix (PR #318) and a test fix (PR #275).
 
 ---
 
