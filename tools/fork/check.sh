@@ -29,7 +29,7 @@ fi
 
 cd build/current/tests/host || exit 1
 UI="uiFlowTest uiFlowTestClassic uiFlowTestDstar uiFlowTestNoColor settingsTest gfxTest gfxTestZh st7789Test debuglinkTest"
-CORE="aprsTest aprsRadioTest aprsRadioMdcTest radioCoreTestMonitor radioCoreTestCw radioCoreTestMonitorCw
+CORE="aprsTest utmTest aprsRadioTest aprsRadioMdcTest radioCoreTestMonitor radioCoreTestCw radioCoreTestMonitorCw
 	radioCoreTestCwAprs cwAudioTest hrc7000FmRxTest uiSignalToolsTest radioFeaturesTest radioFeaturesTestNoDual
 	radioCoreTest radioCoreTestYsf radioCoreTestP25 radioCoreTestP25T p25Test p25TrunkTest radioListenBandsTest
 	radioListenBandsTestMonitor"

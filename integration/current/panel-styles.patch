@@ -63,7 +63,7 @@ index 57e995a..7da272d 100644
  int gfx_bpp(void);
  const void *gfx_framebuffer(void);
 diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
-index 23244f9..4ef14c7 100644
+index 0a2b4e3..376ef4c 100644
 --- a/core/ui/lang/es.po
 +++ b/core/ui/lang/es.po
 @@ -12,18 +12,6 @@ msgstr ""
@@ -109,7 +109,7 @@ index 23244f9..4ef14c7 100644
  #: core/ui/ui_menus.c
  msgctxt "ACT_ROW_TALK_TO"
  msgid "Talk to "
-@@ -4599,6 +4597,11 @@ msgctxt "VALUE_NEVER"
+@@ -4604,6 +4602,11 @@ msgctxt "VALUE_NEVER"
  msgid "Never"
  msgstr "Nunca"
  
@@ -121,7 +121,7 @@ index 23244f9..4ef14c7 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_ACCENT_PINK"
  msgid "Pink"
-@@ -4609,11 +4612,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
+@@ -4614,11 +4617,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
  msgid "Centered Home"
  msgstr "Inicio centrado"
  
@@ -133,7 +133,7 @@ index 23244f9..4ef14c7 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_TAN"
  msgid "Bubble Tan"
-@@ -4624,11 +4622,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
+@@ -4629,11 +4627,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
  msgid "Bubble Olive"
  msgstr "Burbujas oliva"
  
@@ -145,7 +145,7 @@ index 23244f9..4ef14c7 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_NAVY"
  msgid "Bubble Navy"
-@@ -4664,6 +4657,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
+@@ -4669,6 +4662,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
  msgid "Bubble Light Blue"
  msgstr "Burbujas celestes"
  
@@ -167,15 +167,10 @@ index 23244f9..4ef14c7 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_THEME_DARK"
  msgid "Dark"
-@@ -4824,6 +4832,16 @@ msgctxt "KEYFN_VALUE_MONITOR_TOGGLE"
- msgid "Monitor toggle"
- msgstr "Monitor fijo"
+@@ -4834,6 +4842,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
+ msgid "{Talkaround|TalkAr}"
+ msgstr "{Modo directo|Direct}"
  
-+#: core/ui/ui_menus.c core/ui/ui_screens.c
-+msgctxt "QUICK_LABEL_TALKAROUND"
-+msgid "{Talkaround|TalkAr}"
-+msgstr "{Modo directo|Direct}"
-+
 +#: core/ui/ui_menus.c core/ui/ui_screens.c
 +msgctxt "HOME_CHIP_BROADCAST_FM"
 +msgid "Broadcast FM"
@@ -184,7 +179,7 @@ index 23244f9..4ef14c7 100644
  #: core/ui/ui_menus.c
  msgctxt "KEYFN_VALUE_DGID_UP"
  msgid "DG-ID up"
-@@ -5604,6 +5622,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
+@@ -5614,6 +5627,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
  msgid "Night theme: red only"
  msgstr "Tema noche: solo rojo"
  
@@ -196,7 +191,7 @@ index 23244f9..4ef14c7 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_WHY_NIGHT_GREEN_ONLY"
  msgid "Night theme uses green"
-@@ -5794,11 +5817,6 @@ msgctxt "SCAN_CHANNEL_LIST"
+@@ -5804,11 +5822,6 @@ msgctxt "SCAN_CHANNEL_LIST"
  msgid "Channel scan list"
  msgstr ""
  
@@ -208,7 +203,7 @@ index 23244f9..4ef14c7 100644
  #: core/ui/ui_menus.c
  msgctxt "SCAN_MENU_START"
  msgid "Start scan"
-@@ -6314,11 +6332,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
+@@ -6324,11 +6337,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
  msgid "Air Band AM"
  msgstr "Banda aérea AM"
  
@@ -220,19 +215,7 @@ index 23244f9..4ef14c7 100644
  #: core/ui/ui_screens.c
  msgctxt "HOME_CHIP_CPU_SLOW"
  msgid "CPU slow"
-@@ -6994,11 +7007,6 @@ msgctxt "QUICK_LABEL_DEST"
- msgid "{Destination|Dest}"
- msgstr ""
- 
--#: core/ui/ui_screens.c
--msgctxt "QUICK_LABEL_TALKAROUND"
--msgid "{Talkaround|TalkAr}"
--msgstr "{Modo directo|Direct}"
--
- #: core/ui/ui_screens.c
- msgctxt "QUICK_LABEL_TRUNK"
- msgid "Trunk"
-@@ -7054,6 +7062,11 @@ msgctxt "QUICK_HINT_OK_SETS"
+@@ -7059,6 +7067,11 @@ msgctxt "QUICK_HINT_OK_SETS"
  msgid "  OK sets"
  msgstr "  OK fija"
  
@@ -244,7 +227,7 @@ index 23244f9..4ef14c7 100644
  #: core/ui/ui_screens.c
  msgctxt "QUICK_TITLE"
  msgid "Quick"
-@@ -7064,6 +7077,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
+@@ -7069,6 +7082,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
  msgid "# Signal tools"
  msgstr "# Señales"
  
@@ -257,7 +240,7 @@ index 23244f9..4ef14c7 100644
  msgctxt "QUICK_HINT"
  msgid "1-9 change  Hold OK save"
 diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
-index b27e124..4c73012 100644
+index bb1b443..af7325f 100644
 --- a/core/ui/lang/fr.po
 +++ b/core/ui/lang/fr.po
 @@ -12,18 +12,6 @@ msgstr ""
@@ -303,7 +286,7 @@ index b27e124..4c73012 100644
  #: core/ui/ui_menus.c
  msgctxt "ACT_ROW_TALK_TO"
  msgid "Talk to "
-@@ -4599,6 +4597,11 @@ msgctxt "VALUE_NEVER"
+@@ -4604,6 +4602,11 @@ msgctxt "VALUE_NEVER"
  msgid "Never"
  msgstr "Jamais"
  
@@ -315,7 +298,7 @@ index b27e124..4c73012 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_ACCENT_PINK"
  msgid "Pink"
-@@ -4609,11 +4612,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
+@@ -4614,11 +4617,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
  msgid "Centered Home"
  msgstr "Accueil centré"
  
@@ -327,7 +310,7 @@ index b27e124..4c73012 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_TAN"
  msgid "Bubble Tan"
-@@ -4624,11 +4622,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
+@@ -4629,11 +4627,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
  msgid "Bubble Olive"
  msgstr "Bulles olive"
  
@@ -339,7 +322,7 @@ index b27e124..4c73012 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_NAVY"
  msgid "Bubble Navy"
-@@ -4664,6 +4657,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
+@@ -4669,6 +4662,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
  msgid "Bubble Light Blue"
  msgstr "Bulles bleu clair"
  
@@ -361,15 +344,10 @@ index b27e124..4c73012 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_THEME_DARK"
  msgid "Dark"
-@@ -4824,6 +4832,16 @@ msgctxt "KEYFN_VALUE_MONITOR_TOGGLE"
- msgid "Monitor toggle"
- msgstr "Moniteur verrouillé"
+@@ -4834,6 +4842,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
+ msgid "{Talkaround|TalkAr}"
+ msgstr "{Mode direct|Direct}"
  
-+#: core/ui/ui_menus.c core/ui/ui_screens.c
-+msgctxt "QUICK_LABEL_TALKAROUND"
-+msgid "{Talkaround|TalkAr}"
-+msgstr "{Mode direct|Direct}"
-+
 +#: core/ui/ui_menus.c core/ui/ui_screens.c
 +msgctxt "HOME_CHIP_BROADCAST_FM"
 +msgid "Broadcast FM"
@@ -378,7 +356,7 @@ index b27e124..4c73012 100644
  #: core/ui/ui_menus.c
  msgctxt "KEYFN_VALUE_DGID_UP"
  msgid "DG-ID up"
-@@ -5604,6 +5622,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
+@@ -5614,6 +5627,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
  msgid "Night theme: red only"
  msgstr "Thème nuit : rouge seul"
  
@@ -390,7 +368,7 @@ index b27e124..4c73012 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_WHY_NIGHT_GREEN_ONLY"
  msgid "Night theme uses green"
-@@ -5794,11 +5817,6 @@ msgctxt "SCAN_CHANNEL_LIST"
+@@ -5804,11 +5822,6 @@ msgctxt "SCAN_CHANNEL_LIST"
  msgid "Channel scan list"
  msgstr ""
  
@@ -402,7 +380,7 @@ index b27e124..4c73012 100644
  #: core/ui/ui_menus.c
  msgctxt "SCAN_MENU_START"
  msgid "Start scan"
-@@ -6314,11 +6332,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
+@@ -6324,11 +6337,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
  msgid "Air Band AM"
  msgstr "Bande Aviation AM"
  
@@ -414,19 +392,7 @@ index b27e124..4c73012 100644
  #: core/ui/ui_screens.c
  msgctxt "HOME_CHIP_CPU_SLOW"
  msgid "CPU slow"
-@@ -6994,11 +7007,6 @@ msgctxt "QUICK_LABEL_DEST"
- msgid "{Destination|Dest}"
- msgstr ""
- 
--#: core/ui/ui_screens.c
--msgctxt "QUICK_LABEL_TALKAROUND"
--msgid "{Talkaround|TalkAr}"
--msgstr "{Mode direct|Direct}"
--
- #: core/ui/ui_screens.c
- msgctxt "QUICK_LABEL_TRUNK"
- msgid "Trunk"
-@@ -7054,6 +7062,11 @@ msgctxt "QUICK_HINT_OK_SETS"
+@@ -7059,6 +7067,11 @@ msgctxt "QUICK_HINT_OK_SETS"
  msgid "  OK sets"
  msgstr "  OK valide"
  
@@ -438,7 +404,7 @@ index b27e124..4c73012 100644
  #: core/ui/ui_screens.c
  msgctxt "QUICK_TITLE"
  msgid "Quick"
-@@ -7064,6 +7077,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
+@@ -7069,6 +7082,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
  msgid "# Signal tools"
  msgstr "# Signaux"
  
@@ -451,7 +417,7 @@ index b27e124..4c73012 100644
  msgctxt "QUICK_HINT"
  msgid "1-9 change  Hold OK save"
 diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
-index 2570462..de50137 100644
+index 13ea6db..7baffc0 100644
 --- a/core/ui/lang/it.po
 +++ b/core/ui/lang/it.po
 @@ -12,18 +12,6 @@ msgstr ""
@@ -497,7 +463,7 @@ index 2570462..de50137 100644
  #: core/ui/ui_menus.c
  msgctxt "ACT_ROW_TALK_TO"
  msgid "Talk to "
-@@ -4599,6 +4597,11 @@ msgctxt "VALUE_NEVER"
+@@ -4604,6 +4602,11 @@ msgctxt "VALUE_NEVER"
  msgid "Never"
  msgstr "Mai"
  
@@ -509,7 +475,7 @@ index 2570462..de50137 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_ACCENT_PINK"
  msgid "Pink"
-@@ -4609,11 +4612,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
+@@ -4614,11 +4617,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
  msgid "Centered Home"
  msgstr "Home centrata"
  
@@ -521,7 +487,7 @@ index 2570462..de50137 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_TAN"
  msgid "Bubble Tan"
-@@ -4624,11 +4622,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
+@@ -4629,11 +4627,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
  msgid "Bubble Olive"
  msgstr "Bolle oliva"
  
@@ -533,7 +499,7 @@ index 2570462..de50137 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_NAVY"
  msgid "Bubble Navy"
-@@ -4664,6 +4657,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
+@@ -4669,6 +4662,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
  msgid "Bubble Light Blue"
  msgstr "Bolle azzurre"
  
@@ -555,15 +521,10 @@ index 2570462..de50137 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_THEME_DARK"
  msgid "Dark"
-@@ -4824,6 +4832,16 @@ msgctxt "KEYFN_VALUE_MONITOR_TOGGLE"
- msgid "Monitor toggle"
- msgstr "Monitor fisso"
+@@ -4834,6 +4842,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
+ msgid "{Talkaround|TalkAr}"
+ msgstr "{Modo diretto|Dir.}"
  
-+#: core/ui/ui_menus.c core/ui/ui_screens.c
-+msgctxt "QUICK_LABEL_TALKAROUND"
-+msgid "{Talkaround|TalkAr}"
-+msgstr "{Modo diretto|Dir.}"
-+
 +#: core/ui/ui_menus.c core/ui/ui_screens.c
 +msgctxt "HOME_CHIP_BROADCAST_FM"
 +msgid "Broadcast FM"
@@ -572,7 +533,7 @@ index 2570462..de50137 100644
  #: core/ui/ui_menus.c
  msgctxt "KEYFN_VALUE_DGID_UP"
  msgid "DG-ID up"
-@@ -5604,6 +5622,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
+@@ -5614,6 +5627,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
  msgid "Night theme: red only"
  msgstr "Tema notte: solo rosso"
  
@@ -584,7 +545,7 @@ index 2570462..de50137 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_WHY_NIGHT_GREEN_ONLY"
  msgid "Night theme uses green"
-@@ -5794,11 +5817,6 @@ msgctxt "SCAN_CHANNEL_LIST"
+@@ -5804,11 +5822,6 @@ msgctxt "SCAN_CHANNEL_LIST"
  msgid "Channel scan list"
  msgstr ""
  
@@ -596,7 +557,7 @@ index 2570462..de50137 100644
  #: core/ui/ui_menus.c
  msgctxt "SCAN_MENU_START"
  msgid "Start scan"
-@@ -6314,11 +6332,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
+@@ -6324,11 +6337,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
  msgid "Air Band AM"
  msgstr "Aereo AM"
  
@@ -608,19 +569,7 @@ index 2570462..de50137 100644
  #: core/ui/ui_screens.c
  msgctxt "HOME_CHIP_CPU_SLOW"
  msgid "CPU slow"
-@@ -6994,11 +7007,6 @@ msgctxt "QUICK_LABEL_DEST"
- msgid "{Destination|Dest}"
- msgstr ""
- 
--#: core/ui/ui_screens.c
--msgctxt "QUICK_LABEL_TALKAROUND"
--msgid "{Talkaround|TalkAr}"
--msgstr "{Modo diretto|Dir.}"
--
- #: core/ui/ui_screens.c
- msgctxt "QUICK_LABEL_TRUNK"
- msgid "Trunk"
-@@ -7054,6 +7062,11 @@ msgctxt "QUICK_HINT_OK_SETS"
+@@ -7059,6 +7067,11 @@ msgctxt "QUICK_HINT_OK_SETS"
  msgid "  OK sets"
  msgstr "  OK imposta"
  
@@ -632,7 +581,7 @@ index 2570462..de50137 100644
  #: core/ui/ui_screens.c
  msgctxt "QUICK_TITLE"
  msgid "Quick"
-@@ -7064,6 +7077,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
+@@ -7069,6 +7082,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
  msgid "# Signal tools"
  msgstr "# Segnali"
  
@@ -645,7 +594,7 @@ index 2570462..de50137 100644
  msgctxt "QUICK_HINT"
  msgid "1-9 change  Hold OK save"
 diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
-index 0d48e1f..d802b20 100644
+index 1f0ed59..046ed21 100644
 --- a/core/ui/lang/zh.po
 +++ b/core/ui/lang/zh.po
 @@ -14,18 +14,6 @@ msgstr ""
@@ -691,7 +640,7 @@ index 0d48e1f..d802b20 100644
  #: core/ui/ui_menus.c
  msgctxt "ACT_ROW_TALK_TO"
  msgid "Talk to "
-@@ -4601,6 +4599,11 @@ msgctxt "VALUE_NEVER"
+@@ -4606,6 +4604,11 @@ msgctxt "VALUE_NEVER"
  msgid "Never"
  msgstr "从不"
  
@@ -703,7 +652,7 @@ index 0d48e1f..d802b20 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_ACCENT_PINK"
  msgid "Pink"
-@@ -4611,11 +4614,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
+@@ -4616,11 +4619,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
  msgid "Centered Home"
  msgstr "主页中置"
  
@@ -715,7 +664,7 @@ index 0d48e1f..d802b20 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_TAN"
  msgid "Bubble Tan"
-@@ -4626,11 +4624,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
+@@ -4631,11 +4629,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
  msgid "Bubble Olive"
  msgstr "橄榄绿气泡"
  
@@ -727,7 +676,7 @@ index 0d48e1f..d802b20 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_NAVY"
  msgid "Bubble Navy"
-@@ -4666,6 +4659,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
+@@ -4671,6 +4664,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
  msgid "Bubble Light Blue"
  msgstr "浅蓝色气泡"
  
@@ -749,15 +698,10 @@ index 0d48e1f..d802b20 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_THEME_DARK"
  msgid "Dark"
-@@ -4826,6 +4834,16 @@ msgctxt "KEYFN_VALUE_MONITOR_TOGGLE"
- msgid "Monitor toggle"
- msgstr "锁定监听"
+@@ -4836,6 +4844,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
+ msgid "{Talkaround|TalkAr}"
+ msgstr "{直通模式|直通}"
  
-+#: core/ui/ui_menus.c core/ui/ui_screens.c
-+msgctxt "QUICK_LABEL_TALKAROUND"
-+msgid "{Talkaround|TalkAr}"
-+msgstr "{直通模式|直通}"
-+
 +#: core/ui/ui_menus.c core/ui/ui_screens.c
 +msgctxt "HOME_CHIP_BROADCAST_FM"
 +msgid "Broadcast FM"
@@ -766,7 +710,7 @@ index 0d48e1f..d802b20 100644
  #: core/ui/ui_menus.c
  msgctxt "KEYFN_VALUE_DGID_UP"
  msgid "DG-ID up"
-@@ -5606,6 +5624,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
+@@ -5616,6 +5629,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
  msgid "Night theme: red only"
  msgstr "晚间主题：仅红色"
  
@@ -778,7 +722,7 @@ index 0d48e1f..d802b20 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_WHY_NIGHT_GREEN_ONLY"
  msgid "Night theme uses green"
-@@ -5796,11 +5819,6 @@ msgctxt "SCAN_CHANNEL_LIST"
+@@ -5806,11 +5824,6 @@ msgctxt "SCAN_CHANNEL_LIST"
  msgid "Channel scan list"
  msgstr ""
  
@@ -790,7 +734,7 @@ index 0d48e1f..d802b20 100644
  #: core/ui/ui_menus.c
  msgctxt "SCAN_MENU_START"
  msgid "Start scan"
-@@ -6316,11 +6334,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
+@@ -6326,11 +6339,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
  msgid "Air Band AM"
  msgstr "航空 AM"
  
@@ -802,19 +746,7 @@ index 0d48e1f..d802b20 100644
  #: core/ui/ui_screens.c
  msgctxt "HOME_CHIP_CPU_SLOW"
  msgid "CPU slow"
-@@ -6996,11 +7009,6 @@ msgctxt "QUICK_LABEL_DEST"
- msgid "{Destination|Dest}"
- msgstr ""
- 
--#: core/ui/ui_screens.c
--msgctxt "QUICK_LABEL_TALKAROUND"
--msgid "{Talkaround|TalkAr}"
--msgstr "{直通模式|直通}"
--
- #: core/ui/ui_screens.c
- msgctxt "QUICK_LABEL_TRUNK"
- msgid "Trunk"
-@@ -7056,6 +7064,11 @@ msgctxt "QUICK_HINT_OK_SETS"
+@@ -7061,6 +7069,11 @@ msgctxt "QUICK_HINT_OK_SETS"
  msgid "  OK sets"
  msgstr "  OK 设定"
  
@@ -826,7 +758,7 @@ index 0d48e1f..d802b20 100644
  #: core/ui/ui_screens.c
  msgctxt "QUICK_TITLE"
  msgid "Quick"
-@@ -7066,6 +7079,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
+@@ -7071,6 +7084,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
  msgid "# Signal tools"
  msgstr "# 信号工具"
  
@@ -852,10 +784,10 @@ index 46c667c..5543a5e 100644
          sb_str(&b, "T");
          if (ch.tx_tone.type == TONE_NONE) sb_chr(&b, '-'); else sb_tone(&b, &ch.tx_tone);
 diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
-index 052fe52..9e320af 100644
+index 704ba21..8d3393e 100644
 --- a/core/ui/ui_menus.c
 +++ b/core/ui/ui_menus.c
-@@ -9233,7 +9233,7 @@ static const int16_t v_style[] = { UI_STYLE_DEFAULT, UI_STYLE_RADIOFOUNDRY, UI_S
+@@ -9237,7 +9237,7 @@ static const int16_t v_style[] = { UI_STYLE_DEFAULT, UI_STYLE_RADIOFOUNDRY, UI_S
  	UI_STYLE_BUBBLE_PURPLE, UI_STYLE_BUBBLE_BLUE, UI_STYLE_BUBBLE_GRAY, UI_STYLE_BUBBLE_GREEN, UI_STYLE_BUBBLE_SKY,
  	UI_STYLE_BUBBLE_LIGHT_PINK,
  #endif
@@ -864,7 +796,7 @@ index 052fe52..9e320af 100644
  };
  static const tr_id_t n_style[] = {
  #if CONFIG_UI_BUBBLES
-@@ -9252,6 +9252,7 @@ static const tr_id_t n_style[] = {
+@@ -9256,6 +9256,7 @@ static const tr_id_t n_style[] = {
  	TRN(SET_VALUE_STYLE_BUBBLE_LIGHT_PINK, "Light Pink"),
  #endif
  	TRX(SET_VALUE_STYLE_FACTORY_CENTERED, "Factory Centered"),
@@ -872,7 +804,7 @@ index 052fe52..9e320af 100644
  };
  _Static_assert(sizeof v_style / sizeof v_style[0] == sizeof n_style / sizeof n_style[0], "visual style labels");
  #endif
-@@ -9610,7 +9611,7 @@ static const set_item_t s_display[] = {
+@@ -9614,7 +9615,7 @@ static const set_item_t s_display[] = {
  		UI_SET_LABEL_FIRST),
  #endif
  #if CONFIG_UI_COLOR && CONFIG_UI_KAWAII
@@ -881,7 +813,7 @@ index 052fe52..9e320af 100644
  		v_style, n_style),
  	TOGGLE(TRN(SET_LABEL_LARGE_CHANNEL_NAME, "Large channel name"), "Home Pink frequency name", UI_SET_HOME_NAME_FIRST),
  #endif
-@@ -10298,6 +10299,12 @@ static const char *set_why_not(const set_item_t *s)
+@@ -10302,6 +10303,12 @@ static const char *set_why_not(const set_item_t *s)
  			int theme = ui_svc_setting_get(UI_SET_THEME);
  			if (theme == UI_THEME_NIGHT)
  				return TR(SET_WHY_NIGHT_RED_ONLY, "Night theme: red only");
@@ -1460,7 +1392,7 @@ index 676b521..bed7b71 100644
  		if (gfx_bpp() == 1 && !focus)
  			x = gfx_text(f, 0, ry + pad, " ", fg);
 diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
-index 147f27c..5e877d9 100644
+index 8a845e9..88d9855 100644
 --- a/core/ui/ui_svc.h
 +++ b/core/ui/ui_svc.h
 @@ -539,6 +539,9 @@ enum {
@@ -1474,7 +1406,7 @@ index 147f27c..5e877d9 100644
  #define UI_STYLE_DEFAULT 0
  
 diff --git a/docs/spec/ui.md b/docs/spec/ui.md
-index c979f73..044bfff 100644
+index 316ef1c..cacbd54 100644
 --- a/docs/spec/ui.md
 +++ b/docs/spec/ui.md
 @@ -104,6 +104,16 @@ bar; those settings are dimmed without changing their saved values. Pink artwork
@@ -1511,7 +1443,7 @@ index 96e686a..f897665 100644
  
  The hint row changes with the situation. What the **Back** key does is always at the right end of the row, above the
 diff --git a/docs/user/17-settings.md b/docs/user/17-settings.md
-index adab394..5ed8e83 100644
+index e22956d..1958c7c 100644
 --- a/docs/user/17-settings.md
 +++ b/docs/user/17-settings.md
 @@ -64,7 +64,7 @@ Some settings are on the menu before the feature behind them exists, or don't ap
@@ -1560,10 +1492,10 @@ index 16e99b9..8c05207 100644
  		view.battery_pct = (uint8_t)atoi(arg);
  		advance(1100);
 diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
-index 601191e..d51e903 100644
+index 67f2343..250312c 100644
 --- a/tests/host/uiFlowTest.c
 +++ b/tests/host/uiFlowTest.c
-@@ -2976,6 +2976,69 @@ static void factory_wiresx_checks(void)
+@@ -2978,6 +2978,69 @@ static void factory_wiresx_checks(void)
  #endif
  }
  
@@ -1633,7 +1565,7 @@ index 601191e..d51e903 100644
  static void factory_dual_zone_checks(void)
  {
  #if CONFIG_DUAL_WATCH
-@@ -3154,7 +3217,8 @@ static void m17_metadata_checks(void)
+@@ -3156,7 +3219,8 @@ static void m17_metadata_checks(void)
  #endif
  			const char *end = "expect:hides=N0CALL";
  #if CONFIG_UI_KAWAII
@@ -1643,7 +1575,7 @@ index 601191e..d51e903 100644
  #endif
              if (!sim_run("dlmode:m17 m17rx:N0CALL,M17TEST,5 expect:shows=N0CALL expect:shows=M17TEST expect:shows=CAN_5 m17rxend", err, sizeof err) ||
                  !sim_run(end, err, sizeof err)) {
-@@ -3253,7 +3317,8 @@ static void scan_and_dv_checks(void)
+@@ -3255,7 +3319,8 @@ static void scan_and_dv_checks(void)
  // call's CAN and call signs, nothing of DMR's (Factory Classic changes only the strip's icons)
  static void hotspot_m17_style_checks(void)
  {
@@ -1653,7 +1585,7 @@ index 601191e..d51e903 100644
  	for (size_t i = 0; i < sizeof styles / sizeof styles[0]; i++) {
  		char err[256] = "";
  		sim_reset(sim_geom_find("240x320i10x5"), SIM_MAP_K);
-@@ -3585,6 +3650,7 @@ int main(int argc, char **argv)
+@@ -3587,6 +3652,7 @@ int main(int argc, char **argv)
  	factory_digital_checks();
  	factory_wiresx_checks();
  	factory_dual_zone_checks();
@@ -1661,7 +1593,7 @@ index 601191e..d51e903 100644
  #if CONFIG_HOTSPOT_M17
  	hotspot_m17_style_checks();
  #endif
-@@ -3614,6 +3680,7 @@ int main(int argc, char **argv)
+@@ -3616,6 +3682,7 @@ int main(int argc, char **argv)
  	centered_home_checks();
  	factory_classic_checks();
  	factory_menu_icon_checks();

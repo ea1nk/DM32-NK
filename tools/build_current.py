@@ -455,6 +455,8 @@ def prepare(tree, dstar=False):
 	run('git', 'apply', '--binary', PATCH_DIR / 'fd6818-dcs-copy.patch', cwd=tree)
 	# Home names the last P25 and NXDN call, a scan says SCAN not DMon (#363); the channel editor offers dPMR (#362)
 	run('git', 'apply', '--binary', PATCH_DIR / 'ui-air-last-heard-scan-word-dpmr.patch', cwd=tree)
+	# APRS AFSK twist: a board's 1200 Hz tone gain over 2200 Hz; the DM-32 sent 2200 Hz 3.5 dB louder (measured off air)
+	run('git', 'apply', '--binary', PATCH_DIR / 'afsk-twist.patch', cwd=tree)
 	if dstar:
 		run('git', 'apply', '--binary', PATCH_DIR / 'dstar-tx-gmsk.patch', cwd=tree)
 		run('git', 'apply', '--binary', PATCH_DIR / 'dstar-rfb-interop.patch', cwd=tree)
@@ -465,6 +467,8 @@ def prepare(tree, dstar=False):
 	run('git', 'apply', '--binary', PATCH_DIR / 'talkaround-key-vfo-home.patch', cwd=tree)
 	run('git', 'apply', '--binary', PATCH_DIR / 'battery-poll.patch', cwd=tree)
 	run('git', 'apply', '--binary', PATCH_DIR / 'p25-trunk-display.patch', cwd=tree)
+	run('git', 'apply', '--binary', PATCH_DIR / 'scan-skip-unknown.patch', cwd=tree)
+	run('python3', tree / 'tools/i18n.py', '--sync', cwd=tree)
 	run('git', 'submodule', 'update', '--init', '--depth=1', 'third_party/FreeRTOS-Kernel', cwd=tree)
 
 
@@ -491,7 +495,8 @@ def main():
 	                help='dedicated build directory (must be empty on first use)')
 	ap.add_argument('--cross', default=os.environ.get('CROSS', str(ROOT / 'toolchain/bin/csky-elf-')))
 	ap.add_argument('--extension', action='append', default=[], choices=(
-		'units', 'saver', 'p25-gps', 'p25-alias', 'dstar-gps', 'ysf-gps', 'm17-gps', 'networks', 'repeaters'),
+		'units', 'saver', 'p25-gps', 'p25-alias', 'dstar-gps', 'ysf-gps', 'm17-gps', 'caller-details', 'networks',
+		'repeaters'),
 		help='opt-in feature for a custom image, repeatable within the same family')
 	ap.add_argument('--lto', action='store_true', help='enable link-time optimization for the firmware image')
 	ap.add_argument('--jobs', type=int, default=min(os.cpu_count() or 2, 8))
@@ -559,7 +564,7 @@ def main():
 	if default_lang != 'en':
 		languages.add(LANGUAGES[default_lang])
 	extra = set(args.extension)
-	caller = extra & {'p25-gps', 'p25-alias', 'dstar-gps', 'ysf-gps', 'm17-gps'}
+	caller = extra & {'p25-gps', 'p25-alias', 'dstar-gps', 'ysf-gps', 'm17-gps', 'caller-details'}
 	directory = extra & {'networks', 'repeaters'}
 	if sum((bool(caller), bool(directory), 'units' in extra)) > 1:
 		ap.error('caller metadata, networks/repeaters and display units use separate source overlays')
@@ -626,9 +631,14 @@ def main():
 	run('git', 'apply', '--binary', PATCH_DIR / 'capacity-plus.patch', cwd=tree)
 	run('git', 'apply', '--binary', PATCH_DIR / 'air-grid-dtmf.patch', cwd=tree)
 	run('git', 'apply', '--binary', PATCH_DIR / 'easy-controls.patch', cwd=tree)
+	# The board registry step reads each board's make variables without this build's CONFIG_ values, so an extension
+	# whose mode another board lacks (--extension p25-gps) no longer fails a check on that board
+	run('git', 'apply', '--binary', PATCH_DIR / 'registry-make-env.patch', cwd=tree)
 	# Keep all existing styles and use the supported size optimization on full images.
 	for patch in ('factory-centered-scroll.patch', 'factory-centered-scroll-tests.patch'):
 		run('git', 'apply', '--binary', '-C1', PATCH_DIR / patch, cwd=tree)
+	# GPS: MGRS beside UTM as a Position format, from the same WGS 84 projection
+	run('git', 'apply', '--binary', PATCH_DIR / 'gps-mgrs.patch', cwd=tree)
 	# Optional overlays are independent of the shipped presets. Keep explicit selections
 	# and fail the build on overflow rather than switching off an existing mode.
 	if 'saver' in extra:
@@ -638,6 +648,9 @@ def main():
 		for patch in ('p25-caller-position.patch', 'p25-soft-id.patch', 'p25-soft-id-tx.patch',
 		              'dstar-caller-position.patch', 'ysf-caller-position.patch', 'm17-caller-position.patch'):
 			run('git', 'apply', '--binary', PATCH_DIR / patch, cwd=tree)
+		# Tools > Caller details (CONFIG_CALLER_DETAILS): the last station heard in any mode, with what the caller
+		# switches chosen read of it
+		run('git', 'apply', '--binary', PATCH_DIR / 'caller-details.patch', cwd=tree)
 	if directory:
 		for patch in ('repeater-networks.patch', 'repeater-list.patch'):
 			run('git', 'apply', '--binary', PATCH_DIR / patch, cwd=tree)
@@ -650,6 +663,7 @@ def main():
 	# APRS: the beacon symbol and comment set on the radio
 	run('git', 'apply', '--binary', PATCH_DIR / 'aprs-symbol-comment.patch', cwd=tree)
 	run('git', 'apply', '--binary', PATCH_DIR / 'my-radio-digital-identity.patch', cwd=tree)
+	run('git', 'apply', '--binary', PATCH_DIR / 'squelch-level-one.patch', cwd=tree)
 	# --- This fork's patches, after upstream's ---
 	# Visual styles Classic Refined and Cards: the Factory Classic layout on panels with a badge per mode
 	run('git', 'apply', '--binary', PATCH_DIR / 'panel-styles.patch', cwd=tree)
@@ -664,6 +678,10 @@ def main():
 	run('git', 'apply', '--binary', PATCH_DIR / 'review-fixes-dec07.patch', cwd=tree)
 	# Start-up and modem task stacks, 64 bytes each: the fork's patches take them just past what stack-check allows
 	run('git', 'apply', '--binary', PATCH_DIR / 'task-stacks.patch', cwd=tree)
+	# The start-up task's deepest path without the settings copy on it: more of its stack free
+	run('git', 'apply', '--binary', PATCH_DIR / 'start-identity-stack.patch', cwd=tree)
+	# UTM / MGRS and the iMet coordinates in integers: nothing else links double and its libm, about 8 KB of flash
+	run('git', 'apply', '--binary', PATCH_DIR / 'gps-integer-math.patch', cwd=tree)
 	run('python3', tree / 'tools/i18n.py', '--sync', cwd=tree)
 	# Pack the final generated UI assets, without dropping languages or visual styles.
 	run('python3', ROOT / 'tools/pack_ui_assets.py', tree, cwd=tree)
