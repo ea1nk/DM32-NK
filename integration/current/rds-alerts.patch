@@ -838,10 +838,10 @@ index ffb91ab0..832b2153 100644
  #if CONFIG_DMR_ROAMING
  	case UI_SET_ROAM_SURVEY:
 diff --git a/docs/spec/airband-and-broadcast.md b/docs/spec/airband-and-broadcast.md
-index de15edbf..25806bc7 100644
+index de15edbf..c617e6a6 100644
 --- a/docs/spec/airband-and-broadcast.md
 +++ b/docs/spec/airband-and-broadcast.md
-@@ -154,7 +154,42 @@ A broadcast VFO band scan follows the configured grid, including the wrap at the
+@@ -154,7 +154,43 @@ A broadcast VFO band scan follows the configured grid, including the wrap at the
  for the tuner to report that it has reached each frequency. The scan compares that frequency's RSSI against the
  squelch threshold on the first valid reading. Where the radio also receives the air band, the scan stays below it.
  
@@ -854,7 +854,8 @@ index de15edbf..25806bc7 100644
 +The chip also passes damaged groups as good ones, so the station's PI is believed after 3 groups in a row and a group
 +with another PI is dropped: it doesn't clear what is known. A group that changes while it is read, or whose block 2
 +needed more than two bits repaired, is dropped too. After 30 groups in a row without the station's PI the chip's RDS
-+decoder is switched off and on, since it can lock on wrongly in the noise before a station. `rda5807m_t.rds_diag`
++decoder is switched off and on, since it can lock on wrongly in the noise before a station. A part of the name or the text already shown changes only when
++the new one comes twice in a row: errors in blocks 3 and 4 are not reported. `rda5807m_t.rds_diag`
 +counts all this for the bench.
 +
 +| Field | Group | Believed after | Use |
@@ -885,7 +886,7 @@ index de15edbf..25806bc7 100644
  
  The HR_C7000 boards share one composition, `platform/hrc7000/bcast_hrc.c` (`hrc_bcast_init`): the RDA5807M driver on
  a bit-banged I2C bus (open-drain SDA) on the board's two pins, an optional enable pin and level, and the board's
-@@ -179,6 +214,7 @@ The board must also set the capability bits; without them the code does nothing
+@@ -179,6 +215,7 @@ The board must also set the capability bits; without them the code does nothing
  | Test | Covers |
  |---|---|
  | `tests/host/radioListenBandsTest.c` | AM and broadcast channels and VFO (manual AM in the RX-only bands), TX refusal, squelch, the steps (the air band step setting), a dead receiver |
@@ -938,7 +939,7 @@ index 1958c7cd..fc5731ae 100644
  | Show talker alias | On, Off | On | Show received talker aliases (names) under the caller's ID | Works |
  | Dual watch talk back | On, Off | Off | Off: a call on the other channel never moves **PTT**. On: when a call ends on the other channel, that channel becomes the selected one for 10 s (restarting with each reply and call there), so **PTT** answers there ([Dual watch](12-scan.md#talk-back)) | Works |
 diff --git a/drivers/bcast/rda5807m/rda5807m.c b/drivers/bcast/rda5807m/rda5807m.c
-index bb969d5f..3f787492 100644
+index bb969d5f..05548bc4 100644
 --- a/drivers/bcast/rda5807m/rda5807m.c
 +++ b/drivers/bcast/rda5807m/rda5807m.c
 @@ -86,6 +86,17 @@ bool rda5807m_power(rda5807m_t *dev, bool on, uint32_t khz)
@@ -1139,7 +1140,7 @@ index bb969d5f..3f787492 100644
  {
  	uint16_t g[4];
  	for (uint8_t i = 0; i < 4; i++)
-@@ -152,11 +310,42 @@ static void rds_group(rda5807m_t *dev)
+@@ -152,23 +310,72 @@ static void rds_group(rda5807m_t *dev)
  			return;
  	if (!g[0])
  		return;
@@ -1181,8 +1182,41 @@ index bb969d5f..3f787492 100644
 +		eon_group(dev, g, khz);
  	if (type == 0) {
  		unsigned seg = g[1] & 3u;
- 		dev->rds.ps[2 * seg] = display_char((uint8_t)(g[3] >> 8));
-@@ -192,11 +381,18 @@ bool rda5807m_status(rda5807m_t *dev, rda5807m_status_t *st)
+-		dev->rds.ps[2 * seg] = display_char((uint8_t)(g[3] >> 8));
+-		dev->rds.ps[2 * seg + 1] = display_char((uint8_t)g[3]);
+-		dev->rds.ps_mask |= (uint8_t)(1u << seg);
++		bool sure = !(dev->rds.ps_mask & (1u << seg)) || dev->rds.ps_heard[seg] == g[3];
++		dev->rds.ps_heard[seg] = g[3];
++		if (sure) {
++			dev->rds.ps[2 * seg] = display_char((uint8_t)(g[3] >> 8));
++			dev->rds.ps[2 * seg + 1] = display_char((uint8_t)g[3]);
++			dev->rds.ps_mask |= (uint8_t)(1u << seg);
++		}
+ 	} else if (type == 2) {
+ 		// Reset on either a Text A/B toggle or a change of group version.
+ 		uint8_t format = (uint8_t)(((g[1] >> 10) & 2u) | ((g[1] >> 4) & 1u));
+ 		if (format != dev->rds.format) {
++			if (dev->rds.text_mask != 0 && !dev->rds.format_changed) {
++				dev->rds.format_changed = true;	// a damaged group, unless the next one says the same
++				return;
++			}
+ 			dev->rds.format = format;
+ 			memset(dev->rds.text, 0, sizeof dev->rds.text);
++			dev->rds.text_mask = 0;
+ 		}
++		dev->rds.format_changed = false;
++		unsigned part = g[1] & 15u;
++		uint32_t heard = (format & 2u) ? g[3] : (uint32_t)g[2] << 16 | g[3];
++		bool sure = !(dev->rds.text_mask & (1u << part)) || dev->rds.text_heard[part] == heard;
++		dev->rds.text_heard[part] = heard;
++		if (!sure) {
++			return;
++		}
++		dev->rds.text_mask |= (uint16_t)(1u << part);
+ 		unsigned count = (format & 2u) ? 2u : 4u;
+ 		unsigned at = count * (g[1] & 15u);
+ 		for (unsigned i = 0; i < count; i++) {
+@@ -192,11 +399,18 @@ bool rda5807m_status(rda5807m_t *dev, rda5807m_status_t *st)
  	st->khz = rda5807m_khz(dev->band, (uint16_t)(a & RDA5807M_READCHAN_MASK));
  	st->done = (a & RDA5807M_STC) != 0;
  	st->seek_failed = (a & RDA5807M_SF) != 0;
@@ -1205,7 +1239,7 @@ index bb969d5f..3f787492 100644
  	st->station = (b & RDA5807M_FM_TRUE) != 0;
  	st->rssi = (uint8_t)(b >> RDA5807M_RSSI_SHIFT);
 diff --git a/drivers/bcast/rda5807m/rda5807m.h b/drivers/bcast/rda5807m/rda5807m.h
-index a9cf5ffc..cfc7b234 100644
+index a9cf5ffc..64f3a620 100644
 --- a/drivers/bcast/rda5807m/rda5807m.h
 +++ b/drivers/bcast/rda5807m/rda5807m.h
 @@ -14,6 +14,7 @@
@@ -1227,10 +1261,14 @@ index a9cf5ffc..cfc7b234 100644
  #define RDA5807M_LO_KHZ		65000u
  #define RDA5807M_SPLIT_KHZ	76000u
  #define RDA5807M_HI_KHZ		108000u
-@@ -97,7 +102,30 @@ typedef struct {
+@@ -97,7 +102,34 @@ typedef struct {
  		uint16_t pi;
  		uint8_t ps_mask, format;
  		char ps[9], text[65];
++		// Each part of the name and the text as last heard: one shown changes when the new one comes twice in a row
++		uint16_t ps_heard[4], text_mask;
++		uint32_t text_heard[16];
++		bool format_changed;	// the group before also had another format than the text shown
 +		uint16_t new_pi;	// another PI than pi, heard new_count times in a row
 +		uint8_t new_count;
 +		uint8_t lost;		// groups in a row without pi: the chip's RDS decoder may have locked on wrongly
@@ -1704,7 +1742,7 @@ index 00000000..1693387d
 +	return failures != 0;
 +}
 diff --git a/tests/host/rda5807mTest.c b/tests/host/rda5807mTest.c
-index 41360695..f11726ca 100644
+index 41360695..e622ebed 100644
 --- a/tests/host/rda5807mTest.c
 +++ b/tests/host/rda5807mTest.c
 @@ -566,6 +566,17 @@ static void test_hal(void)
@@ -1734,7 +1772,39 @@ index 41360695..f11726ca 100644
  	for (int i = 3; i >= 0; i--) {
  		chip.reg[13] = (uint16_t)i;
  		chip.reg[15] = (uint16_t)(0x4142 + i * 0x202);
-@@ -592,14 +603,147 @@ static void test_rds(void)
+@@ -588,18 +599,179 @@ static void test_rds(void)
+ 	CHECK(rda5807m_status(&d, &st) && !strcmp(d.rds.text, "RDS"));
+ 	chip.reg[13] = 0x2810;
+ 	chip.reg[15] = 0x4F4B;
++	CHECK(rda5807m_status(&d, &st) && !strcmp(d.rds.text, "RDS"));	// another text: at its second group
++	chip.reg[13] = 0x2811;
++	chip.reg[15] = 0x0D00;
++	CHECK(rda5807m_status(&d, &st));
++	chip.reg[13] = 0x2810;
++	chip.reg[15] = 0x4F4B;
++	CHECK(rda5807m_status(&d, &st) && !strcmp(d.rds.text, "OK"));
++	// A damaged letter isn't shown over a good one; a real change is, heard twice in a row
++	chip.reg[15] = 0x4F4A;
+ 	CHECK(rda5807m_status(&d, &st) && !strcmp(d.rds.text, "OK"));
++	chip.reg[15] = 0x4F4B;
++	CHECK(rda5807m_status(&d, &st) && !strcmp(d.rds.text, "OK"));
++	chip.reg[15] = 0x4E4F;
++	CHECK(rda5807m_status(&d, &st) && !strcmp(d.rds.text, "OK"));
++	chip.reg[13] = 0x2811;
++	chip.reg[15] = 0x0D00;
++	CHECK(rda5807m_status(&d, &st));
++	chip.reg[13] = 0x2810;
++	chip.reg[15] = 0x4E4F;
++	CHECK(rda5807m_status(&d, &st) && !strcmp(d.rds.text, "NO"));
++	chip.reg[13] = 0;
++	chip.reg[15] = 0x5858;
++	CHECK(rda5807m_status(&d, &st) && !strcmp(d.rds.ps, "ABCDEFGH"));
++	chip.reg[13] = 1;
++	chip.reg[15] = 0x4344;
++	CHECK(rda5807m_status(&d, &st));
++	chip.reg[13] = 0;
++	chip.reg[15] = 0x5858;
++	CHECK(rda5807m_status(&d, &st) && !strcmp(d.rds.ps, "XXCDEFGH"));
  	chip.reg[12] = 0x4321;
  	chip.reg[11] = 3;
  	CHECK(rda5807m_status(&d, &st) && d.rds.pi == 0x1234);
