@@ -383,7 +383,7 @@ index a5688e19..fa4068a3 100644
  void radio_rds_reset(radio_rds_t *r);
  
 diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
-index 1d185a0b..2eef4c17 100644
+index 1d185a0b..c8c0e0bc 100644
 --- a/core/radio/radio_sm.c
 +++ b/core/radio/radio_sm.c
 @@ -910,8 +910,8 @@ static void outputs(radio_sm_t *sm)
@@ -465,6 +465,15 @@ index 1d185a0b..2eef4c17 100644
  	if (got && !bs.pi && sm->view.rds_pi) {
  		sm->view.rds_pi = 0;
  		sm->view.rds_ps[0] = sm->view.rds_text[0] = 0;
+@@ -1813,7 +1833,7 @@ static void vfo_step(radio_sm_t *sm, int dir, uint32_t now_ms)
+ #endif
+ #if CONFIG_BCAST_FM
+ 	if (sm->view.bcast) {
+-		hz = radio_bcast_step(sm->view.ch.rx_hz, dir, sm->set.bcast_step);	// 200 kHz lands on the odd tenths
++		hz = radio_bcast_step(sm->rds.af_khz != 0 ? sm->rds.af_khz * 1000u : sm->view.ch.rx_hz, dir, sm->set.bcast_step);	// 200 kHz lands on the odd tenths
+ 	}
+ #endif
+ 	uint32_t next;
 @@ -9578,6 +9598,9 @@ static void clamp_settings(radio_settings_t *s)
  	if (s->bcast_step > RADIO_BCAST_STEP_100) {
  		s->bcast_step = RADIO_BCAST_STEP_200_ODD;
@@ -1238,7 +1247,7 @@ index 11426554..3a4f262b 100644
  #if CONFIG_AM_RX
  	if (s->type != ST_ACTION && s->id == UI_SET_AIRBAND_STEP)
 diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
-index 354e0e59..e531dfb4 100644
+index 354e0e59..ef6ea02a 100644
 --- a/core/ui/ui_screens.c
 +++ b/core/ui/ui_screens.c
 @@ -1225,6 +1225,12 @@ void ui_draw_title(const font_t *f, int x, int y, int max_w, const char *prefix,
@@ -1293,7 +1302,18 @@ index 354e0e59..e531dfb4 100644
  #ifdef GFX_FIT_TRACE
  /* Test the production scrolling helper, not a duplicate implementation. */
  int ui_factory_scroll_test(void)
-@@ -2105,8 +2119,34 @@ static void sb_nxdn_talk(sbuf_t *b, const radio_view_t *v)
+@@ -1913,6 +1927,10 @@ static void draw_place(const radio_view_t *v, const ui_state_t *s)
+ 	// A trunked memory can still name the primary while the follower is on another channel.
+ 	if (v->ch.mode == RADIO_MODE_P25 && v->p25.trunk != RADIO_P25_TRUNK_OFF && v->p25.control_hz)
+ 		rx_hz = v->p25.voice_hz ? v->p25.voice_hz : v->p25.control_hz;
++#endif
++#if CONFIG_BCAST_FM
++	if (v->bcast && v->rds_af_khz != 0)
++		rx_hz = v->rds_af_khz * 1000u;	// what is heard: AF followed the station there
+ #endif
+ 	char buf[40], fit[40];
+ 	sbuf_t b;
+@@ -2105,8 +2123,34 @@ static void sb_nxdn_talk(sbuf_t *b, const radio_view_t *v)
  }
  #endif
  
@@ -1328,7 +1348,7 @@ index 354e0e59..e531dfb4 100644
  #if CONFIG_DMR
  	if (v->ch.mode == RADIO_MODE_DMR) {
  		draw_talk_dmr(v, label_first);
-@@ -2185,10 +2225,10 @@ static void draw_talk(const radio_view_t *v, bool label_first)
+@@ -2185,10 +2229,10 @@ static void draw_talk(const radio_view_t *v, bool label_first)
  			}
  		}
  #endif
@@ -1341,11 +1361,13 @@ index 354e0e59..e531dfb4 100644
  		sb_str(&b, TR(HOME_STATE_NO_TX_FREQ, "No TX frequency"));
  		c = ui_col.warn;
  #if CONFIG_P25
-@@ -2221,12 +2261,21 @@ static void draw_talk(const radio_view_t *v, bool label_first)
+@@ -2221,12 +2265,23 @@ static void draw_talk(const radio_view_t *v, bool label_first)
  		bool tx = v->state == RS_TX;
  		uint32_t hz = tx ? radio_tx_frequency(v) : v->ch.rx_hz;
  		show_rx = !tx;
 +#if CONFIG_BCAST_FM
++		if (v->bcast && v->rds_af_khz != 0)
++			hz = v->rds_af_khz * 1000u;
 +		// A broadcast station's name in place of the VFO's frequency once more
 +		char name[9];
 +		if (v->vfo && v->bcast && !tx && rds_name(v->rds_ps, name)) {
@@ -1363,29 +1385,28 @@ index 354e0e59..e531dfb4 100644
  	}
  	// The arrow identifies a talk destination. The RX frequency has no PTT marker.
  	const char *icon = show_rx ? "" : GLYPH_ARROW;
-@@ -2439,6 +2488,21 @@ static void draw_chips(const radio_view_t *v, const ui_state_t *s)
+@@ -2439,6 +2494,20 @@ static void draw_chips(const radio_view_t *v, const ui_state_t *s)
  			if (x + gfx_text_width(f, buf) <= w)
  				gfx_text(f, x, y, buf, ui_col.fg);
  		}
 +#if CONFIG_BCAST_FM
-+		// Right: where AF follows the station, else the kind of program
-+		if (v->bcast && (v->rds_af_khz != 0 || rds_pty_name(v) != NULL)) {
-+			sb_init(&b, buf, sizeof buf);
-+			if (v->rds_af_khz != 0) {
-+				sb_str(&b, "AF ");
-+				sb_mhz1(&b, v->rds_af_khz);
-+			} else {
-+				sb_str(&b, rds_pty_name(v));
++		// Right: the kind of program, and that AF moved the station from the frequency tuned
++		if (v->bcast) {
++			int right = w;
++			const char *pty = rds_pty_name(v);
++			if (pty != NULL && x + gfx_text_width(f, pty) <= right) {
++				right -= gfx_text_width(f, pty);
++				gfx_text(f, right, y, pty, ui_col.dim);
++				right -= f->w;
 +			}
-+			int tw = gfx_text_width(f, buf);
-+			if (x + tw <= w)
-+				gfx_text(f, w - tw, y, buf, v->rds_af_khz != 0 ? ui_col.rx : ui_col.dim);
++			if (v->rds_af_khz != 0 && x + gfx_text_width(f, "AF") <= right)
++				gfx_text(f, right - gfx_text_width(f, "AF"), y, "AF", ui_col.rx);
 +		}
 +#endif
  		return;
  	}
  #if CONFIG_P25_TRUNK
-@@ -3644,7 +3708,157 @@ static const char *rds_page(const char *p, unsigned chars, char *out)
+@@ -3644,7 +3713,157 @@ static const char *rds_page(const char *p, unsigned chars, char *out)
  }
  #endif
  
@@ -1544,7 +1565,7 @@ index 354e0e59..e531dfb4 100644
  {
  	const ui_layout_t *L = &ui_layout;
  	const font_t *big = L->medium, *sm = L->small;
-@@ -3658,61 +3872,6 @@ static void draw_activity(const radio_view_t *v, const ui_state_t *s)
+@@ -3658,61 +3877,6 @@ static void draw_activity(const radio_view_t *v, const ui_state_t *s)
  	sbuf_t b;
  	sb_init(&b, buf, sizeof buf);
  
@@ -1606,7 +1627,7 @@ index 354e0e59..e531dfb4 100644
  	// The monitor open on a quiet channel shows the meter too: what the receiver hears with nothing to open the squelch
  	if (v->am_unavailable && v->state != RS_TX_DENIED) {
  		gfx_text_fit(sm, TR(HOME_AM_UNAVAILABLE, "AM unavailable"), w, fit, sizeof fit);
-@@ -3893,6 +4052,19 @@ static void draw_activity(const radio_view_t *v, const ui_state_t *s)
+@@ -3893,6 +4057,19 @@ static void draw_activity(const radio_view_t *v, const ui_state_t *s)
  	}
  }
  
@@ -1683,7 +1704,7 @@ index 832b2153..01155f5d 100644
  #if CONFIG_DMR_ROAMING
  	case UI_SET_ROAM_SURVEY:
 diff --git a/docs/spec/airband-and-broadcast.md b/docs/spec/airband-and-broadcast.md
-index c617e6a6..7ed40503 100644
+index c617e6a6..399ab073 100644
 --- a/docs/spec/airband-and-broadcast.md
 +++ b/docs/spec/airband-and-broadcast.md
 @@ -154,7 +154,7 @@ A broadcast VFO band scan follows the configured grid, including the wrap at the
@@ -1734,13 +1755,13 @@ index c617e6a6..7ed40503 100644
 +   none, the next one is tried, two at most, and then ours is tuned again.
 +4. The next round comes 20 s later at the earliest.
 +
-+What the user tuned stays in the channel or the VFO, and Home shows "AF" and the real frequency. That frequency is the
-+first one looked at in later rounds. A visit for traffic news leaves from and returns to where AF is. Tuning ends it.
++Home shows the frequency heard, with "AF", and the knob steps on from it. What the user tuned stays in the channel or
++the VFO and is the first one looked at in later rounds. A visit for traffic news leaves from and returns to where AF is. Tuning ends it.
 +AF doesn't search during traffic news, an alarm or a scan.
 +
 +**Home.** On the VFO the station's name takes the place of the second frequency, and where the layout has room (the
-+Classic styles at 240x320) the signal is between both. The program type is at the right of "Broadcast FM", or AF's
-+frequency. The station's last whole text stays until the next one is whole:
++Classic styles at 240x320) the signal is between both. The program type is at the right of "Broadcast FM",
++after "AF" when it moved the station. The station's last whole text stays until the next one is whole:
 +stations send two or more in turn, and one takes 5 to 15 s. It slides on one line in the Classic styles and is paged in the others. A tall panel ends with
 +TP, EON and TMC. The PI shows only while the name isn't known. The names of
 +the program types are Europe's (RDS) unless Settings › Talk & listen › Program type says RBDS, North America's, or Off:
@@ -1763,10 +1784,10 @@ index 63566844..b911a184 100644
  | zone journal | Page 1, appended for the zone editor: `zone_jrn_kind` (0 none, 1 add, 2 delete), `zone_jrn_index` (the index added at or deleted from), `zone_jrn_count` (the stored zone count before it, 0 with only the built-in zone). Written before a zone write that moves zone indexes and cleared in the record that moves `zone_index` and `roam_zones` to match; set at power on, the change is finished from the zone list (`zone_edit_settle`, [ui.md](ui.md) 2.2). 0 (no page 1, an older record) = none |
  | language | Page 1, after the zone journal (was reserved): `lang`, the UI's language as its two ISO 639-1 letters (`es`), English `en`; both 0 = never picked, which reads as the build's default language (`CONFIG_LANG_DEFAULT_<CODE>`, else English). A language this image wasn't built with reads as English ([ui.md](ui.md) 4) |
 diff --git a/docs/user/07-channels-zones-vfo.md b/docs/user/07-channels-zones-vfo.md
-index d2f0277a..db9f46b9 100644
+index d2f0277a..86ad86a7 100644
 --- a/docs/user/07-channels-zones-vfo.md
 +++ b/docs/user/07-channels-zones-vfo.md
-@@ -516,8 +516,17 @@ Either way you can type any frequency, 90.2 for example. In the air band **Auto*
+@@ -516,8 +516,18 @@ Either way you can type any frequency, 90.2 for example. In the air band **Auto*
  channels set **Settings > Talk & listen > AM airband step** to 8.33 kHz: only the air band uses it, so the other bands keep
  their steps. Setting the VFO step itself to 8.33 kHz does the same in every band.
  
@@ -1778,8 +1799,9 @@ index d2f0277a..db9f46b9 100644
 +
 +**Follow station (AF)**, in **Settings > Talk & listen**, is for driving or walking out of a transmitter's reach. When the
 +signal gets weak, the radio looks for the same program on the other frequencies that the station announces and moves to
-+a stronger one. You hear short gaps while it looks. Home shows **AF** and the frequency in use; your own frequency stays
-+in the VFO, and tuning returns to it. If the types of program look wrong in North America, set **Program type** to
++a stronger one. You hear short gaps while it looks. Home then shows the new frequency with **AF** beside the
++type of program, and the knob goes on from there. The channel or the VFO keeps your own frequency: the radio goes back
++to it when it is the better one again, and when you select it. If the types of program look wrong in North America, set **Program type** to
 +**RBDS**.
 +
 +When traffic news or an alarm
@@ -2196,7 +2218,7 @@ index 7028dc06..fa093e52 100644
  	bool (*seek)(bool up);
  	// Receiver volume 0..BCAST_VOLUME_MAX
 diff --git a/tests/host/radioListenBandsTest.c b/tests/host/radioListenBandsTest.c
-index 049947a6..5b3df731 100644
+index 049947a6..a548aad1 100644
 --- a/tests/host/radioListenBandsTest.c
 +++ b/tests/host/radioListenBandsTest.c
 @@ -46,7 +46,8 @@ static struct {
@@ -2280,7 +2302,7 @@ index 049947a6..5b3df731 100644
 +	CHECK(sm.view.rds_af_khz == 104300 && sm.view.ch.rx_hz == 98000000 && bc.audio && sm.view.bcast_khz == 104300);
 +	req(RREQ_VFO_STEP, 1);
 +	run(50);
-+	CHECK(sm.view.rds_af_khz == 0 && bc.khz == 98100);
++	CHECK(sm.view.rds_af_khz == 0 && bc.khz == 104500 && sm.view.ch.rx_hz == 104500000);	// on from what Home shows
 +	s.rds_af = false;
 +	s.rds_pty = RADIO_PTY_RDS;
  	// Off the broadcast band it is all gone
@@ -2656,7 +2678,7 @@ index a786b797..27dcf8df 100644
  		view.rds_alert = (uint8_t)rds_alert;
  		view.rds_alert_khz = rds_khz;
 diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
-index ced6f9b5..e716dd47 100644
+index ced6f9b5..e14f4dfa 100644
 --- a/tests/host/uiFlowTest.c
 +++ b/tests/host/uiFlowTest.c
 @@ -526,14 +526,15 @@ static const flow_t flows[] = {
@@ -2674,7 +2696,7 @@ index ced6f9b5..e716dd47 100644
  	{ "RDS: the screen lights for a notice", BCAST_881 " rds:0,0 expect:wake=*", "expect:wake=0 rds:1,0 expect:wake=1 expect:wake=0 rds:3,0", "wake=1", 0, false },
 -	{ "RDS: the setting", "bcast ok 7 3 up", "", "shows=RDS_alerts", 0, false },
 -	{ "RDS: the setting needs a receiver", "ok 7 3 up", "", "hides=RDS_alerts", 0, false },
-+	{ "RDS: where AF follows the station", BCAST_881, "rds:9,104300", "shows=RADIO_5 shows=AF_104.3 freq=88100000", 0, false },
++	{ "RDS: where AF follows the station", BCAST_881, "rds:9,104300", "shows=RADIO_5 shows=104.300 shows=AF hides=88.100 freq=88100000", 0, false },
 +	{ "RDS: the settings", "bcast ok 7 3 up", "", "shows=Program_type shows=Follow_station", 0, false },
 +	{ "RDS: the setting needs a receiver", "ok 7 3 up", "", "hides=Program_type", 0, false },
  	{ "Broadcast FM key tunes the receiver", "bcast", "bcastkey", "vfo=1 freq=88100000 shows=Broadcast_FM", 1, false },
