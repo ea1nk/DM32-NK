@@ -24,6 +24,8 @@ Este fork ya lo incluye. Cuando el original lo integre, dejará de ser una difer
 | **10,2 KB de flash libres** sin quitar funciones: UTM, MGRS e iMet con enteros ([#507](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/507)), una sola rutina para las divisiones de 64 bits ([#508](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/508)) y más pila libre en el arranque ([#509](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/509)) | PR [#510](https://github.com/donttellmeimcute/DM32-nxdn-p25/pull/510) |
 | **RDS estable** en FM comercial: los grupos dañados ya no borran el nombre ni el texto ([#517](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/517)); la barra de señal se ve junto al RDS, con acentos y ñ ([#518](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/518)) | PR [#520](https://github.com/donttellmeimcute/DM32-nxdn-p25/pull/520) |
 | **Avisos RDS**: tráfico (TA), salto a la otra emisora del grupo y vuelta (EON), y alarma PTY 31 ([#519](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/519)). Probado con señal sintética, entre Radio 3 y Radio 5, y comparado con un equipo de medida GSERTEL. Se ajusta en **Ajustes > Hablar y escuchar > Avisos RDS** | PR [#520](https://github.com/donttellmeimcute/DM32-nxdn-p25/pull/520) |
+| **Seguir la emisora (AF)**: si la señal de FM se debilita, la radio pasa sola a otra frecuencia del mismo programa, y la pantalla muestra la que suena ([#530](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/530)). Probado en un DM-32UV con señal sintética; falta probarlo en movimiento. Viene apagado: **Ajustes > Hablar y escuchar > Seguir emisora (AF)** | PR [#531](https://github.com/donttellmeimcute/DM32-nxdn-p25/pull/531) |
+| **Pantalla de FM comercial** en todos los estilos: nombre de la emisora en grande, nivel de señal, tipo de programa (PTY, con nombres RDS o RBDS) y RadioText sin huecos, deslizante en los estilos clásicos ([#530](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/530)). Comprobado con Radio 3 | PR [#531](https://github.com/donttellmeimcute/DM32-nxdn-p25/pull/531) |
 | Correcciones de la recepción **AUTO** ([#521](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/521)): pitidos, avisos y volumen funcionan mientras AUTO escucha; tras **Parar**, AUTO vuelve al cambiar de frecuencia; el mapeo de canales se guarda como cualquier escritura del codeplug (pregunta con un codeplug ajeno); una memoria AUTO muestra en Home el modo detectado; el editor de canales no deja el canal en solo RX al pasar por AUTO | PR [#522](https://github.com/donttellmeimcute/DM32-nxdn-p25/pull/522) |
 
 ### Integrado en el original
@@ -45,7 +47,8 @@ Este fork no publica binarios: se compila con `sh tools/fork/package.sh`, que de
 [donttellmeimcute/DM32-nxdn-p25](https://github.com/donttellmeimcute/DM32-nxdn-p25), synced with it regularly. Only in this fork: the
 Classic Refined and Cards visual styles, and the faster DM-32UV LCD bus (upstream PR #212 by HenriVSL, closed there
 without merging). Sent upstream and pending, already included here: 10.2 KB of flash freed (PR #510), steady RDS with
-traffic announcements, EON and the PTY 31 alarm (PR #520), and fixes to AUTO digital reception (PR #522). Merged upstream: P1 / P2 past
+traffic announcements, EON and the PTY 31 alarm (PR #520), following a weak broadcast station to its other frequencies
+(AF) with a clearer broadcast FM screen (PR #531), and fixes to AUTO digital reception (PR #522). Merged upstream: P1 / P2 past
 the zones (PR #463), the APRS beacon symbol and comment on the radio (PR #465), Monitor in Frequency Scan (PR #316),
 the P25 trunk terminator fix (PR #318) and a test fix (PR #275).
 
