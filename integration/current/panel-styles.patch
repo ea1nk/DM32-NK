@@ -1,5 +1,5 @@
 diff --git a/core/settings/settings.h b/core/settings/settings.h
-index d74a2aa..af3caba 100644
+index d74a2aa7..af3cabaa 100644
 --- a/core/settings/settings.h
 +++ b/core/settings/settings.h
 @@ -251,7 +251,7 @@ typedef struct {
@@ -12,7 +12,7 @@ index d74a2aa..af3caba 100644
  	uint8_t zone_scan_dwell_25ms;	// was reserved_vfo
  	uint8_t home_name_first;	// 1: emphasize the memory channel name in Pink Home
 diff --git a/core/ui/gfx.c b/core/ui/gfx.c
-index 1362d34..b2e7738 100644
+index 1362d348..b2e7738b 100644
 --- a/core/ui/gfx.c
 +++ b/core/ui/gfx.c
 @@ -11,6 +11,7 @@ static int width, height, bpp, stride;	// stride in bytes
@@ -49,7 +49,7 @@ index 1362d34..b2e7738 100644
  int gfx_bpp(void) { return bpp; }
  const void *gfx_framebuffer(void) { return fb_words; }
 diff --git a/core/ui/gfx.h b/core/ui/gfx.h
-index 57e995a..7da272d 100644
+index 57e995a2..7da272d8 100644
 --- a/core/ui/gfx.h
 +++ b/core/ui/gfx.h
 @@ -35,6 +35,9 @@ typedef uint16_t color_t;
@@ -63,13 +63,25 @@ index 57e995a..7da272d 100644
  int gfx_bpp(void);
  const void *gfx_framebuffer(void);
 diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
-index 0a2b4e3..376ef4c 100644
+index c64fa1d1..ac4cc8c5 100644
 --- a/core/ui/lang/es.po
 +++ b/core/ui/lang/es.po
-@@ -12,18 +12,6 @@ msgstr ""
+@@ -1,6 +1,5 @@
+ # SPDX-License-Identifier: MIT
+ # Copyright (c) 2026 The RadioFoundry Authors
+-# Copyright (c) 2026 lyra XE1POC (changes)
+ #
+ # The radio's strings in Español (es; docs/dev/translating.md). Kept in step with the source by
+ # tools/i18n.py --sync: translate the empty msgstr lines; an empty one shows the English.
+@@ -13,23 +12,6 @@ msgstr ""
  "Content-Type: text/plain; charset=UTF-8\n"
  "Content-Transfer-Encoding: 8bit\n"
  
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_UNCONFIRMED"
+-msgid "Unconfirmed"
+-msgstr "Sin confirmar"
+-
 -msgctxt "EASY_MENU_TITLE"
 -msgid "Easy"
 -msgstr "Fácil"
@@ -85,7 +97,7 @@ index 0a2b4e3..376ef4c 100644
  #: core/satellite/ui.c
  msgctxt "SATELLITE_ERR_TLE_SAVE"
  msgid "Couldn't save satellite TLE"
-@@ -369,6 +357,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
+@@ -375,6 +357,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
  msgid "Back to channels"
  msgstr "Volver a canales"
  
@@ -97,7 +109,24 @@ index 0a2b4e3..376ef4c 100644
  #: core/ui/ui_app.c
  msgctxt "SCAN_TOAST_PICK_ZONES"
  msgid "Select zones in Zone scan list"
-@@ -1954,6 +1947,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
+@@ -425,6 +412,16 @@ msgctxt "TALK_TOAST_DEFAULT"
+ msgid "Default: "
+ msgstr "Predet.: "
+ 
++#: core/ui/ui_app.c
++msgctxt "P25T_NO_ACTIVE_TG"
++msgid "No active TG"
++msgstr "Sin TG activo"
++
++#: core/ui/ui_app.c core/ui/ui_menus.c
++msgctxt "YSF_WX_REFUSED"
++msgid "TX refused"
++msgstr "TX rechazado"
++
+ #: core/ui/ui_app.c
+ msgctxt "DIAL_TOAST_SPEED_DIAL"
+ msgid "Speed dial "
+@@ -1960,6 +1957,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
  msgid "1-7 open  Back"
  msgstr "1-7 abrir  Atrás"
  
@@ -109,7 +138,19 @@ index 0a2b4e3..376ef4c 100644
  #: core/ui/ui_menus.c
  msgctxt "ACT_ROW_TALK_TO"
  msgid "Talk to "
-@@ -4604,6 +4602,11 @@ msgctxt "VALUE_NEVER"
+@@ -2980,6 +2982,11 @@ msgctxt "CHAN_TOAST_DCS_DIGITS"
+ msgid "DCS codes use digits 0-7"
+ msgstr "Códigos DCS: dígitos 0-7"
+ 
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_ENTER_ID"
++msgid "Enter a 5-digit ID"
++msgstr "Escribe un ID de 5 dígitos"
++
+ #: core/ui/ui_menus.c
+ msgctxt "CHAN_TOAST_NXDN_ID_MAX"
+ msgid "NXDN IDs go up to 65519"
+@@ -4615,6 +4622,11 @@ msgctxt "VALUE_NEVER"
  msgid "Never"
  msgstr "Nunca"
  
@@ -121,7 +162,7 @@ index 0a2b4e3..376ef4c 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_ACCENT_PINK"
  msgid "Pink"
-@@ -4614,11 +4617,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
+@@ -4625,11 +4637,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
  msgid "Centered Home"
  msgstr "Inicio centrado"
  
@@ -133,7 +174,7 @@ index 0a2b4e3..376ef4c 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_TAN"
  msgid "Bubble Tan"
-@@ -4629,11 +4627,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
+@@ -4640,11 +4647,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
  msgid "Bubble Olive"
  msgstr "Burbujas oliva"
  
@@ -145,7 +186,7 @@ index 0a2b4e3..376ef4c 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_NAVY"
  msgid "Bubble Navy"
-@@ -4669,6 +4662,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
+@@ -4680,6 +4682,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
  msgid "Bubble Light Blue"
  msgstr "Burbujas celestes"
  
@@ -167,7 +208,7 @@ index 0a2b4e3..376ef4c 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_THEME_DARK"
  msgid "Dark"
-@@ -4834,6 +4842,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
+@@ -4845,6 +4862,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
  msgid "{Talkaround|TalkAr}"
  msgstr "{Modo directo|Direct}"
  
@@ -179,7 +220,7 @@ index 0a2b4e3..376ef4c 100644
  #: core/ui/ui_menus.c
  msgctxt "KEYFN_VALUE_DGID_UP"
  msgid "DG-ID up"
-@@ -5614,6 +5627,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
+@@ -5625,6 +5647,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
  msgid "Night theme: red only"
  msgstr "Tema noche: solo rojo"
  
@@ -191,7 +232,7 @@ index 0a2b4e3..376ef4c 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_WHY_NIGHT_GREEN_ONLY"
  msgid "Night theme uses green"
-@@ -5804,11 +5822,6 @@ msgctxt "SCAN_CHANNEL_LIST"
+@@ -5815,11 +5842,6 @@ msgctxt "SCAN_CHANNEL_LIST"
  msgid "Channel scan list"
  msgstr ""
  
@@ -203,7 +244,37 @@ index 0a2b4e3..376ef4c 100644
  #: core/ui/ui_menus.c
  msgctxt "SCAN_MENU_START"
  msgid "Start scan"
-@@ -6324,11 +6337,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
+@@ -5956,14 +5978,9 @@ msgid "No reply"
+ msgstr "Sin respuesta"
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REFUSED"
+-msgid "TX refused"
+-msgstr "TX rechazado"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_ENTER_ID"
+-msgid "Enter a 5-digit ID"
+-msgstr "Escribe un ID de 5 dígitos"
++msgctxt "YSF_WX_UNCONFIRMED"
++msgid "Unconfirmed"
++msgstr "Sin confirmar"
+ 
+ #: core/ui/ui_pin.c
+ msgctxt "PIN_FOUR_HINT"
+@@ -6285,11 +6302,6 @@ msgctxt "VALUE_RAN_ONLY"
+ msgid "RAN only"
+ msgstr "Solo RAN"
+ 
+-#: core/ui/ui_app.c
+-msgctxt "P25T_NO_ACTIVE_TG"
+-msgid "No active TG"
+-msgstr "Sin TG activo"
+-
+ #: core/ui/ui_screens.c
+ msgctxt "HOME_STATE_P25T_HUNT"
+ msgid "Finding system"
+@@ -6340,11 +6352,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
  msgid "Air Band AM"
  msgstr "Banda aérea AM"
  
@@ -215,7 +286,7 @@ index 0a2b4e3..376ef4c 100644
  #: core/ui/ui_screens.c
  msgctxt "HOME_CHIP_CPU_SLOW"
  msgid "CPU slow"
-@@ -7059,6 +7067,11 @@ msgctxt "QUICK_HINT_OK_SETS"
+@@ -7075,6 +7082,11 @@ msgctxt "QUICK_HINT_OK_SETS"
  msgid "  OK sets"
  msgstr "  OK fija"
  
@@ -227,7 +298,7 @@ index 0a2b4e3..376ef4c 100644
  #: core/ui/ui_screens.c
  msgctxt "QUICK_TITLE"
  msgid "Quick"
-@@ -7069,6 +7082,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
+@@ -7085,6 +7097,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
  msgid "# Signal tools"
  msgstr "# Señales"
  
@@ -240,13 +311,25 @@ index 0a2b4e3..376ef4c 100644
  msgctxt "QUICK_HINT"
  msgid "1-9 change  Hold OK save"
 diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
-index bb1b443..af7325f 100644
+index d55bda7f..0aeeb013 100644
 --- a/core/ui/lang/fr.po
 +++ b/core/ui/lang/fr.po
-@@ -12,18 +12,6 @@ msgstr ""
+@@ -1,6 +1,5 @@
+ # SPDX-License-Identifier: MIT
+ # Copyright (c) 2026 The RadioFoundry Authors
+-# Copyright (c) 2026 lyra XE1POC (changes)
+ #
+ # The radio's strings in Français (fr; docs/dev/translating.md). Kept in step with the source by
+ # tools/i18n.py --sync: translate the empty msgstr lines; an empty one shows the English.
+@@ -13,23 +12,6 @@ msgstr ""
  "Content-Type: text/plain; charset=UTF-8\n"
  "Content-Transfer-Encoding: 8bit\n"
  
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_UNCONFIRMED"
+-msgid "Unconfirmed"
+-msgstr "Non confirmé"
+-
 -msgctxt "EASY_MENU_TITLE"
 -msgid "Easy"
 -msgstr "Accès"
@@ -262,7 +345,7 @@ index bb1b443..af7325f 100644
  #: core/satellite/ui.c
  msgctxt "SATELLITE_ERR_TLE_SAVE"
  msgid "Couldn't save satellite TLE"
-@@ -369,6 +357,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
+@@ -375,6 +357,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
  msgid "Back to channels"
  msgstr "Retour aux canaux"
  
@@ -274,7 +357,24 @@ index bb1b443..af7325f 100644
  #: core/ui/ui_app.c
  msgctxt "SCAN_TOAST_PICK_ZONES"
  msgid "Select zones in Zone scan list"
-@@ -1954,6 +1947,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
+@@ -425,6 +412,16 @@ msgctxt "TALK_TOAST_DEFAULT"
+ msgid "Default: "
+ msgstr "Par défaut : "
+ 
++#: core/ui/ui_app.c
++msgctxt "P25T_NO_ACTIVE_TG"
++msgid "No active TG"
++msgstr "Aucun TG actif"
++
++#: core/ui/ui_app.c core/ui/ui_menus.c
++msgctxt "YSF_WX_REFUSED"
++msgid "TX refused"
++msgstr ""
++
+ #: core/ui/ui_app.c
+ msgctxt "DIAL_TOAST_SPEED_DIAL"
+ msgid "Speed dial "
+@@ -1960,6 +1957,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
  msgid "1-7 open  Back"
  msgstr "1-7 ouvrir  Retour"
  
@@ -286,7 +386,19 @@ index bb1b443..af7325f 100644
  #: core/ui/ui_menus.c
  msgctxt "ACT_ROW_TALK_TO"
  msgid "Talk to "
-@@ -4604,6 +4602,11 @@ msgctxt "VALUE_NEVER"
+@@ -2980,6 +2982,11 @@ msgctxt "CHAN_TOAST_DCS_DIGITS"
+ msgid "DCS codes use digits 0-7"
+ msgstr "Codes DCS: 0 à 7"
+ 
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_ENTER_ID"
++msgid "Enter a 5-digit ID"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "CHAN_TOAST_NXDN_ID_MAX"
+ msgid "NXDN IDs go up to 65519"
+@@ -4615,6 +4622,11 @@ msgctxt "VALUE_NEVER"
  msgid "Never"
  msgstr "Jamais"
  
@@ -298,7 +410,7 @@ index bb1b443..af7325f 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_ACCENT_PINK"
  msgid "Pink"
-@@ -4614,11 +4617,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
+@@ -4625,11 +4637,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
  msgid "Centered Home"
  msgstr "Accueil centré"
  
@@ -310,7 +422,7 @@ index bb1b443..af7325f 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_TAN"
  msgid "Bubble Tan"
-@@ -4629,11 +4627,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
+@@ -4640,11 +4647,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
  msgid "Bubble Olive"
  msgstr "Bulles olive"
  
@@ -322,7 +434,7 @@ index bb1b443..af7325f 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_NAVY"
  msgid "Bubble Navy"
-@@ -4669,6 +4662,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
+@@ -4680,6 +4682,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
  msgid "Bubble Light Blue"
  msgstr "Bulles bleu clair"
  
@@ -344,7 +456,7 @@ index bb1b443..af7325f 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_THEME_DARK"
  msgid "Dark"
-@@ -4834,6 +4842,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
+@@ -4845,6 +4862,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
  msgid "{Talkaround|TalkAr}"
  msgstr "{Mode direct|Direct}"
  
@@ -356,7 +468,7 @@ index bb1b443..af7325f 100644
  #: core/ui/ui_menus.c
  msgctxt "KEYFN_VALUE_DGID_UP"
  msgid "DG-ID up"
-@@ -5614,6 +5627,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
+@@ -5625,6 +5647,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
  msgid "Night theme: red only"
  msgstr "Thème nuit : rouge seul"
  
@@ -368,7 +480,7 @@ index bb1b443..af7325f 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_WHY_NIGHT_GREEN_ONLY"
  msgid "Night theme uses green"
-@@ -5804,11 +5822,6 @@ msgctxt "SCAN_CHANNEL_LIST"
+@@ -5815,11 +5842,6 @@ msgctxt "SCAN_CHANNEL_LIST"
  msgid "Channel scan list"
  msgstr ""
  
@@ -380,7 +492,37 @@ index bb1b443..af7325f 100644
  #: core/ui/ui_menus.c
  msgctxt "SCAN_MENU_START"
  msgid "Start scan"
-@@ -6324,11 +6337,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
+@@ -5956,14 +5978,9 @@ msgid "No reply"
+ msgstr ""
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REFUSED"
+-msgid "TX refused"
+-msgstr ""
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_ENTER_ID"
+-msgid "Enter a 5-digit ID"
+-msgstr ""
++msgctxt "YSF_WX_UNCONFIRMED"
++msgid "Unconfirmed"
++msgstr "Non confirmé"
+ 
+ #: core/ui/ui_pin.c
+ msgctxt "PIN_FOUR_HINT"
+@@ -6285,11 +6302,6 @@ msgctxt "VALUE_RAN_ONLY"
+ msgid "RAN only"
+ msgstr "RAN seul"
+ 
+-#: core/ui/ui_app.c
+-msgctxt "P25T_NO_ACTIVE_TG"
+-msgid "No active TG"
+-msgstr "Aucun TG actif"
+-
+ #: core/ui/ui_screens.c
+ msgctxt "HOME_STATE_P25T_HUNT"
+ msgid "Finding system"
+@@ -6340,11 +6352,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
  msgid "Air Band AM"
  msgstr "Bande Aviation AM"
  
@@ -392,7 +534,7 @@ index bb1b443..af7325f 100644
  #: core/ui/ui_screens.c
  msgctxt "HOME_CHIP_CPU_SLOW"
  msgid "CPU slow"
-@@ -7059,6 +7067,11 @@ msgctxt "QUICK_HINT_OK_SETS"
+@@ -7075,6 +7082,11 @@ msgctxt "QUICK_HINT_OK_SETS"
  msgid "  OK sets"
  msgstr "  OK valide"
  
@@ -404,7 +546,7 @@ index bb1b443..af7325f 100644
  #: core/ui/ui_screens.c
  msgctxt "QUICK_TITLE"
  msgid "Quick"
-@@ -7069,6 +7082,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
+@@ -7085,6 +7097,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
  msgid "# Signal tools"
  msgstr "# Signaux"
  
@@ -417,13 +559,25 @@ index bb1b443..af7325f 100644
  msgctxt "QUICK_HINT"
  msgid "1-9 change  Hold OK save"
 diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
-index 13ea6db..7baffc0 100644
+index 97bb770d..1cf2f6be 100644
 --- a/core/ui/lang/it.po
 +++ b/core/ui/lang/it.po
-@@ -12,18 +12,6 @@ msgstr ""
+@@ -1,6 +1,5 @@
+ # SPDX-License-Identifier: MIT
+ # Copyright (c) 2026 The RadioFoundry Authors
+-# Copyright (c) 2026 lyra XE1POC (changes)
+ #
+ # The radio's strings in Italiano (it; docs/dev/translating.md). Kept in step with the source by
+ # tools/i18n.py --sync: translate the empty msgstr lines; an empty one shows the English.
+@@ -13,23 +12,6 @@ msgstr ""
  "Content-Type: text/plain; charset=UTF-8\n"
  "Content-Transfer-Encoding: 8bit\n"
  
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_UNCONFIRMED"
+-msgid "Unconfirmed"
+-msgstr "Non confermato"
+-
 -msgctxt "EASY_MENU_TITLE"
 -msgid "Easy"
 -msgstr "Menu"
@@ -439,7 +593,7 @@ index 13ea6db..7baffc0 100644
  #: core/satellite/ui.c
  msgctxt "SATELLITE_ERR_TLE_SAVE"
  msgid "Couldn't save satellite TLE"
-@@ -369,6 +357,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
+@@ -375,6 +357,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
  msgid "Back to channels"
  msgstr "Torna ai canali"
  
@@ -451,7 +605,24 @@ index 13ea6db..7baffc0 100644
  #: core/ui/ui_app.c
  msgctxt "SCAN_TOAST_PICK_ZONES"
  msgid "Select zones in Zone scan list"
-@@ -1954,6 +1947,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
+@@ -425,6 +412,16 @@ msgctxt "TALK_TOAST_DEFAULT"
+ msgid "Default: "
+ msgstr "Predef.: "
+ 
++#: core/ui/ui_app.c
++msgctxt "P25T_NO_ACTIVE_TG"
++msgid "No active TG"
++msgstr "Nessun TG attivo"
++
++#: core/ui/ui_app.c core/ui/ui_menus.c
++msgctxt "YSF_WX_REFUSED"
++msgid "TX refused"
++msgstr ""
++
+ #: core/ui/ui_app.c
+ msgctxt "DIAL_TOAST_SPEED_DIAL"
+ msgid "Speed dial "
+@@ -1960,6 +1957,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
  msgid "1-7 open  Back"
  msgstr "1-7 apri  Indietro"
  
@@ -463,7 +634,19 @@ index 13ea6db..7baffc0 100644
  #: core/ui/ui_menus.c
  msgctxt "ACT_ROW_TALK_TO"
  msgid "Talk to "
-@@ -4604,6 +4602,11 @@ msgctxt "VALUE_NEVER"
+@@ -2980,6 +2982,11 @@ msgctxt "CHAN_TOAST_DCS_DIGITS"
+ msgid "DCS codes use digits 0-7"
+ msgstr "Codici DCS: cifre 0-7"
+ 
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_ENTER_ID"
++msgid "Enter a 5-digit ID"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "CHAN_TOAST_NXDN_ID_MAX"
+ msgid "NXDN IDs go up to 65519"
+@@ -4615,6 +4622,11 @@ msgctxt "VALUE_NEVER"
  msgid "Never"
  msgstr "Mai"
  
@@ -475,7 +658,7 @@ index 13ea6db..7baffc0 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_ACCENT_PINK"
  msgid "Pink"
-@@ -4614,11 +4617,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
+@@ -4625,11 +4637,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
  msgid "Centered Home"
  msgstr "Home centrata"
  
@@ -487,7 +670,7 @@ index 13ea6db..7baffc0 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_TAN"
  msgid "Bubble Tan"
-@@ -4629,11 +4627,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
+@@ -4640,11 +4647,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
  msgid "Bubble Olive"
  msgstr "Bolle oliva"
  
@@ -499,7 +682,7 @@ index 13ea6db..7baffc0 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_NAVY"
  msgid "Bubble Navy"
-@@ -4669,6 +4662,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
+@@ -4680,6 +4682,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
  msgid "Bubble Light Blue"
  msgstr "Bolle azzurre"
  
@@ -521,7 +704,7 @@ index 13ea6db..7baffc0 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_THEME_DARK"
  msgid "Dark"
-@@ -4834,6 +4842,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
+@@ -4845,6 +4862,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
  msgid "{Talkaround|TalkAr}"
  msgstr "{Modo diretto|Dir.}"
  
@@ -533,7 +716,7 @@ index 13ea6db..7baffc0 100644
  #: core/ui/ui_menus.c
  msgctxt "KEYFN_VALUE_DGID_UP"
  msgid "DG-ID up"
-@@ -5614,6 +5627,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
+@@ -5625,6 +5647,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
  msgid "Night theme: red only"
  msgstr "Tema notte: solo rosso"
  
@@ -545,7 +728,7 @@ index 13ea6db..7baffc0 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_WHY_NIGHT_GREEN_ONLY"
  msgid "Night theme uses green"
-@@ -5804,11 +5822,6 @@ msgctxt "SCAN_CHANNEL_LIST"
+@@ -5815,11 +5842,6 @@ msgctxt "SCAN_CHANNEL_LIST"
  msgid "Channel scan list"
  msgstr ""
  
@@ -557,7 +740,37 @@ index 13ea6db..7baffc0 100644
  #: core/ui/ui_menus.c
  msgctxt "SCAN_MENU_START"
  msgid "Start scan"
-@@ -6324,11 +6337,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
+@@ -5956,14 +5978,9 @@ msgid "No reply"
+ msgstr ""
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REFUSED"
+-msgid "TX refused"
+-msgstr ""
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_ENTER_ID"
+-msgid "Enter a 5-digit ID"
+-msgstr ""
++msgctxt "YSF_WX_UNCONFIRMED"
++msgid "Unconfirmed"
++msgstr "Non confermato"
+ 
+ #: core/ui/ui_pin.c
+ msgctxt "PIN_FOUR_HINT"
+@@ -6285,11 +6302,6 @@ msgctxt "VALUE_RAN_ONLY"
+ msgid "RAN only"
+ msgstr "Solo RAN"
+ 
+-#: core/ui/ui_app.c
+-msgctxt "P25T_NO_ACTIVE_TG"
+-msgid "No active TG"
+-msgstr "Nessun TG attivo"
+-
+ #: core/ui/ui_screens.c
+ msgctxt "HOME_STATE_P25T_HUNT"
+ msgid "Finding system"
+@@ -6340,11 +6352,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
  msgid "Air Band AM"
  msgstr "Aereo AM"
  
@@ -569,7 +782,7 @@ index 13ea6db..7baffc0 100644
  #: core/ui/ui_screens.c
  msgctxt "HOME_CHIP_CPU_SLOW"
  msgid "CPU slow"
-@@ -7059,6 +7067,11 @@ msgctxt "QUICK_HINT_OK_SETS"
+@@ -7075,6 +7082,11 @@ msgctxt "QUICK_HINT_OK_SETS"
  msgid "  OK sets"
  msgstr "  OK imposta"
  
@@ -581,7 +794,7 @@ index 13ea6db..7baffc0 100644
  #: core/ui/ui_screens.c
  msgctxt "QUICK_TITLE"
  msgid "Quick"
-@@ -7069,6 +7082,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
+@@ -7085,6 +7097,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
  msgid "# Signal tools"
  msgstr "# Segnali"
  
@@ -594,13 +807,25 @@ index 13ea6db..7baffc0 100644
  msgctxt "QUICK_HINT"
  msgid "1-9 change  Hold OK save"
 diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
-index 1f0ed59..046ed21 100644
+index 30263975..9607e89b 100644
 --- a/core/ui/lang/zh.po
 +++ b/core/ui/lang/zh.po
-@@ -14,18 +14,6 @@ msgstr ""
+@@ -1,6 +1,5 @@
+ # SPDX-License-Identifier: MIT
+ # Copyright (c) 2026 The RadioFoundry Authors
+-# Copyright (c) 2026 lyra XE1POC (changes)
+ #
+ # The radio's strings in 中文 (zh; docs/dev/translating.md). Kept in step with the source by
+ # tools/i18n.py --sync: translate the empty msgstr lines; an empty one shows the English.
+@@ -15,23 +14,6 @@ msgstr ""
  "Content-Transfer-Encoding: 8bit\n"
  "X-Glyphs: utf8\n"
  
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_UNCONFIRMED"
+-msgid "Unconfirmed"
+-msgstr "未确认"
+-
 -msgctxt "EASY_MENU_TITLE"
 -msgid "Easy"
 -msgstr "快捷"
@@ -616,7 +841,7 @@ index 1f0ed59..046ed21 100644
  #: core/satellite/ui.c
  msgctxt "SATELLITE_ERR_TLE_SAVE"
  msgid "Couldn't save satellite TLE"
-@@ -371,6 +359,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
+@@ -377,6 +359,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
  msgid "Back to channels"
  msgstr "返回信道"
  
@@ -628,7 +853,24 @@ index 1f0ed59..046ed21 100644
  #: core/ui/ui_app.c
  msgctxt "SCAN_TOAST_PICK_ZONES"
  msgid "Select zones in Zone scan list"
-@@ -1956,6 +1949,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
+@@ -427,6 +414,16 @@ msgctxt "TALK_TOAST_DEFAULT"
+ msgid "Default: "
+ msgstr "默认： "
+ 
++#: core/ui/ui_app.c
++msgctxt "P25T_NO_ACTIVE_TG"
++msgid "No active TG"
++msgstr "无 TG"
++
++#: core/ui/ui_app.c core/ui/ui_menus.c
++msgctxt "YSF_WX_REFUSED"
++msgid "TX refused"
++msgstr ""
++
+ #: core/ui/ui_app.c
+ msgctxt "DIAL_TOAST_SPEED_DIAL"
+ msgid "Speed dial "
+@@ -1962,6 +1959,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
  msgid "1-7 open  Back"
  msgstr "1-7 打开  返回"
  
@@ -640,7 +882,19 @@ index 1f0ed59..046ed21 100644
  #: core/ui/ui_menus.c
  msgctxt "ACT_ROW_TALK_TO"
  msgid "Talk to "
-@@ -4606,6 +4604,11 @@ msgctxt "VALUE_NEVER"
+@@ -2982,6 +2984,11 @@ msgctxt "CHAN_TOAST_DCS_DIGITS"
+ msgid "DCS codes use digits 0-7"
+ msgstr "DCS 码仅用 0-7"
+ 
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_ENTER_ID"
++msgid "Enter a 5-digit ID"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "CHAN_TOAST_NXDN_ID_MAX"
+ msgid "NXDN IDs go up to 65519"
+@@ -4617,6 +4624,11 @@ msgctxt "VALUE_NEVER"
  msgid "Never"
  msgstr "从不"
  
@@ -652,7 +906,7 @@ index 1f0ed59..046ed21 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_ACCENT_PINK"
  msgid "Pink"
-@@ -4616,11 +4619,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
+@@ -4627,11 +4639,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
  msgid "Centered Home"
  msgstr "主页中置"
  
@@ -664,7 +918,7 @@ index 1f0ed59..046ed21 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_TAN"
  msgid "Bubble Tan"
-@@ -4631,11 +4629,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
+@@ -4642,11 +4649,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
  msgid "Bubble Olive"
  msgstr "橄榄绿气泡"
  
@@ -676,7 +930,7 @@ index 1f0ed59..046ed21 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_NAVY"
  msgid "Bubble Navy"
-@@ -4671,6 +4664,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
+@@ -4682,6 +4684,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
  msgid "Bubble Light Blue"
  msgstr "浅蓝色气泡"
  
@@ -698,7 +952,7 @@ index 1f0ed59..046ed21 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_THEME_DARK"
  msgid "Dark"
-@@ -4836,6 +4844,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
+@@ -4847,6 +4864,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
  msgid "{Talkaround|TalkAr}"
  msgstr "{直通模式|直通}"
  
@@ -710,7 +964,7 @@ index 1f0ed59..046ed21 100644
  #: core/ui/ui_menus.c
  msgctxt "KEYFN_VALUE_DGID_UP"
  msgid "DG-ID up"
-@@ -5616,6 +5629,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
+@@ -5627,6 +5649,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
  msgid "Night theme: red only"
  msgstr "晚间主题：仅红色"
  
@@ -722,7 +976,7 @@ index 1f0ed59..046ed21 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_WHY_NIGHT_GREEN_ONLY"
  msgid "Night theme uses green"
-@@ -5806,11 +5824,6 @@ msgctxt "SCAN_CHANNEL_LIST"
+@@ -5817,11 +5844,6 @@ msgctxt "SCAN_CHANNEL_LIST"
  msgid "Channel scan list"
  msgstr ""
  
@@ -734,7 +988,37 @@ index 1f0ed59..046ed21 100644
  #: core/ui/ui_menus.c
  msgctxt "SCAN_MENU_START"
  msgid "Start scan"
-@@ -6326,11 +6339,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
+@@ -5958,14 +5980,9 @@ msgid "No reply"
+ msgstr ""
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REFUSED"
+-msgid "TX refused"
+-msgstr ""
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_ENTER_ID"
+-msgid "Enter a 5-digit ID"
+-msgstr ""
++msgctxt "YSF_WX_UNCONFIRMED"
++msgid "Unconfirmed"
++msgstr "未确认"
+ 
+ #: core/ui/ui_pin.c
+ msgctxt "PIN_FOUR_HINT"
+@@ -6287,11 +6304,6 @@ msgctxt "VALUE_RAN_ONLY"
+ msgid "RAN only"
+ msgstr "仅 RAN"
+ 
+-#: core/ui/ui_app.c
+-msgctxt "P25T_NO_ACTIVE_TG"
+-msgid "No active TG"
+-msgstr "无 TG"
+-
+ #: core/ui/ui_screens.c
+ msgctxt "HOME_STATE_P25T_HUNT"
+ msgid "Finding system"
+@@ -6342,11 +6354,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
  msgid "Air Band AM"
  msgstr "航空 AM"
  
@@ -746,7 +1030,7 @@ index 1f0ed59..046ed21 100644
  #: core/ui/ui_screens.c
  msgctxt "HOME_CHIP_CPU_SLOW"
  msgid "CPU slow"
-@@ -7061,6 +7069,11 @@ msgctxt "QUICK_HINT_OK_SETS"
+@@ -7077,6 +7084,11 @@ msgctxt "QUICK_HINT_OK_SETS"
  msgid "  OK sets"
  msgstr "  OK 设定"
  
@@ -758,7 +1042,7 @@ index 1f0ed59..046ed21 100644
  #: core/ui/ui_screens.c
  msgctxt "QUICK_TITLE"
  msgid "Quick"
-@@ -7071,6 +7084,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
+@@ -7087,6 +7099,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
  msgid "# Signal tools"
  msgstr "# 信号工具"
  
@@ -771,7 +1055,7 @@ index 1f0ed59..046ed21 100644
  msgctxt "QUICK_HINT"
  msgid "1-9 change  Hold OK save"
 diff --git a/core/ui/ui_dual.c b/core/ui/ui_dual.c
-index 46c667c..5543a5e 100644
+index 46c667c5..5543a5e9 100644
 --- a/core/ui/ui_dual.c
 +++ b/core/ui/ui_dual.c
 @@ -341,7 +341,7 @@ static void pane_fill(uint8_t i)
@@ -784,10 +1068,10 @@ index 46c667c..5543a5e 100644
          sb_str(&b, "T");
          if (ch.tx_tone.type == TONE_NONE) sb_chr(&b, '-'); else sb_tone(&b, &ch.tx_tone);
 diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
-index 704ba21..8d3393e 100644
+index dfa36b85..9ee393f2 100644
 --- a/core/ui/ui_menus.c
 +++ b/core/ui/ui_menus.c
-@@ -9237,7 +9237,7 @@ static const int16_t v_style[] = { UI_STYLE_DEFAULT, UI_STYLE_RADIOFOUNDRY, UI_S
+@@ -9261,7 +9261,7 @@ static const int16_t v_style[] = { UI_STYLE_DEFAULT, UI_STYLE_RADIOFOUNDRY, UI_S
  	UI_STYLE_BUBBLE_PURPLE, UI_STYLE_BUBBLE_BLUE, UI_STYLE_BUBBLE_GRAY, UI_STYLE_BUBBLE_GREEN, UI_STYLE_BUBBLE_SKY,
  	UI_STYLE_BUBBLE_LIGHT_PINK,
  #endif
@@ -796,7 +1080,7 @@ index 704ba21..8d3393e 100644
  };
  static const tr_id_t n_style[] = {
  #if CONFIG_UI_BUBBLES
-@@ -9256,6 +9256,7 @@ static const tr_id_t n_style[] = {
+@@ -9280,6 +9280,7 @@ static const tr_id_t n_style[] = {
  	TRN(SET_VALUE_STYLE_BUBBLE_LIGHT_PINK, "Light Pink"),
  #endif
  	TRX(SET_VALUE_STYLE_FACTORY_CENTERED, "Factory Centered"),
@@ -804,7 +1088,7 @@ index 704ba21..8d3393e 100644
  };
  _Static_assert(sizeof v_style / sizeof v_style[0] == sizeof n_style / sizeof n_style[0], "visual style labels");
  #endif
-@@ -9614,7 +9615,7 @@ static const set_item_t s_display[] = {
+@@ -9638,7 +9639,7 @@ static const set_item_t s_display[] = {
  		UI_SET_LABEL_FIRST),
  #endif
  #if CONFIG_UI_COLOR && CONFIG_UI_KAWAII
@@ -813,7 +1097,7 @@ index 704ba21..8d3393e 100644
  		v_style, n_style),
  	TOGGLE(TRN(SET_LABEL_LARGE_CHANNEL_NAME, "Large channel name"), "Home Pink frequency name", UI_SET_HOME_NAME_FIRST),
  #endif
-@@ -10302,6 +10303,12 @@ static const char *set_why_not(const set_item_t *s)
+@@ -10326,6 +10327,12 @@ static const char *set_why_not(const set_item_t *s)
  			int theme = ui_svc_setting_get(UI_SET_THEME);
  			if (theme == UI_THEME_NIGHT)
  				return TR(SET_WHY_NIGHT_RED_ONLY, "Night theme: red only");
@@ -827,7 +1111,7 @@ index 704ba21..8d3393e 100644
  				return TR(SET_WHY_NIGHT_GREEN_ONLY, "Night theme uses green");
  		}
 diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
-index 676b521..bed7b71 100644
+index bd9516b6..2699a6ab 100644
 --- a/core/ui/ui_screens.c
 +++ b/core/ui/ui_screens.c
 @@ -67,6 +67,8 @@ ui_colors_t ui_col;
@@ -1091,7 +1375,7 @@ index 676b521..bed7b71 100644
  // The frequency being typed on Home: MHz digits, then decimals, with blanks for the next digits.
  static void home_entry_text(const ui_state_t *s, char *buf, size_t len)
  {
-@@ -4502,13 +4650,35 @@ static bool classic_air_portrait(const radio_view_t *v, const ui_state_t *s)
+@@ -4507,13 +4655,35 @@ static bool classic_air_portrait(const radio_view_t *v, const ui_state_t *s)
  #endif
  
      gfx_clear(ui_col.bg);
@@ -1129,7 +1413,7 @@ index 676b521..bed7b71 100644
      int next = s->entry ? y : factory_frequency(hz, y, L->hint_y - 6 * sm->h, tx ? ui_col.tx : receiving ? ui_col.rx : ui_col.fg);
      if (next == y) {
          if (s->entry) home_entry_text(s, buf, sizeof buf);
-@@ -4518,7 +4688,8 @@ static bool classic_air_portrait(const radio_view_t *v, const ui_state_t *s)
+@@ -4523,7 +4693,8 @@ static bool classic_air_portrait(const radio_view_t *v, const ui_state_t *s)
      y = next;
      // Factory Centered gives mode/power priority below the frequency.
      if (!factory_centered()) y = factory_home_meter(v, sm, y, receiving);
@@ -1139,7 +1423,7 @@ index 676b521..bed7b71 100644
      if (v->am || v->ch.rx_only) sb_str(&b, "RX only");
      else sb_str(&b, ui_power_name(v->power, radio_tx_frequency(v)));
  #if CONFIG_DMR
-@@ -4529,7 +4700,13 @@ static bool classic_air_portrait(const radio_view_t *v, const ui_state_t *s)
+@@ -4534,7 +4705,13 @@ static bool classic_air_portrait(const radio_view_t *v, const ui_state_t *s)
      y = call_line(sm, y, buf, ui_col.dim);
      if (factory_centered()) y = factory_home_meter(v, sm, y, receiving);
      y = call_line(sm, y, detail, ui_col.dim) + 2;
@@ -1154,7 +1438,7 @@ index 676b521..bed7b71 100644
      // Fixed target and caller rows: no movement as a call starts or ends.
      sb_init(&b, buf, sizeof buf);
      if (!analog) sb_str(&b, "To ");
-@@ -4591,6 +4768,7 @@ static bool classic_air_portrait(const radio_view_t *v, const ui_state_t *s)
+@@ -4596,6 +4773,7 @@ static bool classic_air_portrait(const radio_view_t *v, const ui_state_t *s)
              }
          }
      }
@@ -1162,7 +1446,7 @@ index 676b521..bed7b71 100644
      ui_draw_banner(s);
      ui_draw_bottom(s, tx && !data ? TR(CALL_HINT_RELEASE_PTT, "Release PTT to stop") : home_hint(v, s));
      return true;
-@@ -5316,21 +5494,59 @@ static void factory_dual_pane(const radio_view_t *v, const ui_state_t *s, int i,
+@@ -5321,21 +5499,59 @@ static void factory_dual_pane(const radio_view_t *v, const ui_state_t *s, int i,
      color_t c = tx ? ui_col.tx : rx ? ui_col.rx : ui_col.fg;
      char buf[64]; sbuf_t b;
      unsigned slot = (unsigned)i * 4u;
@@ -1225,7 +1509,7 @@ index 676b521..bed7b71 100644
          factory_scroll(sm, 0, y, w - right - 4, p->zone, ui_col.warn, s->now_ms, slot + 1u, false);
      }
      y += sm->h + 1;
-@@ -5372,6 +5588,7 @@ static void factory_dual_pane(const radio_view_t *v, const ui_state_t *s, int i,
+@@ -5377,6 +5593,7 @@ static void factory_dual_pane(const radio_view_t *v, const ui_state_t *s, int i,
      int my = end - sm->h;
      gfx_text(sm, w - right, my, buf, ui_col.dim);
      draw_meter(0, my + 1, w - right - 4, sm->h - 2, dbm ? dbm : -140);
@@ -1233,7 +1517,7 @@ index 676b521..bed7b71 100644
  }
  #endif
  
-@@ -5389,7 +5606,8 @@ void ui_draw_home_dual(const radio_view_t *v, const ui_state_t *s)
+@@ -5394,7 +5611,8 @@ void ui_draw_home_dual(const radio_view_t *v, const ui_state_t *s)
      if (factory_ui_enabled() && gfx_width() >= 200 && gfx_height() >= 300 && !s->home_compact_dual) {
          int top = L->strip_h + 2, gap = 4, ph = (L->hint_y - top - gap) / 2;
          factory_dual_pane(v, s, 0, top, ph);
@@ -1243,7 +1527,7 @@ index 676b521..bed7b71 100644
          factory_dual_pane(v, s, 1, top + ph + gap, ph);
      } else
  #endif
-@@ -5851,23 +6069,35 @@ static void kawaii_grid(const ui_list_t *l, int y, int bottom)
+@@ -5856,23 +6074,35 @@ static void kawaii_grid(const ui_list_t *l, int y, int bottom)
  #endif
  
  #include "factory_hub_art.inc"
@@ -1290,7 +1574,7 @@ index 676b521..bed7b71 100644
      for (int yy = 0; yy < sz; yy++) {
          int sy = (2 * yy + 1) * 24 / (2 * sz);
          for (int xx = 0; xx < sz; xx++) {
-@@ -5889,9 +6119,64 @@ static __attribute__((noinline)) int factory_hub_icon(int x, int y, int row_h, c
+@@ -5894,9 +6124,64 @@ static __attribute__((noinline)) int factory_hub_icon(int x, int y, int row_h, c
              gfx_pixel(x + xx, y + yy, c);
          }
      }
@@ -1356,7 +1640,7 @@ index 676b521..bed7b71 100644
  void ui_draw_list(const radio_view_t *v, const ui_state_t *s, const ui_list_t *l)
  {
  #if CONFIG_UI_KAWAII && CONFIG_UI_BUBBLES && CONFIG_UI_BUBBLE_FONT
-@@ -5917,6 +6202,12 @@ void ui_draw_list(const radio_view_t *v, const ui_state_t *s, const ui_list_t *l
+@@ -5922,6 +6207,12 @@ void ui_draw_list(const radio_view_t *v, const ui_state_t *s, const ui_list_t *l
  		row_h += 6;
  #endif
  #if CONFIG_UI_KAWAII
@@ -1369,7 +1653,7 @@ index 676b521..bed7b71 100644
  	if (kawaii() && l->grid && l->body == NULL && l->count > 0) {
  		kawaii_grid(l, y, y_end);
  		ui_draw_banner(s);
-@@ -5972,7 +6263,7 @@ void ui_draw_list(const radio_view_t *v, const ui_state_t *s, const ui_list_t *l
+@@ -5977,7 +6268,7 @@ void ui_draw_list(const radio_view_t *v, const ui_state_t *s, const ui_list_t *l
  			fg = gfx_bpp() == 1 ? ui_col.bg : (it.flags & UI_ITEM_EDIT) ? colored_pill_fg() : ui_col.focus_fg;
  			vfg = fg;
  		}
@@ -1378,7 +1662,7 @@ index 676b521..bed7b71 100644
  #if CONFIG_UI_KAWAII && CONFIG_UI_BUBBLES && !CONFIG_UI_BUBBLE_FONT
  		if (compact) {
  			kawaii_card(2, ry + 1, w - 4, row_h - 2, focus ?
-@@ -5996,6 +6287,12 @@ void ui_draw_list(const radio_view_t *v, const ui_state_t *s, const ui_list_t *l
+@@ -6001,6 +6292,12 @@ void ui_draw_list(const radio_view_t *v, const ui_state_t *s, const ui_list_t *l
  				x = 19;
  			}
  		}
@@ -1392,7 +1676,7 @@ index 676b521..bed7b71 100644
  		if (gfx_bpp() == 1 && !focus)
  			x = gfx_text(f, 0, ry + pad, " ", fg);
 diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
-index 8a845e9..88d9855 100644
+index ebdd5c05..8e008e25 100644
 --- a/core/ui/ui_svc.h
 +++ b/core/ui/ui_svc.h
 @@ -539,6 +539,9 @@ enum {
@@ -1406,7 +1690,7 @@ index 8a845e9..88d9855 100644
  #define UI_STYLE_DEFAULT 0
  
 diff --git a/docs/spec/ui.md b/docs/spec/ui.md
-index 316ef1c..cacbd54 100644
+index 316ef1c3..cacbd540 100644
 --- a/docs/spec/ui.md
 +++ b/docs/spec/ui.md
 @@ -104,6 +104,16 @@ bar; those settings are dimmed without changing their saved values. Pink artwork
@@ -1427,7 +1711,7 @@ index 316ef1c..cacbd54 100644
  talk target where they fit, gives the status strip more height, and draws a thicker highlight divider. Its larger
  battery and signal icons give way when unread or lock indicators need space. The Zone name on Home setting applies
 diff --git a/docs/user/06-home-screen.md b/docs/user/06-home-screen.md
-index 96e686a..f897665 100644
+index 96e686a9..f8976651 100644
 --- a/docs/user/06-home-screen.md
 +++ b/docs/user/06-home-screen.md
 @@ -42,6 +42,11 @@ channel and talk target on single-channel Home, a highlighted divider, and large
@@ -1443,7 +1727,7 @@ index 96e686a..f897665 100644
  
  The hint row changes with the situation. What the **Back** key does is always at the right end of the row, above the
 diff --git a/docs/user/17-settings.md b/docs/user/17-settings.md
-index e22956d..1958c7c 100644
+index e22956da..1958c7cd 100644
 --- a/docs/user/17-settings.md
 +++ b/docs/user/17-settings.md
 @@ -64,7 +64,7 @@ Some settings are on the menu before the feature behind them exists, or don't ap
@@ -1456,7 +1740,7 @@ index e22956d..1958c7c 100644
  | Large channel name | On, Off | Off | On Pink Home, emphasizes a stored channel’s name and keeps the frequency visible | Works |
  | Zone name on Home | On, Off | On | Shows the active zone when there is room. The VFO still shows its frequency information. | Works |
 diff --git a/tests/host/Makefile b/tests/host/Makefile
-index 31ed66d..3abe656 100644
+index 31ed66d0..3abe656c 100644
 --- a/tests/host/Makefile
 +++ b/tests/host/Makefile
 @@ -929,6 +929,11 @@ check-bubble-ui: uiFlowTestBubble uiFlowTestBubbleCompact
@@ -1472,10 +1756,10 @@ index 31ed66d..3abe656 100644
  	$(CC) $(UIFLAGS) -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 -o $@ uiFlowTest.c $(UIAPP) -lz -lm
  
 diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
-index 16e99b9..8c05207 100644
+index 3a4a09b1..8bd4f390 100644
 --- a/tests/host/sim/ui_sim.c
 +++ b/tests/host/sim/ui_sim.c
-@@ -4474,6 +4474,15 @@ static bool run_token(char *t, char *err, size_t len)
+@@ -4502,6 +4502,15 @@ static bool run_token(char *t, char *err, size_t len)
  		ui_svc_setting_set(UI_SET_GPS, strcmp(arg, "on") == 0);
  		return true;
  	}
@@ -1492,10 +1776,10 @@ index 16e99b9..8c05207 100644
  		view.battery_pct = (uint8_t)atoi(arg);
  		advance(1100);
 diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
-index 67f2343..250312c 100644
+index e389b0ea..5136ab73 100644
 --- a/tests/host/uiFlowTest.c
 +++ b/tests/host/uiFlowTest.c
-@@ -2978,6 +2978,69 @@ static void factory_wiresx_checks(void)
+@@ -3005,6 +3005,69 @@ static void factory_wiresx_checks(void)
  #endif
  }
  
@@ -1565,7 +1849,7 @@ index 67f2343..250312c 100644
  static void factory_dual_zone_checks(void)
  {
  #if CONFIG_DUAL_WATCH
-@@ -3156,7 +3219,8 @@ static void m17_metadata_checks(void)
+@@ -3183,7 +3246,8 @@ static void m17_metadata_checks(void)
  #endif
  			const char *end = "expect:hides=N0CALL";
  #if CONFIG_UI_KAWAII
@@ -1575,7 +1859,7 @@ index 67f2343..250312c 100644
  #endif
              if (!sim_run("dlmode:m17 m17rx:N0CALL,M17TEST,5 expect:shows=N0CALL expect:shows=M17TEST expect:shows=CAN_5 m17rxend", err, sizeof err) ||
                  !sim_run(end, err, sizeof err)) {
-@@ -3255,7 +3319,8 @@ static void scan_and_dv_checks(void)
+@@ -3282,7 +3346,8 @@ static void scan_and_dv_checks(void)
  // call's CAN and call signs, nothing of DMR's (Factory Classic changes only the strip's icons)
  static void hotspot_m17_style_checks(void)
  {
@@ -1585,7 +1869,7 @@ index 67f2343..250312c 100644
  	for (size_t i = 0; i < sizeof styles / sizeof styles[0]; i++) {
  		char err[256] = "";
  		sim_reset(sim_geom_find("240x320i10x5"), SIM_MAP_K);
-@@ -3587,6 +3652,7 @@ int main(int argc, char **argv)
+@@ -3614,6 +3679,7 @@ int main(int argc, char **argv)
  	factory_digital_checks();
  	factory_wiresx_checks();
  	factory_dual_zone_checks();
@@ -1593,7 +1877,7 @@ index 67f2343..250312c 100644
  #if CONFIG_HOTSPOT_M17
  	hotspot_m17_style_checks();
  #endif
-@@ -3616,6 +3682,7 @@ int main(int argc, char **argv)
+@@ -3643,6 +3709,7 @@ int main(int argc, char **argv)
  	centered_home_checks();
  	factory_classic_checks();
  	factory_menu_icon_checks();
