@@ -712,7 +712,7 @@ def main():
 	run('git', 'apply', '--binary', PATCH_DIR / 'rds-alerts.patch', cwd=tree)
 	# Broadcast FM: alternative frequencies (AF), the program type, the other station's name, and its screen laid out anew
 	run('git', 'apply', '--binary', PATCH_DIR / 'rds-af.patch', cwd=tree)
-	# ACARS alone of the Phase 2 build's data RX, which brings its own: aircraft messages on the airband, the last one whole
+	# ACARS alone of the Phase 2 build's data RX, which brings its own: aircraft messages on the airband, the last eight
 	if not args.p25_phase2:
 		shutil.copyfile(ROOT / 'experimental/data-rx/data_rx.h', tree / 'core/radio/data_rx.h')
 		run('git', 'apply', '--binary', PATCH_DIR / 'acars-rx.patch', cwd=tree)

@@ -49,19 +49,20 @@ index 5e71208e..73ba6e49 100644
  		hrc7000_audio_bits(&modem, play ? C7_AUDIO_FM_PLAY : 0, play ? 0 : C7_AUDIO_FM_PLAY);
  		hrc_irq_restore(s);
 diff --git a/core/radio/radio.h b/core/radio/radio.h
-index 16b0d2fb..ee141b11 100644
+index 16b0d2fb..47c7d7c7 100644
 --- a/core/radio/radio.h
 +++ b/core/radio/radio.h
-@@ -561,6 +561,8 @@ typedef struct {
+@@ -561,6 +561,9 @@ typedef struct {
  		uint16_t pitch_hz;
  		int16_t rssi_dbm;
  		uint8_t wpm, tx_deny;
 +		uint8_t data_mode;	// the ACARS receiver is on (1)
-+		uint8_t data_seq;	// changes with each message: radio_acars_text()
++		uint16_t acars_last;	// the newest ACARS message kept (radio_acars_get), 0 = none since start-up
++		uint16_t acars_ok, acars_bad;	// blocks received and damaged since the session began
  		bool active, preview, evidence, refused, key_armed, rf_tx, rf_envelope;
  	} cw;
  #endif
-@@ -760,9 +762,13 @@ void radio_req_tone_scan(radio_tscan_cmd_t cmd);
+@@ -760,9 +763,22 @@ void radio_req_tone_scan(radio_tscan_cmd_t cmd);
  enum {
  	CW_CONFIG, CW_RX_START, CW_RX_STOP, CW_PREVIEW_CQ, CW_PREVIEW_CALL, CW_PREVIEW_73,
  	CW_KEY_DOWN, CW_KEY_UP, CW_PREVIEW_TEXT, CW_CANCEL, CW_KEY_ARM,
@@ -71,13 +72,22 @@ index 16b0d2fb..ee141b11 100644
  };
  void radio_req_cw(uint8_t action, uint8_t wpm, uint16_t pitch_hz);
 +#define RADIO_ACARS_TEXT	241u
-+// The last ACARS message (aircraft, label, text), "" for none since start-up. For the UI task
-+void radio_acars_text(char out[RADIO_ACARS_TEXT]);
++#define RADIO_ACARS_KEPT	8u
++#define RADIO_ACARS_BODY	11u	// the message's own text in radio_acars_t.text
++typedef struct {
++	uint32_t ms;		// hal_millis() when it was received
++	uint16_t id;		// 1 for the first one kept, then one more each
++	char text[RADIO_ACARS_TEXT];	// "ADDRESS LB text": the aircraft's 7 characters, the label's 2
++} radio_acars_t;
++// One of the last RADIO_ACARS_KEPT messages (ids up to view.cw.acars_last); false: no longer kept. For the UI task
++bool radio_acars_get(uint16_t id, radio_acars_t *out);
++// Keep messages without text as well (link tests, acknowledgments). Off at start-up: they are only counted
++void radio_acars_keep_empty(bool keep);
  bool radio_req_cw_text(const char *text, uint8_t len, uint8_t wpm, uint16_t pitch_hz);
  bool radio_req_cw_send_text(const char *text, uint8_t len, uint8_t wpm, uint16_t pitch_hz);
  #endif
 diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
-index c7fe9440..87465ee8 100644
+index c7fe9440..5b432c66 100644
 --- a/core/radio/radio_sm.c
 +++ b/core/radio/radio_sm.c
 @@ -11463,6 +11463,11 @@ static void monitor_tick(radio_sm_t *sm, uint32_t now_ms)
@@ -136,7 +146,7 @@ index c7fe9440..87465ee8 100644
  	    (sm->view.state != RS_IDLE && sm->view.state != RS_RX))
  		return false;
  #if CONFIG_APRS_AFSK
-@@ -11502,6 +11521,70 @@ static bool cw_tool_available(const radio_sm_t *sm)
+@@ -11502,6 +11521,92 @@ static bool cw_tool_available(const radio_sm_t *sm)
  	return true;
  }
  
@@ -145,35 +155,57 @@ index c7fe9440..87465ee8 100644
 +	return cw_channel_ok(sm, 0);
 +}
 +
-+static char acars_last[RADIO_ACARS_TEXT];
++static radio_acars_t acars_kept[RADIO_ACARS_KEPT];
 +static volatile uint8_t acars_writes;
++static volatile bool acars_empty;	// keep messages without text as well
 +
-+static void acars_keep(radio_sm_t *sm, const data_text_t *t)
++void radio_acars_keep_empty(bool keep) { acars_empty = keep; }
++
++static void acars_keep(radio_sm_t *sm, const data_text_t *t, uint32_t now_ms)
 +{
-+	_Static_assert(sizeof t->s == sizeof acars_last, "ACARS text");
-+	memcpy(acars_last, t->s, sizeof acars_last);
++	_Static_assert(sizeof t->s == RADIO_ACARS_TEXT, "ACARS text");
++	sm->view.cw.acars_ok++;
++	changed(sm);
++	uint8_t i = RADIO_ACARS_BODY;
++	while (i < t->len && t->s[i] == ' ')
++		i++;
++	if (i >= t->len && !acars_empty)
++		return;
++	if (++sm->view.cw.acars_last == 0)
++		sm->view.cw.acars_last = 1;
++	radio_acars_t *m = &acars_kept[sm->view.cw.acars_last % RADIO_ACARS_KEPT];
++	m->ms = now_ms;
++	m->id = sm->view.cw.acars_last;
++	memcpy(m->text, t->s, sizeof m->text);
 +	__asm__ volatile ("" : : : "memory");
 +	acars_writes++;
-+	sm->view.cw.data_seq++;
-+	changed(sm);
 +}
 +
-+void radio_acars_text(char out[RADIO_ACARS_TEXT])
++bool radio_acars_get(uint16_t id, radio_acars_t *out)
 +{
 +	uint8_t before;
 +	do {	// the radio task has the higher priority: a copy it broke into is made again
 +		before = acars_writes;
 +		__asm__ volatile ("" : : : "memory");
-+		memcpy(out, acars_last, RADIO_ACARS_TEXT);
++		*out = acars_kept[id % RADIO_ACARS_KEPT];
 +		__asm__ volatile ("" : : : "memory");
 +	} while (before != acars_writes);
-+	out[RADIO_ACARS_TEXT - 1u] = 0;
++	return id != 0 && out->id == id;
 +}
 +
-+static void acars_feed(data_rx_t *r, const int16_t *pcm, unsigned n)
++// The blocks damaged among these samples: the address, the label and the start of text came through, the rest didn't
++static unsigned acars_feed(data_rx_t *r, const int16_t *pcm, unsigned n)
 +{
-+	for (unsigned i = 0; i < n; i++)
-+		dr_acars_sample(&r->d.acars, pcm[i], &r->work, &r->last);
++	dr_acars_t *a = &r->d.acars;
++	unsigned bad = 0;
++	for (unsigned i = 0; i < n; i++) {
++		bool block = a->lock && a->bytes >= 13u;
++		uint8_t sequence = r->last.sequence;
++		dr_acars_sample(a, pcm[i], &r->work, &r->last);
++		if (block && !a->lock && r->last.sequence == sequence)
++			bad++;
++	}
++	return bad;
 +}
 +
 +static bool capture_start(radio_sm_t *sm, unsigned mode)
@@ -207,7 +239,7 @@ index c7fe9440..87465ee8 100644
  static bool cw_tool_in_use(const radio_sm_t *sm)
  {
  	return sm->view.cw.active || sm->view.cw.preview || sm->view.cw.key_armed || sm->view.cw.rf_tx;
-@@ -11560,7 +11643,7 @@ static void cw_tool_preview(radio_sm_t *sm, const char *text, uint8_t len)
+@@ -11560,7 +11665,7 @@ static void cw_tool_preview(radio_sm_t *sm, const char *text, uint8_t len)
  
  void radio_sm_cw_text(radio_sm_t *sm, const char *text, uint8_t len, uint32_t control)
  {
@@ -216,7 +248,7 @@ index c7fe9440..87465ee8 100644
  		return;
  #if CONFIG_MONITOR_SCAN
  	if (sm->monitor_session.owns_rx)
-@@ -11625,7 +11708,7 @@ static void cw_rf_begin(radio_sm_t *sm, const char *text, uint8_t len, uint32_t
+@@ -11625,7 +11730,7 @@ static void cw_rf_begin(radio_sm_t *sm, const char *text, uint8_t len, uint32_t
  
  void radio_sm_cw_send_text(radio_sm_t *sm, const char *text, uint8_t len, uint32_t control, uint32_t now_ms)
  {
@@ -225,7 +257,7 @@ index c7fe9440..87465ee8 100644
  		return;
  	cw_tool_config(sm, control);
  	cw_rf_begin(sm, text, len, now_ms);
-@@ -11633,6 +11716,10 @@ void radio_sm_cw_send_text(radio_sm_t *sm, const char *text, uint8_t len, uint32
+@@ -11633,6 +11738,10 @@ void radio_sm_cw_send_text(radio_sm_t *sm, const char *text, uint8_t len, uint32
  
  static void cw_tool_request(radio_sm_t *sm, uint32_t control, uint32_t now_ms)
  {
@@ -236,7 +268,7 @@ index c7fe9440..87465ee8 100644
  	if (sm->view.cw.rf_tx && (uint8_t)control != CW_CANCEL)
  		return;
  	cw_tool_config(sm, control);
-@@ -11643,7 +11730,8 @@ static void cw_tool_request(radio_sm_t *sm, uint32_t control, uint32_t now_ms)
+@@ -11643,7 +11752,8 @@ static void cw_tool_request(radio_sm_t *sm, uint32_t control, uint32_t now_ms)
  		break;
  	case CW_RX_START:
  	case CW_RX_RF_START:
@@ -246,7 +278,7 @@ index c7fe9440..87465ee8 100644
  			cw_receive_stop(sm);
  			sm->view.cw.key_armed = false;
  			sm->view.cw.rf_envelope = (uint8_t)control == CW_RX_RF_START;
-@@ -11666,7 +11754,7 @@ static void cw_tool_request(radio_sm_t *sm, uint32_t control, uint32_t now_ms)
+@@ -11666,7 +11776,7 @@ static void cw_tool_request(radio_sm_t *sm, uint32_t control, uint32_t now_ms)
  					board.radio->rx_sleep(false);
  				sm->save_on = sm->save_asleep = sm->view.rx_sleeping = false;
  #endif
@@ -255,7 +287,16 @@ index c7fe9440..87465ee8 100644
  					sm->view.cw.refused = true;
  					break;
  				}
-@@ -11772,8 +11860,10 @@ static void cw_receive_audio(radio_sm_t *sm, uint32_t now_ms)
+@@ -11677,6 +11787,8 @@ static void cw_tool_request(radio_sm_t *sm, uint32_t control, uint32_t now_ms)
+ 			sm->cw_sample_last_ms = now_ms;
+ 			sm->view.cw.text[0] = '\0';
+ 			sm->view.cw.evidence = false;
++			if (mode)
++				sm->view.cw.acars_ok = sm->view.cw.acars_bad = 0;
+ 			sm->view.cw.active = true;
+ 		} else {
+ 			sm->view.cw.refused = true;
+@@ -11772,8 +11884,10 @@ static void cw_receive_audio(radio_sm_t *sm, uint32_t now_ms)
  		sm->cw_sample_last_ms = now_ms;
  		if (stalled) {
  			// No hardware timestamps exist for this old queue. Reopen it to discard audio from before the gap.
@@ -268,22 +309,26 @@ index c7fe9440..87465ee8 100644
  			if (!sm->cw_capture) {
  				sm->view.cw.active = false;
  				sm->view.cw.refused = true;
-@@ -11804,6 +11894,14 @@ static void cw_receive_audio(radio_sm_t *sm, uint32_t now_ms)
+@@ -11804,6 +11918,18 @@ static void cw_receive_audio(radio_sm_t *sm, uint32_t now_ms)
  		}
  		budget -= n;
  		sm->cw_sample_last_ms = now_ms;
 +		if (sm->data_rx) {
 +			data_rx_t *r = sm->data_rx;
 +			uint8_t sequence = r->last.sequence;
-+			acars_feed(r, samples, n);
++			unsigned bad = acars_feed(r, samples, n);
++			if (bad) {
++				sm->view.cw.acars_bad += (uint16_t)bad;
++				changed(sm);
++			}
 +			if (r->last.sequence != sequence)
-+				acars_keep(sm, &r->last);
++				acars_keep(sm, &r->last, now_ms);
 +			continue;
 +		}
  		for (uint16_t i = 0; i < n; i++) {
  			bool keyed;
  			if (cw_audio_sample(&sm->cw_detector, samples[i], &keyed)) {
-@@ -11844,7 +11942,7 @@ static void cw_tool_tick(radio_sm_t *sm, uint32_t now_ms)
+@@ -11844,7 +11970,7 @@ static void cw_tool_tick(radio_sm_t *sm, uint32_t now_ms)
  			cw_rf_stop(sm, now_ms);
  		return;
  	}
@@ -292,7 +337,7 @@ index c7fe9440..87465ee8 100644
  		cw_tool_stop(sm, now_ms);
  		return;
  	}
-@@ -11868,6 +11966,16 @@ static void cw_tool_tick(radio_sm_t *sm, uint32_t now_ms)
+@@ -11868,6 +11994,16 @@ static void cw_tool_tick(radio_sm_t *sm, uint32_t now_ms)
  
  void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
  {
@@ -335,104 +380,204 @@ index 4703db0d..d093636a 100644
  }
  
 diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
-index 594ccaf7..17b76faa 100644
+index 594ccaf7..87bc5179 100644
 --- a/core/ui/lang/es.po
 +++ b/core/ui/lang/es.po
-@@ -4562,6 +4562,21 @@ msgctxt "MORSE_TOOL_SEND_FAILED"
+@@ -4562,6 +4562,46 @@ msgctxt "MORSE_TOOL_SEND_FAILED"
  msgid "Couldn't send Morse message"
  msgstr "No se pudo enviar Morse"
  
-+#: core/ui/ui_menus.c
-+msgctxt "ACARS_WAIT"
-+msgid "Listening..."
-+msgstr "Escuchando..."
-+
 +#: core/ui/ui_menus.c
 +msgctxt "ACARS_DENIED"
 +msgid "Tune AM, stop scan"
 +msgstr "Ponga AM, sin escaneo"
 +
 +#: core/ui/ui_menus.c
++msgctxt "ACARS_GOOD"
++msgid " received, "
++msgstr " recibidos, "
++
++#: core/ui/ui_menus.c
++msgctxt "ACARS_BAD"
++msgid " damaged"
++msgstr " dañados"
++
++#: core/ui/ui_menus.c
++msgctxt "ACARS_EMPTY_ON"
++msgid "Messages without text: on"
++msgstr "Mensajes sin texto: sí"
++
++#: core/ui/ui_menus.c
++msgctxt "ACARS_EMPTY_OFF"
++msgid "Messages without text: off"
++msgstr "Mensajes sin texto: no"
++
++#: core/ui/ui_menus.c
++msgctxt "ACARS_HINT"
++msgid "1-4 Freq  0 Empty"
++msgstr "1-4 Frec  0 Vacíos"
++
++#: core/ui/ui_menus.c
 +msgctxt "ACARS_NONE"
 +msgid "No message yet"
 +msgstr "Aún sin mensajes"
++
++#: core/ui/ui_menus.c
++msgctxt "ACARS_NO_TEXT"
++msgid "No text"
++msgstr "Sin texto"
 +
  #: core/ui/ui_menus.c
  msgctxt "SIGNAL_TOOLS_TITLE"
  msgid "Signal tools"
 diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
-index 8b03db00..2a045ce2 100644
+index 8b03db00..a00d0bce 100644
 --- a/core/ui/lang/fr.po
 +++ b/core/ui/lang/fr.po
-@@ -4562,6 +4562,21 @@ msgctxt "MORSE_TOOL_SEND_FAILED"
+@@ -4562,6 +4562,46 @@ msgctxt "MORSE_TOOL_SEND_FAILED"
  msgid "Couldn't send Morse message"
  msgstr "Envoi Morse impossible"
  
-+#: core/ui/ui_menus.c
-+msgctxt "ACARS_WAIT"
-+msgid "Listening..."
-+msgstr "Écoute..."
-+
 +#: core/ui/ui_menus.c
 +msgctxt "ACARS_DENIED"
 +msgid "Tune AM, stop scan"
 +msgstr "Mettez AM, sans balayage"
 +
 +#: core/ui/ui_menus.c
++msgctxt "ACARS_GOOD"
++msgid " received, "
++msgstr " reçus, "
++
++#: core/ui/ui_menus.c
++msgctxt "ACARS_BAD"
++msgid " damaged"
++msgstr " abîmés"
++
++#: core/ui/ui_menus.c
++msgctxt "ACARS_EMPTY_ON"
++msgid "Messages without text: on"
++msgstr "Messages sans texte : oui"
++
++#: core/ui/ui_menus.c
++msgctxt "ACARS_EMPTY_OFF"
++msgid "Messages without text: off"
++msgstr "Messages sans texte : non"
++
++#: core/ui/ui_menus.c
++msgctxt "ACARS_HINT"
++msgid "1-4 Freq  0 Empty"
++msgstr "1-4 Fréq  0 Vides"
++
++#: core/ui/ui_menus.c
 +msgctxt "ACARS_NONE"
 +msgid "No message yet"
 +msgstr "Aucun message"
++
++#: core/ui/ui_menus.c
++msgctxt "ACARS_NO_TEXT"
++msgid "No text"
++msgstr "Sans texte"
 +
  #: core/ui/ui_menus.c
  msgctxt "SIGNAL_TOOLS_TITLE"
  msgid "Signal tools"
 diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
-index 6e0716f5..a9ad8ebf 100644
+index 6e0716f5..473e9a67 100644
 --- a/core/ui/lang/it.po
 +++ b/core/ui/lang/it.po
-@@ -4562,6 +4562,21 @@ msgctxt "MORSE_TOOL_SEND_FAILED"
+@@ -4562,6 +4562,46 @@ msgctxt "MORSE_TOOL_SEND_FAILED"
  msgid "Couldn't send Morse message"
  msgstr "Invio Morse non riuscito"
  
-+#: core/ui/ui_menus.c
-+msgctxt "ACARS_WAIT"
-+msgid "Listening..."
-+msgstr "In ascolto..."
-+
 +#: core/ui/ui_menus.c
 +msgctxt "ACARS_DENIED"
 +msgid "Tune AM, stop scan"
 +msgstr "Usa AM, ferma scansione"
 +
 +#: core/ui/ui_menus.c
++msgctxt "ACARS_GOOD"
++msgid " received, "
++msgstr " ricevuti, "
++
++#: core/ui/ui_menus.c
++msgctxt "ACARS_BAD"
++msgid " damaged"
++msgstr " errati"
++
++#: core/ui/ui_menus.c
++msgctxt "ACARS_EMPTY_ON"
++msgid "Messages without text: on"
++msgstr "Messaggi senza testo: sì"
++
++#: core/ui/ui_menus.c
++msgctxt "ACARS_EMPTY_OFF"
++msgid "Messages without text: off"
++msgstr "Messaggi senza testo: no"
++
++#: core/ui/ui_menus.c
++msgctxt "ACARS_HINT"
++msgid "1-4 Freq  0 Empty"
++msgstr "1-4 Freq  0 Vuoti"
++
++#: core/ui/ui_menus.c
 +msgctxt "ACARS_NONE"
 +msgid "No message yet"
 +msgstr "Nessun messaggio"
++
++#: core/ui/ui_menus.c
++msgctxt "ACARS_NO_TEXT"
++msgid "No text"
++msgstr "Senza testo"
 +
  #: core/ui/ui_menus.c
  msgctxt "SIGNAL_TOOLS_TITLE"
  msgid "Signal tools"
 diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
-index f3425f29..89a4e015 100644
+index f3425f29..ba30d1c9 100644
 --- a/core/ui/lang/zh.po
 +++ b/core/ui/lang/zh.po
-@@ -4564,6 +4564,21 @@ msgctxt "MORSE_TOOL_SEND_FAILED"
+@@ -4564,6 +4564,46 @@ msgctxt "MORSE_TOOL_SEND_FAILED"
  msgid "Couldn't send Morse message"
  msgstr "无法发送 Morse"
  
-+#: core/ui/ui_menus.c
-+msgctxt "ACARS_WAIT"
-+msgid "Listening..."
-+msgstr ""
-+
 +#: core/ui/ui_menus.c
 +msgctxt "ACARS_DENIED"
 +msgid "Tune AM, stop scan"
 +msgstr ""
 +
 +#: core/ui/ui_menus.c
++msgctxt "ACARS_GOOD"
++msgid " received, "
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "ACARS_BAD"
++msgid " damaged"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "ACARS_EMPTY_ON"
++msgid "Messages without text: on"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "ACARS_EMPTY_OFF"
++msgid "Messages without text: off"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "ACARS_HINT"
++msgid "1-4 Freq  0 Empty"
++msgstr ""
++
++#: core/ui/ui_menus.c
 +msgctxt "ACARS_NONE"
 +msgid "No message yet"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "ACARS_NO_TEXT"
++msgid "No text"
 +msgstr ""
 +
  #: core/ui/ui_menus.c
@@ -451,7 +596,7 @@ index 1ecaaf0b..0df2caec 100644
  #endif
  	{ TRX(WORD_VFO, "VFO"), NULL, SCR_ZONES },
 diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
-index 4b6f0069..9b8fa55c 100644
+index 4b6f0069..c041077d 100644
 --- a/core/ui/ui_menus.c
 +++ b/core/ui/ui_menus.c
 @@ -8066,7 +8066,7 @@ static bool mixed_rx_start(void)
@@ -488,21 +633,144 @@ index 4b6f0069..9b8fa55c 100644
  #endif
  	case T_POSITION:
  #if CONFIG_GPS && CONFIG_APRS_RX
-@@ -9109,6 +9111,83 @@ static bool morse_key(const input_event_t *ev)
+@@ -9109,6 +9111,198 @@ static bool morse_key(const input_event_t *ev)
  
  static void morse_leave(void) { radio_req_cw(CW_CANCEL, morse_speed, morse_pitch); }
  
-+// --- ACARS (aircraft messages on the airband, AM): on while the screen is open, the last message whole ---
-+static char acars_text[RADIO_ACARS_TEXT];
-+static uint8_t acars_shown;
++// --- ACARS (aircraft messages on the airband, AM): on while the screen is open ---
++// The last messages, newest first, under the frequency, the signal and how many came through; OK opens one whole.
++// 1-4 tune the frequencies used in Europe, 0 keeps or drops the messages without text
++static radio_acars_t acars_msg;		// the one being drawn, or open
 +
-+// Line i of the message, whole words, into out; false past the end
++// The message's own text, past the sequence number and flight its first ten characters are from an aircraft
++// ("M50AIB12AB": a letter, two digits, a letter, the airline and four more); *flight then points to the flight
++static const char *acars_parse(const char **flight)
++{
++	const char *t = acars_msg.text + RADIO_ACARS_BODY;
++	*flight = NULL;
++	for (unsigned i = 0; i < 10u; i++) {
++		char c = t[i];
++		bool digit = c >= '0' && c <= '9', letter = c >= 'A' && c <= 'Z';
++		if (i == 0 || i == 3 ? !letter : i < 3 || i == 6 || i == 7 ? !digit : !digit && !letter)
++			return t;
++	}
++	*flight = t + 4;
++	return t + 10;
++}
++
++// "EC-MXV IB12AB"
++static void acars_name(char *out, size_t cap)
++{
++	const char *flight, *c = acars_msg.text;
++	sbuf_t b;
++	sb_init(&b, out, cap);
++	acars_parse(&flight);
++	for (unsigned i = 0; i < 7u; i++)
++		if (c[i] != '.' && c[i] != ' ')
++			sb_chr(&b, c[i]);
++	if (flight == NULL)
++		return;
++	sb_chr(&b, ' ');
++	for (unsigned i = 0; i < 6u; i++)
++		sb_chr(&b, flight[i]);
++}
++
++// "H1 ", the label
++static void acars_label(sbuf_t *b)
++{
++	sb_chr(b, acars_msg.text[8]);
++	sb_chr(b, acars_msg.text[9]);
++	sb_chr(b, ' ');
++}
++
++static uint16_t acars_count(void)
++{
++	uint16_t n = ui_view()->cw.acars_last;
++	return n < RADIO_ACARS_KEPT ? n : RADIO_ACARS_KEPT;
++}
++
++static const char *acars_body(void)
++{
++	static char text[72];
++	const radio_view_t *v = ui_view();
++	if (!v->cw.data_mode)
++		return TR(ACARS_DENIED, "Tune AM, stop scan");
++	sbuf_t b;
++	sb_init(&b, text, sizeof text);
++	sb_freq(&b, v->ch.rx_hz);
++	sb_str(&b, "  ");
++	sb_i32(&b, v->rssi_dbm);
++	sb_str(&b, " dBm\n");
++	sb_u32(&b, v->cw.acars_ok, 1);
++	sb_str(&b, TR(ACARS_GOOD, " received, "));
++	sb_u32(&b, v->cw.acars_bad, 1);
++	sb_str(&b, TR(ACARS_BAD, " damaged"));
++	return text;
++}
++
++static void acars_item(uint16_t i, ui_item_t *it)
++{
++	if (!radio_acars_get((uint16_t)(ui_view()->cw.acars_last - i), &acars_msg))
++		return;
++	acars_name(it->label, sizeof it->label);
++	sbuf_t b;
++	sb_init(&b, it->value, sizeof it->value);
++	acars_label(&b);
++	sb_age(&b, ui_st.now_ms - acars_msg.ms);
++}
++
++static void acars_select(uint16_t i, bool hold)
++{
++	(void)hold;
++	ui_push(SCR_ACARS_MSG, (uint16_t)(ui_view()->cw.acars_last - i));
++}
++
++static void acars_enter(void) { radio_req_cw(CW_RX_ACARS, 0, 0); }
++static void acars_leave(void) { radio_req_cw(CW_RX_STOP, 0, 0); }
++
++static bool acars_key(const input_event_t *ev)
++{
++	static const uint32_t hz[] = { 131725000u, 131525000u, 131825000u, 131550000u };
++	static bool empty;
++	if (ev->gesture != GESTURE_PRESS)
++		return false;
++	if (ev->action == ACT_SELECT && !ui_view()->cw.data_mode) {	// refused, or the channel changed: try again
++		acars_enter();
++		return true;
++	}
++	if (ev->action == ACT_DIGIT_0) {
++		empty = !empty;
++		radio_acars_keep_empty(empty);
++		ui_toast(empty ? TR(ACARS_EMPTY_ON, "Messages without text: on") :
++			TR(ACARS_EMPTY_OFF, "Messages without text: off"));
++		return true;
++	}
++	if (ev->action > ACT_DIGIT_0 && ev->action <= ACT_DIGIT_0 + sizeof hz / sizeof hz[0]) {
++		bool fm = ui_view()->vfo && ui_view()->ch.mode == RADIO_MODE_FM;
++		acars_leave();
++		radio_req_vfo_set(hz[ev->action - ACT_DIGIT_0 - 1]);
++		if (!fm)
++			ui_svc_vfo_mode(RADIO_MODE_FM, VFO_VARIANT_DEFAULT);
++		acars_enter();
++		return true;
++	}
++	return false;
++}
++
++static const ui_scr_def_t acars_screen = {
++	.name = "acars", .flags = SF_LIST, .prefix = TRX(ACARS_TITLE, "ACARS"),
++	.hint = TRN(ACARS_HINT, "1-4 Freq  0 Empty"), .empty = TRN(ACARS_NONE, "No message yet"),
++	.body = acars_body, .count = acars_count, .item = acars_item, .select = acars_select, .key = acars_key,
++	.enter = acars_enter, .leave = acars_leave,
++};
++
++// Line i of the open message, whole words, into out; false past the end
 +static bool acars_line(uint16_t i, char *out, size_t cap)
 +{
 +	size_t width = (size_t)(gfx_width() / ui_layout.small->w);
 +	if (width > cap - 1u)
 +		width = cap - 1u;
-+	const char *p = acars_text;
++	const char *flight, *p = acars_parse(&flight);
 +	for (;; i--) {
 +		while (*p == ' ')
 +			p++;
@@ -525,54 +793,46 @@ index 4b6f0069..9b8fa55c 100644
 +	}
 +}
 +
-+static uint16_t acars_count(void)
++static uint16_t acars_msg_count(void)
 +{
-+	uint8_t seq = ui_view()->cw.data_seq;
-+	if (seq != acars_shown) {
-+		acars_shown = seq;
-+		radio_acars_text(acars_text);
-+	}
++	if (acars_msg.id != ui_frame()->arg)	// stays open when newer ones have taken its place
++		radio_acars_get(ui_frame()->arg, &acars_msg);
 +	char line[sizeof ((ui_item_t *)0)->label];
 +	uint16_t n = 0;
 +	while (acars_line(n, line, sizeof line))
 +		n++;
-+	return n != 0 ? n : 1;
++	return n;
 +}
 +
-+static const char *acars_body(void)
++static void acars_msg_item(uint16_t i, ui_item_t *it) { acars_line(i, it->label, sizeof it->label); }
++
++static const char *acars_msg_title(void)
 +{
-+	const radio_view_t *v = ui_view();
-+	return v->cw.data_mode ? TR(ACARS_WAIT, "Listening...") : TR(ACARS_DENIED, "Tune AM, stop scan");
++	static char name[16];
++	acars_name(name, sizeof name);
++	return name;
 +}
 +
-+static void acars_item(uint16_t i, ui_item_t *it)
++static const char *acars_msg_body(void)
 +{
-+	if (!acars_line(i, it->label, sizeof it->label))
-+		str_copy(it->label, sizeof it->label, TR(ACARS_NONE, "No message yet"));
++	static char text[32];
++	sbuf_t b;
++	sb_init(&b, text, sizeof text);
++	acars_label(&b);
++	sb_age_long(&b, ui_st.now_ms - acars_msg.ms);
++	return text;
 +}
 +
-+// OK starts it again after it was refused or the channel changed
-+static void acars_select(uint16_t i, bool hold)
-+{
-+	(void)i;
-+	(void)hold;
-+	if (!ui_view()->cw.data_mode)
-+		radio_req_cw(CW_RX_ACARS, 0, 0);
-+}
-+
-+static void acars_enter(void) { radio_req_cw(CW_RX_ACARS, 0, 0); }
-+static void acars_leave(void) { radio_req_cw(CW_RX_STOP, 0, 0); }
-+
-+static const ui_scr_def_t acars_screen = {
-+	.name = "acars", .flags = SF_LIST | SF_FIELD, .prefix = TRX(ACARS_TITLE, "ACARS"),
-+	.hint = TRN(HINT_BACK, "Back"), .body = acars_body, .count = acars_count,
-+	.item = acars_item, .select = acars_select, .enter = acars_enter, .leave = acars_leave,
++static const ui_scr_def_t acars_msg_screen = {
++	.name = "acars-msg", .flags = SF_LIST, .hint = TRN(HINT_BACK, "Back"),
++	.empty = TRN(ACARS_NO_TEXT, "No text"), .title = acars_msg_title, .body = acars_msg_body,
++	.count = acars_msg_count, .item = acars_msg_item,
 +};
 +
  static const ui_scr_def_t morse_screen = {
  	.name = "morse", .flags = SF_LIST | SF_FIELD, .prefix = TRN(MORSE_TOOL_TITLE, "Morse"),
  	.hint = TRN(HINT_BACK, "Back"), .body = morse_body, .count = morse_count, .item = morse_item,
-@@ -9120,6 +9199,8 @@ static const ui_scr_def_t morse_screen = {
+@@ -9120,6 +9314,8 @@ static const ui_scr_def_t morse_screen = {
  static uint16_t signal_tools_count(void)
  {
  #if CONFIG_MONITOR_SCAN && CONFIG_CW
@@ -581,7 +841,7 @@ index 4b6f0069..9b8fa55c 100644
  	return 2;
  #else
  	return 1;
-@@ -9135,7 +9216,8 @@ static void signal_tools_item(uint16_t i, ui_item_t *it)
+@@ -9135,7 +9331,8 @@ static void signal_tools_item(uint16_t i, ui_item_t *it)
  	}
  #endif
  #if CONFIG_CW
@@ -591,7 +851,7 @@ index 4b6f0069..9b8fa55c 100644
  #endif
  }
  
-@@ -9149,7 +9231,7 @@ static void signal_tools_select(uint16_t i, bool hold)
+@@ -9149,7 +9346,7 @@ static void signal_tools_select(uint16_t i, bool hold)
  	}
  #endif
  #if CONFIG_CW
@@ -600,23 +860,24 @@ index 4b6f0069..9b8fa55c 100644
  #endif
  }
  
-@@ -11532,6 +11614,7 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
+@@ -11532,6 +11729,8 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
  #endif
  #if CONFIG_CW
  	[SCR_MORSE] = &morse_screen,
 +	[SCR_ACARS] = &acars_screen,
++	[SCR_ACARS_MSG] = &acars_msg_screen,
  #endif
  #if CONFIG_MONITOR_SCAN || CONFIG_CW
  	[SCR_SIGNAL_TOOLS] = &signal_tools_screen,
 diff --git a/core/ui/ui_nav.h b/core/ui/ui_nav.h
-index ef4b6c0f..38111c81 100644
+index ef4b6c0f..bb2bc3f4 100644
 --- a/core/ui/ui_nav.h
 +++ b/core/ui/ui_nav.h
 @@ -68,6 +68,7 @@ typedef enum {
  #endif
  #if CONFIG_CW
  	SCR_MORSE,
-+	SCR_ACARS,
++	SCR_ACARS, SCR_ACARS_MSG,
  #endif
  #if CONFIG_MONITOR_SCAN || CONFIG_CW
  	SCR_SIGNAL_TOOLS,
@@ -729,7 +990,7 @@ index ab67009b..c28939a5 100644
  	printf("FM receive PCM: %u checks passed (APRS RX=%d, CW=%d)\n", checks, CONFIG_APRS_RX, CONFIG_CW);
  	return 0;
 diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
-index 687cc24d..00ea03c4 100644
+index 687cc24d..607b7f00 100644
 --- a/tests/host/radioCoreTest.c
 +++ b/tests/host/radioCoreTest.c
 @@ -249,6 +249,14 @@ static bool afsk_rx_start(void)
@@ -756,7 +1017,7 @@ index 687cc24d..00ea03c4 100644
  };
  #endif
  static bool a_start(audio_block_cb_t cb, void *ctx)
-@@ -15078,6 +15086,82 @@ static void cw_audio_message(const char *message, unsigned wpm, unsigned hz)
+@@ -15078,6 +15086,92 @@ static void cw_audio_message(const char *message, unsigned wpm, unsigned hz)
  	now = (now + 4u) / 5u * 5u;
  }
  
@@ -807,7 +1068,8 @@ index 687cc24d..00ea03c4 100644
 +
 +static void test_acars(void)
 +{
-+	char text[RADIO_ACARS_TEXT];
++	static const char message[] = "2.N1234A!H1A\002TEST MESSAGE\003";
++	radio_acars_t m;
 +	setup_codeplug();
 +	start();
 +	int tx = hw.tx_calls;
@@ -816,19 +1078,28 @@ index 687cc24d..00ea03c4 100644
 +	sm.view.am = true;
 +	req(RREQ_CW_TOOL, CW_RX_ACARS);
 +	CHECK(fm_capture && sm.view.cw.data_mode == 1 && !data_flat && data_rate == 8000);
-+	uint8_t seq = sm.view.cw.data_seq;
-+	acars_block("2.N1234A!H1A\002TEST MESSAGE\003", 0x10);	// damaged: not shown
-+	CHECK(sm.view.cw.data_seq == seq);
-+	acars_block("2.N1234A!H1A\002TEST MESSAGE\003", 0);
-+	radio_acars_text(text);
-+	CHECK(sm.view.cw.data_seq == (uint8_t)(seq + 1u) && strcmp(text, ".N1234A H1 TEST MESSAGE") == 0);
++	CHECK(sm.view.cw.acars_last == 0 && !radio_acars_get(0, &m));
++	acars_block(message, 0x10);	// damaged: counted, not kept
++	CHECK(sm.view.cw.acars_last == 0 && sm.view.cw.acars_ok == 0 && sm.view.cw.acars_bad == 1);
++	acars_block(message, 0);
++	CHECK(sm.view.cw.acars_last == 1 && sm.view.cw.acars_ok == 1 && sm.view.cw.acars_bad == 1);
++	CHECK(radio_acars_get(1, &m) && m.id == 1 && now - m.ms < 1000u && strcmp(m.text, ".N1234A H1 TEST MESSAGE") == 0);
++	acars_block("2.N1234A!Q0A\003", 0);	// without text: kept only when asked to
++	CHECK(sm.view.cw.acars_last == 1 && sm.view.cw.acars_ok == 2);
++	radio_acars_keep_empty(true);
++	acars_block("2.N1234A!Q0A\003", 0);
++	CHECK(sm.view.cw.acars_last == 2 && sm.view.cw.acars_ok == 3 && sm.view.cw.acars_bad == 1);
++	CHECK(radio_acars_get(2, &m) && strcmp(m.text, ".N1234A Q0 ") == 0);
++	radio_acars_keep_empty(false);
 +	req(RREQ_PTT, 1);
 +	req(RREQ_PTT, 0);
 +	CHECK(fm_capture && hw.tx_calls == tx && !sm.ptt);
++	for (unsigned i = 0; i < RADIO_ACARS_KEPT; i++)
++		acars_block(message, 0);
++	CHECK(sm.view.cw.acars_last == RADIO_ACARS_KEPT + 2u && !radio_acars_get(2, &m) && radio_acars_get(3, &m));
 +	req(RREQ_CW_TOOL, CW_RX_STOP);
 +	CHECK(!fm_capture && !sm.data_rx && !sm.view.cw.active && !sm.view.cw.data_mode);
-+	radio_acars_text(text);	// the last one is kept
-+	CHECK(strcmp(text, ".N1234A H1 TEST MESSAGE") == 0);
++	CHECK(radio_acars_get(RADIO_ACARS_KEPT + 2u, &m));	// kept for the next time
 +	fm_capture_fail = true;
 +	req(RREQ_CW_TOOL, CW_RX_ACARS);
 +	CHECK(!fm_capture && !sm.data_rx && sm.view.cw.refused);
@@ -839,7 +1110,7 @@ index 687cc24d..00ea03c4 100644
  static void test_cw_audio_receive(void)
  {
  	static const uint8_t speeds[] = { 5, 20, 40 };
-@@ -15325,6 +15409,7 @@ int main(int argc, char **argv)
+@@ -15325,6 +15419,7 @@ int main(int argc, char **argv)
  #if CONFIG_CW
  	test_cw_rssi_edges();
  	test_cw_tool();
@@ -848,7 +1119,7 @@ index 687cc24d..00ea03c4 100644
  	test_cw_rf();
  #endif
 diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
-index 5e71324b..9ac17acb 100644
+index 5e71324b..f0b00ebb 100644
 --- a/tests/host/sim/ui_sim.c
 +++ b/tests/host/sim/ui_sim.c
 @@ -99,6 +99,7 @@
@@ -859,17 +1130,23 @@ index 5e71324b..9ac17acb 100644
  #include "radio/radio_bcast.h"
  #include "input/keyassign.h"
  #if CONFIG_P25
-@@ -1913,6 +1914,9 @@ void radio_req_monitor_scan(uint8_t command)
+@@ -1913,6 +1914,15 @@ void radio_req_monitor_scan(uint8_t command)
  #endif
  
  #if CONFIG_CW
-+static char acars_text[RADIO_ACARS_TEXT];
-+void radio_acars_text(char out[RADIO_ACARS_TEXT]) { memcpy(out, acars_text, sizeof acars_text); }
++static radio_acars_t acars_kept[RADIO_ACARS_KEPT];
++static bool acars_empty;
++bool radio_acars_get(uint16_t id, radio_acars_t *out)
++{
++	*out = acars_kept[id % RADIO_ACARS_KEPT];
++	return id != 0 && out->id == id;
++}
++void radio_acars_keep_empty(bool keep) { acars_empty = keep; }
 +
  void radio_req_cw(uint8_t command, uint8_t wpm, uint16_t pitch)
  {
  	view.cw.wpm = wpm;
-@@ -1928,7 +1932,12 @@ void radio_req_cw(uint8_t command, uint8_t wpm, uint16_t pitch)
+@@ -1928,7 +1938,13 @@ void radio_req_cw(uint8_t command, uint8_t wpm, uint16_t pitch)
  	case CW_CANCEL:
  		view.cw.key_armed = view.cw.preview = view.cw.rf_tx = false;
  		/* fall through */
@@ -879,22 +1156,28 @@ index 5e71324b..9ac17acb 100644
 +		view.cw.refused = !(view.am || radio_am_channel(&view.ch)) || view.scan;
 +		view.cw.active = !view.cw.refused;
 +		view.cw.data_mode = view.cw.active;
++		view.cw.acars_ok = view.cw.acars_bad = 0;
 +		break;
  	case CW_PREVIEW_CQ:
  	case CW_PREVIEW_CALL:
  	case CW_PREVIEW_73:
-@@ -3818,6 +3827,18 @@ static bool run_token(char *t, char *err, size_t len)
+@@ -3818,6 +3834,23 @@ static bool run_token(char *t, char *err, size_t len)
  	}
  #endif
  #if CONFIG_CW
 +	if (strcmp(t, "acars") == 0 && arg != NULL) {	// a message received, _ for a space
 +		if (!view.cw.data_mode)
 +			return false;
-+		memset(acars_text, 0, sizeof acars_text);
-+		strncpy(acars_text, arg, sizeof acars_text - 1u);
-+		for (char *c = acars_text; *c; c++)
-+			*c = *c == '_' ? ' ' : *c;
-+		view.cw.data_seq++;
++		view.cw.acars_ok++;
++		if (strlen(arg) > RADIO_ACARS_BODY || acars_empty) {
++			radio_acars_t *m = &acars_kept[++view.cw.acars_last % RADIO_ACARS_KEPT];
++			memset(m, 0, sizeof *m);
++			m->id = view.cw.acars_last;
++			m->ms = now_ms;
++			strncpy(m->text, arg, sizeof m->text - 1u);
++			for (char *c = m->text; *c; c++)
++				*c = *c == '_' ? ' ' : *c;
++		}
 +		changed();
 +		advance(100);
 +		return true;
@@ -903,10 +1186,10 @@ index 5e71324b..9ac17acb 100644
  		if (!view.cw.active)
  			return false;
 diff --git a/tests/host/uiSignalToolsTest.c b/tests/host/uiSignalToolsTest.c
-index 2034d994..e7198cc0 100644
+index 2034d994..2a2ecbf1 100644
 --- a/tests/host/uiSignalToolsTest.c
 +++ b/tests/host/uiSignalToolsTest.c
-@@ -297,14 +297,58 @@ static void signal_tools_access_test(const sim_geom_t *screen)
+@@ -297,14 +297,78 @@ static void signal_tools_access_test(const sim_geom_t *screen)
  	sim_reset(screen, SIM_MAP_K);
  	ui_push(SCR_TOOLS, 0);
  	const ui_scr_def_t *tools = ui_scr[SCR_TOOLS];
@@ -923,32 +1206,51 @@ index 2034d994..e7198cc0 100644
 +	CHECK(have_scan && have_morse && have_acars);
 +}
 +
-+// On while its screen is open, only on AM; the message whole, in lines that break between words
++// On while its screen is open, only on AM; the last messages, each whole in lines that break between words
 +static void acars_test(const sim_geom_t *screen)
 +{
-+	const ui_scr_def_t *acars = ui_scr[SCR_ACARS];
++	const ui_scr_def_t *acars = ui_scr[SCR_ACARS], *msg = ui_scr[SCR_ACARS_MSG];
 +	ui_item_t item = {0};
 +	sim_reset(screen, SIM_MAP_K);
 +	ui_push(SCR_ACARS, 0);
 +	CHECK(!sim_view()->cw.data_mode && strcmp(acars->body(), "Tune AM, stop scan") == 0);
-+	CHECK(acars->count() == 1);
-+	acars->item(0, &item);
-+	CHECK(strcmp(item.label, "No message yet") == 0);
++	CHECK(acars->count() == 0);
 +
++	// From a digital channel: the VFO on the frequency, in FM (AM by itself there), and listening
 +	sim_reset(screen, SIM_MAP_K);
-+	CHECK(run("bcast am vfokey 1 3 1 7 2 5 ok"));
++	CHECK(run("bcast am"));
 +	ui_push(SCR_ACARS, 0);
-+	CHECK(sim_view()->cw.data_mode && strcmp(acars->body(), "Listening...") == 0);
-+	static const char text[] = "EC-MXV H1 M50AIB12AB POS N40283W003337 FL350 TEMP M52 WIND 270/045 ETA LEMD 1830 "
++	CHECK(run("1"));
++	CHECK(sim_view()->vfo && sim_view()->ch.rx_hz == 131725000 && sim_view()->ch.mode == RADIO_MODE_FM);
++	CHECK(sim_view()->cw.data_mode && strncmp(acars->body(), "131.725", 7) == 0);
++	CHECK(run("4") && sim_view()->ch.rx_hz == 131550000 && sim_view()->cw.data_mode);
++	CHECK(run("2") && sim_view()->ch.rx_hz == 131525000 && sim_view()->cw.data_mode);
++
++	static const char text[] = "POS N40283W003337 FL350 TEMP M52 WIND 270/045 ETA LEMD 1830 "
 +		"FUEL 0062 ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ END";
-+	char script[300] = "acars:", joined[300] = "";
++	char script[300] = "acars:.EC-MXV H1 M50AIB12AB", joined[300] = "";
 +	strcat(script, text);
 +	for (char *c = script; *c; c++)
 +		*c = *c == ' ' ? '_' : *c;
 +	CHECK(run(script));
-+	CHECK(acars->count() > 3);
-+	for (uint16_t i = 0; i < acars->count(); i++) {
-+		acars->item(i, &item);
++	CHECK(run("acars:.G-EUPT_H1_REQUEST_WX"));
++	CHECK(acars->count() == 2 && strstr(acars->body(), "2 received, 0 damaged") != NULL);
++	acars->item(0, &item);
++	CHECK(strcmp(item.label, "G-EUPT") == 0 && strncmp(item.value, "H1 ", 3) == 0);
++	acars->item(1, &item);
++	CHECK(strcmp(item.label, "EC-MXV IB12AB") == 0);
++
++	// Without text: counted, listed only after 0
++	CHECK(run("acars:.EC-LUK_Q0_") && acars->count() == 2);
++	CHECK(run("0 acars:.EC-LUK_Q0_") && acars->count() == 3);
++	CHECK(run("ok expect:screen=acars-msg") && msg->count() == 0 && strcmp(msg->title(), "EC-LUK") == 0);
++	CHECK(run("back 0 down down ok expect:screen=acars-msg"));
++	CHECK(strcmp(msg->title(), "EC-MXV IB12AB") == 0 && strncmp(msg->body(), "H1 ", 3) == 0);
++	for (unsigned i = 0; i < RADIO_ACARS_KEPT; i++)	// the open one stays, though newer ones have taken its place
++		CHECK(run("acars:.G-EUPT_H1_REQUEST_WX"));
++	CHECK(msg->count() > 3);
++	for (uint16_t i = 0; i < msg->count(); i++) {
++		msg->item(i, &item);
 +		CHECK(item.label[0] != 0 && item.label[0] != ' ');
 +		strcat(joined, item.label);
 +	}
@@ -963,11 +1265,12 @@ index 2034d994..e7198cc0 100644
 +			*d++ = *c;
 +	*d = 0;
 +	CHECK(strcmp(solid, joined) == 0);
++	CHECK(run("back expect:screen=acars") && acars->count() == RADIO_ACARS_KEPT && sim_view()->cw.data_mode);
 +	CHECK(run("back") && !sim_view()->cw.data_mode && sim_rec.tx_count == 0);
  }
  
  #if CONFIG_DTMF_MEMORY
-@@ -405,6 +449,7 @@ int main(void)
+@@ -405,6 +469,7 @@ int main(void)
  	dtmf_power_test(screen);
  #endif
  	signal_tools_access_test(screen);
