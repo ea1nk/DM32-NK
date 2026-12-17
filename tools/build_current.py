@@ -280,8 +280,10 @@ def prepare(tree, dstar=False, data_rx=False):
 	run('git', 'apply', '--binary', PATCH_DIR / 'aprs-scope-waterfall.patch', cwd=tree)
 	run('git', 'apply', '--binary', PATCH_DIR / 'gps-list-mixed-rx.patch', cwd=tree)
 	shutil.copyfile(ROOT / 'experimental/sonde/imet.h', tree / 'core/aprs/imet.h')
-	if data_rx:
-		shutil.copyfile(ROOT / 'experimental/data-rx/data_rx.h', tree / 'core/radio/data_rx.h')
+	shutil.copyfile(ROOT / 'experimental/data-rx/data_rx.h', tree / 'core/radio/data_rx.h')
+	if not data_rx:
+		shutil.copyfile(ROOT / 'experimental/acars/acars_rx.h', tree / 'core/radio/acars_rx.h')
+		shutil.copyfile(ROOT / 'experimental/ais/ais_rx.h', tree / 'core/radio/ais_rx.h')
 	run('git', 'apply', '--binary', PATCH_DIR / 'imet-sonde-rx.patch', cwd=tree)
 	run('git', 'apply', '--binary', PATCH_DIR / 'issue127-131-139-dmr.patch', cwd=tree)
 	run('git', 'apply', '--binary', PATCH_DIR / 'issue125-pin-migration.patch', cwd=tree)
@@ -714,11 +716,8 @@ def main():
 	run('git', 'apply', '--binary', PATCH_DIR / 'rds-af.patch', cwd=tree)
 	# ACARS alone of the Phase 2 build's data RX, which brings its own: aircraft messages on the airband, the last eight
 	if not args.p25_phase2:
-		shutil.copyfile(ROOT / 'experimental/data-rx/data_rx.h', tree / 'core/radio/data_rx.h')
-		shutil.copyfile(ROOT / 'experimental/acars/acars_rx.h', tree / 'core/radio/acars_rx.h')
 		run('git', 'apply', '--binary', PATCH_DIR / 'acars-rx.patch', cwd=tree)
 		# AIS: the ships heard on the two marine data channels, from the discriminator at 32 kHz
-		shutil.copyfile(ROOT / 'experimental/ais/ais_rx.h', tree / 'core/radio/ais_rx.h')
 		run('git', 'apply', '--binary', PATCH_DIR / 'ais-rx.patch', cwd=tree)
 	run('python3', tree / 'tools/i18n.py', '--sync', cwd=tree)
 	# Pack the final generated UI assets, without dropping languages or visual styles.

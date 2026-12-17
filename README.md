@@ -13,7 +13,7 @@
 |---|---|---|
 | Estilos **Clásico refinado** y **Tarjetas** | Dos estilos visuales sobre paneles, con el modo en su color y el menú principal en cuadrícula. Probados en un DM-32UV | [Estilos visuales](#estilos-visuales-clásico-refinado-y-tarjetas), [capturas](docs/estilos/README.md) |
 | Pantalla más rápida en el DM-32UV | El bus del LCD sin esperas: una pantalla completa en unos 18 ms en lugar de 133 ms. Es el PR [#212](https://github.com/donttellmeimcute/DM32-nxdn-p25/pull/212) de HenriVSL, cerrado en el original sin integrar | `integration/current/dm32-lcd-*.patch` |
-| **ACARS en la compilación normal** | Mensajes de aviones en banda aérea (AM): los 8 últimos, con matrícula, vuelo y tipo, y cada uno entero al abrirlo. En **Herramientas > ACARS**; las teclas 1 a 4 sintonizan las frecuencias de uso en Europa. El original solo lo lleva en su versión P25 Fase 2. Probado en un DM-32UV con señal de prueba; con señales flojas se pierden mensajes | `integration/current/acars-rx.patch` |
+| **ACARS en la compilación normal** | Mensajes de aviones en banda aérea (AM): los 8 últimos, con matrícula, vuelo y tipo, y cada uno entero al abrirlo. En **Herramientas > ACARS**; las teclas 1 a 4 sintonizan las frecuencias de uso en Europa. El original solo lo lleva en su versión P25 Fase 2. Probado en un DM-32UV con aviones reales; con señales flojas se pierden mensajes | `integration/current/acars-rx.patch` |
 | Scripts de compilación del fork | Compilación completa con pruebas y empaquetado del `.bin` y su `.json` para el flasher web (*Use my own firmware build*) | [`tools/fork/`](tools/fork/) |
 
 ### Enviado al original, pendiente de revisión
