@@ -715,7 +715,11 @@ def main():
 	# ACARS alone of the Phase 2 build's data RX, which brings its own: aircraft messages on the airband, the last eight
 	if not args.p25_phase2:
 		shutil.copyfile(ROOT / 'experimental/data-rx/data_rx.h', tree / 'core/radio/data_rx.h')
+		shutil.copyfile(ROOT / 'experimental/acars/acars_rx.h', tree / 'core/radio/acars_rx.h')
 		run('git', 'apply', '--binary', PATCH_DIR / 'acars-rx.patch', cwd=tree)
+		# AIS: the ships heard on the two marine data channels, from the discriminator at 32 kHz
+		shutil.copyfile(ROOT / 'experimental/ais/ais_rx.h', tree / 'core/radio/ais_rx.h')
+		run('git', 'apply', '--binary', PATCH_DIR / 'ais-rx.patch', cwd=tree)
 	run('python3', tree / 'tools/i18n.py', '--sync', cwd=tree)
 	# Pack the final generated UI assets, without dropping languages or visual styles.
 	run('python3', ROOT / 'tools/pack_ui_assets.py', tree, cwd=tree)

@@ -1,0 +1,1824 @@
+diff --git a/boards/dm32/radio_dm32.c b/boards/dm32/radio_dm32.c
+index 73ba6e49..0bff9efe 100644
+--- a/boards/dm32/radio_dm32.c
++++ b/boards/dm32/radio_dm32.c
+@@ -454,17 +454,45 @@ static subtone_t frequency_copy_tone(bool start)
+ static bool afsk_tx_route(bool on);
+ #endif
+ #if CONFIG_APRS_AFSK || CONFIG_CW
+-// The ACARS receiver: the airband AM audio as it is, at the usual 8 kHz, with the speaker quiet. rate 0 ends it
++// The data receivers, with the speaker quiet. ACARS takes the airband AM audio as it is, at the usual 8 kHz. AIS takes
++// the FM discriminator itself at 32 kHz, the modem's audio clock four times faster and the RF filter wide: as the
++// Phase 2 build's VDL2 does (data-rx.patch). rate 0 puts back what was there
++#define DATA_FM_CLK REG32(SYS_BASE + 0x01cu)
++#define DATA_FM_NUM (0x7ffu << 16)
+ static bool data_profile(uint32_t rate, bool flat)
+ {
++	static uint32_t clk, bw;
++	static uint16_t rf_bw, af, path;
++	static bool wide;
+ 	if (rate == 0) {
+-		data_muted = false;
++		if (wide) {
++			DATA_FM_CLK = (DATA_FM_CLK & ~DATA_FM_NUM) | clk;
++			fd6818_write(&fd, FD6818_REG_BANDWIDTH, rf_bw);
++			fd6818_write(&fd, 0x2b, path);
++			fd6818_write(&fd, FD6818_REG_AF, af);
++			hrc7000_wr(&modem, C7_FM_BANDWIDTH, bw);
++		}
++		wide = data_muted = false;
+ 		return true;
+ 	}
+-	if (transmitting || mode != RADIO_MODE_FM || !aprs_listen || rate != 8000 || flat)
++	if (transmitting || mode != RADIO_MODE_FM || !aprs_listen || flat != (rate == 32000) ||
++	    (flat ? fd6818_am_on(&fd) || (DATA_FM_CLK >> 16) != ((5u << 11) | 1536u) : rate != 8000))
+ 		return false;
+ 	data_muted = true;
+ 	speaker_source();
++	if (flat) {
++		wide = true;
++		bw = hrc7000_rd(&modem, C7_FM_BANDWIDTH);
++		af = fd6818_read(&fd, FD6818_REG_AF);
++		path = fd6818_read(&fd, 0x2b);
++		rf_bw = fd6818_read(&fd, FD6818_REG_BANDWIDTH);
++		clk = DATA_FM_CLK & DATA_FM_NUM;
++		fd6818_write(&fd, FD6818_REG_BANDWIDTH, (rf_bw & ~0x7000u) | 0x7020u);
++		hrc7000_wr(&modem, C7_FM_BANDWIDTH, bw & ~0x40u);
++		fd6818_write(&fd, FD6818_REG_AF, 0x6140u);
++		fd6818_write(&fd, 0x2b, 0x0700u);
++		DATA_FM_CLK = (DATA_FM_CLK & ~DATA_FM_NUM) | (384u << 16);
++	}
+ 	return true;
+ }
+ 
+diff --git a/core/radio/radio.h b/core/radio/radio.h
+index 7a6e34bb..c493dca8 100644
+--- a/core/radio/radio.h
++++ b/core/radio/radio.h
+@@ -8,6 +8,7 @@
+ 
+ #include <stdint.h>
+ #include <stdbool.h>
++#include "radio/ais_rx.h"
+ #include "codeplug/codeplug.h"
+ #include "config.h"
+ #if CONFIG_SATELLITE_TLE
+@@ -561,7 +562,7 @@ typedef struct {
+ 		uint16_t pitch_hz;
+ 		int16_t rssi_dbm;
+ 		uint8_t wpm, tx_deny;
+-		uint8_t data_mode;	// the ACARS receiver is on (1)
++		uint8_t data_mode;	// a data receiver is on: RADIO_DATA_x
+ 		uint16_t acars_last;	// the newest ACARS message kept (radio_acars_get), 0 = none since start-up
+ 		uint16_t data_ok, data_bad;	// blocks received and damaged since the session began
+ 		bool active, preview, evidence, refused, key_armed, rf_tx, rf_envelope;
+@@ -764,9 +765,18 @@ enum {
+ 	CW_CONFIG, CW_RX_START, CW_RX_STOP, CW_PREVIEW_CQ, CW_PREVIEW_CALL, CW_PREVIEW_73,
+ 	CW_KEY_DOWN, CW_KEY_UP, CW_PREVIEW_TEXT, CW_CANCEL, CW_KEY_ARM,
+ 	CW_SEND_CQ, CW_SEND_CALL, CW_SEND_73, CW_SEND_TEXT, CW_RX_RF_START,
+-	CW_RX_ACARS
++	CW_RX_ACARS, CW_RX_AIS
+ };
+ void radio_req_cw(uint8_t action, uint8_t wpm, uint16_t pitch_hz);
++enum { RADIO_DATA_OFF, RADIO_DATA_ACARS, RADIO_DATA_AIS };
++#define RADIO_AIS_1		161975000u	// the two channels of AIS
++#define RADIO_AIS_2		162025000u
++#define RADIO_AIS_KEPT		16u
++// The stations heard, the last one first; how many. And what is known of one; false: not kept. For the UI task
++uint8_t radio_ais_list(uint32_t mmsi[RADIO_AIS_KEPT]);
++bool radio_ais_get(uint32_t mmsi, ais_station_t *out);
++// Change between the two channels while receiving
++void radio_ais_both(bool on);
+ #define RADIO_ACARS_TEXT	241u
+ #define RADIO_ACARS_KEPT	8u
+ #define RADIO_ACARS_BODY	11u	// the message's own text in radio_acars_t.text
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index 23960e1b..176100a4 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -11486,12 +11486,20 @@ static void cw_receive_stop(radio_sm_t *sm)
+ 	sm->view.cw.evidence = false;
+ }
+ 
++static void data_rx_reset(radio_sm_t *sm)
++{
++	if (sm->view.cw.data_mode == RADIO_DATA_AIS)
++		ais_reset(sm->data_rx);
++	else
++		acars_reset(sm->data_rx);
++}
++
+ static void cw_receive_reset(radio_sm_t *sm)
+ {
+ 	cw_rx_init(&sm->cw_envelope, sm->view.cw.wpm, CW_ENVELOPE_DBM);
+ 	cw_audio_init(&sm->cw_detector);
+ 	if (sm->data_rx)
+-		acars_reset(sm->data_rx);
++		data_rx_reset(sm);
+ 	sm->cw_sample_ms = 0;
+ 	sm->view.cw.evidence = false;
+ }
+@@ -11499,7 +11507,7 @@ static void cw_receive_reset(radio_sm_t *sm)
+ static bool cw_channel_ok(const radio_sm_t *sm, unsigned mode)
+ {
+ 	if (mode && (dual_running(sm) || sm->view.am_unavailable || sm->power_off_req ||
+-	    !sm->view.am))
++	    sm->view.am != (mode == RADIO_DATA_ACARS)))
+ 		return false;
+ #if CONFIG_TONE_SCAN
+ 	if (mode && tone_scan_active(sm))
+@@ -11579,6 +11587,98 @@ static unsigned acars_feed(acars_rx_t *r, const int16_t *pcm, unsigned n)
+ 	return bad;
+ }
+ 
++static ais_station_t ais_kept[RADIO_AIS_KEPT];
++static volatile uint8_t ais_writes;
++static volatile bool ais_both;
++static uint32_t ais_tuned_ms;
++#define AIS_STAY_MS	10000u	// on each channel: a ship under way sends every 2 to 10 s, on one and the other in turn
++
++void radio_ais_both(bool on) { ais_both = on; }
++
++// A frame into its station's record; a new station takes a free one, or the one not heard for longest
++static __attribute__((noinline)) void ais_keep(const ais_rx_t *r, uint32_t now_ms)
++{
++	uint32_t mmsi = ais_mmsi(r->frame);
++	ais_station_t s, *to = &ais_kept[0];
++	if (mmsi == 0)
++		return;
++	for (unsigned i = 0; i < RADIO_AIS_KEPT; i++) {
++		ais_station_t *k = &ais_kept[i];
++		if (k->mmsi == mmsi) {
++			to = k;
++			break;
++		}
++		if (to->mmsi != 0 && (k->mmsi == 0 || now_ms - k->ms > now_ms - to->ms))
++			to = k;
++	}
++	if (to->mmsi == mmsi)
++		s = *to;
++	else
++		ais_new(&s, mmsi);
++	if (!ais_take(r->frame, r->len, &s))
++		return;
++	s.ms = now_ms;
++	*to = s;
++	__asm__ volatile ("" : : : "memory");
++	ais_writes++;
++}
++
++bool radio_ais_get(uint32_t mmsi, ais_station_t *out)
++{
++	uint8_t before;
++	bool found;
++	do {	// as radio_acars_get
++		before = ais_writes;
++		found = false;
++		__asm__ volatile ("" : : : "memory");
++		for (unsigned i = 0; i < RADIO_AIS_KEPT && !found && mmsi != 0; i++) {
++			if (ais_kept[i].mmsi == mmsi) {
++				*out = ais_kept[i];
++				found = true;
++			}
++		}
++		__asm__ volatile ("" : : : "memory");
++	} while (before != ais_writes);
++	return found;
++}
++
++uint8_t radio_ais_list(uint32_t mmsi[RADIO_AIS_KEPT])
++{
++	uint8_t before, n;
++	do {
++		before = ais_writes;
++		n = 0;
++		__asm__ volatile ("" : : : "memory");
++		uint32_t seen = 0;	// the records already listed
++		for (;;) {
++			unsigned last = RADIO_AIS_KEPT;
++			for (unsigned i = 0; i < RADIO_AIS_KEPT; i++)
++				if (ais_kept[i].mmsi != 0 && !(seen & 1u << i) &&
++				    (last == RADIO_AIS_KEPT || (int32_t)(ais_kept[i].ms - ais_kept[last].ms) > 0))
++					last = i;
++			if (last == RADIO_AIS_KEPT)
++				break;
++			seen |= 1u << last;
++			mmsi[n++] = ais_kept[last].mmsi;
++		}
++		__asm__ volatile ("" : : : "memory");
++	} while (before != ais_writes);
++	return n;
++}
++
++static void ais_feed(radio_sm_t *sm, ais_rx_t *r, const int16_t *pcm, unsigned n, uint32_t now_ms)
++{
++	uint16_t good = r->good, bad = r->bad;
++	for (unsigned i = 0; i < n; i++)
++		if (ais_sample(r, pcm[i]))
++			ais_keep(r, now_ms);
++	if (r->good == good && r->bad == bad)
++		return;
++	sm->view.cw.data_ok += (uint16_t)(r->good - good);
++	sm->view.cw.data_bad += (uint16_t)(r->bad - bad);
++	changed(sm);
++}
++
+ static bool capture_start(radio_sm_t *sm, unsigned mode)
+ {
+ 	const hal_afsk_t *h = board.afsk;
+@@ -11589,6 +11689,7 @@ static bool capture_start(radio_sm_t *sm, unsigned mode)
+ #if RADIO_MDC_RX
+ 	// Same loan as MDC-1200. Both owners have stopped before this point.
+ 	_Static_assert(sizeof(acars_rx_t) <= sizeof(afsk_demod_t), "Data RX scratch size");
++	_Static_assert(sizeof(ais_rx_t) <= sizeof(acars_rx_t), "AIS scratch size");
+ 	_Static_assert(_Alignof(acars_rx_t) <= _Alignof(afsk_demod_t), "Data RX alignment");
+ 	size_t size;
+ 	acars_rx_t *r = aprs_rx_scratch(&size);
+@@ -11598,12 +11699,13 @@ static bool capture_start(radio_sm_t *sm, unsigned mode)
+ 	static acars_rx_t standalone;
+ 	acars_rx_t *r = &standalone;
+ #endif
+-	if (!h->rx_data_start(8000, false))
++	bool ais = mode == RADIO_DATA_AIS;
++	if (!h->rx_data_start(ais ? AIS_RATE : 8000u, ais))
+ 		return false;
+ 	memset(r, 0, sizeof(*r));
+-	acars_reset(r);
+ 	sm->data_rx = r;
+-	sm->view.cw.data_mode = mode;
++	sm->view.cw.data_mode = (uint8_t)mode;
++	data_rx_reset(sm);
+ 	return true;
+ }
+ 
+@@ -11739,7 +11841,7 @@ void radio_sm_cw_send_text(radio_sm_t *sm, const char *text, uint8_t len, uint32
+ static void cw_tool_request(radio_sm_t *sm, uint32_t control, uint32_t now_ms)
+ {
+ 	uint8_t action = (uint8_t)control;
+-	unsigned mode = action == CW_RX_ACARS ? DATA_ACARS : 0;
++	unsigned mode = action == CW_RX_ACARS ? RADIO_DATA_ACARS : action == CW_RX_AIS ? RADIO_DATA_AIS : RADIO_DATA_OFF;
+ 	if (sm->data_rx && action != CW_CANCEL && action != CW_RX_STOP)
+ 		return;
+ 	if (sm->view.cw.rf_tx && (uint8_t)control != CW_CANCEL)
+@@ -11753,6 +11855,7 @@ static void cw_tool_request(radio_sm_t *sm, uint32_t control, uint32_t now_ms)
+ 	case CW_RX_START:
+ 	case CW_RX_RF_START:
+ 	case CW_RX_ACARS:
++	case CW_RX_AIS:
+ 		if (cw_channel_ok(sm, mode) && !sm->view.cw.preview && !sm->cw_audio_guard) {
+ 			cw_receive_stop(sm);
+ 			sm->view.cw.key_armed = false;
+@@ -11789,6 +11892,7 @@ static void cw_tool_request(radio_sm_t *sm, uint32_t control, uint32_t now_ms)
+ 			sm->view.cw.evidence = false;
+ 			if (mode)
+ 				sm->view.cw.data_ok = sm->view.cw.data_bad = 0;
++			ais_tuned_ms = now_ms;
+ 			sm->view.cw.active = true;
+ 		} else {
+ 			sm->view.cw.refused = true;
+@@ -11899,7 +12003,7 @@ static void cw_receive_audio(radio_sm_t *sm, uint32_t now_ms)
+ 	}
+ 	int16_t samples[CW_AUDIO_BLOCK];
+ 	// Bound work even if a provider keeps producing samples while we drain it.
+-	for (unsigned budget = 1024; budget != 0;) {
++	for (unsigned budget = sm->view.cw.data_mode == RADIO_DATA_AIS ? 2048 : 1024; budget != 0;) {
+ 		uint16_t max = budget < CW_AUDIO_BLOCK ? (uint16_t)budget : CW_AUDIO_BLOCK;
+ 		uint16_t n = h->rx_read(samples, max);
+ 		if (h->rx_discontinuity != NULL && h->rx_discontinuity()) {
+@@ -11918,6 +12022,10 @@ static void cw_receive_audio(radio_sm_t *sm, uint32_t now_ms)
+ 		}
+ 		budget -= n;
+ 		sm->cw_sample_last_ms = now_ms;
++		if (sm->data_rx && sm->view.cw.data_mode == RADIO_DATA_AIS) {
++			ais_feed(sm, sm->data_rx, samples, n, now_ms);
++			continue;
++		}
+ 		if (sm->data_rx) {
+ 			acars_rx_t *r = sm->data_rx;
+ 			uint8_t sequence = r->last.sequence;
+@@ -11940,6 +12048,18 @@ static void cw_receive_audio(radio_sm_t *sm, uint32_t now_ms)
+ 	}
+ }
+ 
++// To the other channel, the counts going on. Not inlined: its frame would be on radio_sm_tick's deepest path
++static __attribute__((noinline)) void ais_change(radio_sm_t *sm, uint32_t now_ms)
++{
++	uint16_t ok = sm->view.cw.data_ok, bad = sm->view.cw.data_bad;
++	cw_receive_stop(sm);
++	vfo_set_hz(sm, sm->view.ch.rx_hz == RADIO_AIS_1 ? RADIO_AIS_2 : RADIO_AIS_1);
++	tune(sm, now_ms);
++	cw_tool_request(sm, CW_RX_AIS, now_ms);
++	sm->view.cw.data_ok = ok;
++	sm->view.cw.data_bad = bad;
++}
++
+ static void cw_tool_tick(radio_sm_t *sm, uint32_t now_ms)
+ {
+ 	if (sm->cw_audio_guard && !permit_busy() && !beep_streaming())
+@@ -11970,6 +12090,11 @@ static void cw_tool_tick(radio_sm_t *sm, uint32_t now_ms)
+ 			cw_rf_stop(sm, now_ms);
+ 		return;
+ 	}
++	if (sm->view.cw.data_mode == RADIO_DATA_AIS && ais_both && now_ms - ais_tuned_ms >= AIS_STAY_MS &&
++	    sm->view.vfo && !((const ais_rx_t *)sm->data_rx)->lock && cw_channel_ok(sm, RADIO_DATA_AIS)) {
++		ais_change(sm, now_ms);
++		return;
++	}
+ 	if (!cw_channel_ok(sm, sm->view.cw.data_mode) || (sm->view.cw.active && sm->cw_hz != sm->view.ch.rx_hz)) {
+ 		cw_tool_stop(sm, now_ms);
+ 		return;
+diff --git a/core/radio/radio_task.c b/core/radio/radio_task.c
+index d093636a..fcd0b79b 100644
+--- a/core/radio/radio_task.c
++++ b/core/radio/radio_task.c
+@@ -799,7 +799,7 @@ static int32_t cw_control(uint8_t action, uint8_t wpm, uint16_t pitch_hz)
+ 
+ void radio_req_cw(uint8_t action, uint8_t wpm, uint16_t pitch_hz)
+ {
+-	if (action != CW_PREVIEW_TEXT && action != CW_SEND_TEXT && action <= CW_RX_ACARS)
++	if (action != CW_PREVIEW_TEXT && action != CW_SEND_TEXT && action <= CW_RX_AIS)
+ 		post(RREQ_CW_TOOL, cw_control(action, wpm, pitch_hz), pdMS_TO_TICKS(50));
+ }
+ 
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index 87bc5179..6224295b 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -1372,12 +1372,12 @@ msgctxt "APRS_LABEL_POSITION_AGE"
+ msgid "{Position age|Pos age}"
+ msgstr "{Edad posición|Edad pos}"
+ 
+-#: core/ui/ui_aprs.c core/ui/ui_gps.c
++#: core/ui/ui_aprs.c core/ui/ui_gps.c core/ui/ui_menus.c
+ msgctxt "LABEL_SPEED"
+ msgid "Speed"
+ msgstr "Velocidad"
+ 
+-#: core/ui/ui_aprs.c
++#: core/ui/ui_aprs.c core/ui/ui_menus.c
+ msgctxt "APRS_LABEL_COURSE"
+ msgid "Course"
+ msgstr "Rumbo"
+@@ -4562,11 +4562,6 @@ msgctxt "MORSE_TOOL_SEND_FAILED"
+ msgid "Couldn't send Morse message"
+ msgstr "No se pudo enviar Morse"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "ACARS_DENIED"
+-msgid "Tune AM, stop scan"
+-msgstr "Ponga AM, sin escaneo"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "ACARS_GOOD"
+ msgid " received, "
+@@ -4577,6 +4572,11 @@ msgctxt "ACARS_BAD"
+ msgid " damaged"
+ msgstr " dañados"
+ 
++#: core/ui/ui_menus.c
++msgctxt "ACARS_DENIED"
++msgid "Tune AM, stop scan"
++msgstr "Ponga AM, sin escaneo"
++
+ #: core/ui/ui_menus.c
+ msgctxt "ACARS_EMPTY_ON"
+ msgid "Messages without text: on"
+@@ -4602,6 +4602,111 @@ msgctxt "ACARS_NO_TEXT"
+ msgid "No text"
+ msgstr "Sin texto"
+ 
++#: core/ui/ui_menus.c
++msgctxt "AIS_DENIED"
++msgid "Press 1 or 2, stop scan"
++msgstr "Pulse 1 o 2, sin escaneo"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_BOTH_ON"
++msgid "Both channels in turn"
++msgstr "Los dos canales por turnos"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_BOTH_OFF"
++msgid "One channel"
++msgstr "Un solo canal"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_HINT"
++msgid "1-2 Freq  0 Both"
++msgstr "1-2 Frec  0 Ambos"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_NONE"
++msgid "No ship yet"
++msgstr "Aún sin barcos"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_UNDER_WAY"
++msgid "Under way"
++msgstr "Navegando"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_ANCHOR"
++msgid "At anchor"
++msgstr "Fondeado"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_MOORED"
++msgid "Moored"
++msgstr "Amarrado"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_AGROUND"
++msgid "Aground"
++msgstr "Varado"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_FISHING"
++msgid "Fishing"
++msgstr "Pescando"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_BASE"
++msgid "Shore station"
++msgstr "Estación costera"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_MARK"
++msgid "Buoy or light"
++msgstr "Boya o faro"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_FISHING"
++msgid "Fishing boat"
++msgstr "Pesquero"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_SAIL"
++msgid "Sailing boat"
++msgstr "Velero"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_PLEASURE"
++msgid "Pleasure craft"
++msgstr "Barco de recreo"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_TUG"
++msgid "Tug"
++msgstr "Remolcador"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_PASSENGER"
++msgid "Passengers"
++msgstr "Pasajeros"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_CARGO"
++msgid "Cargo"
++msgstr "Carga"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_TANKER"
++msgid "Tanker"
++msgstr "Petrolero"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_DISTANCE"
++msgid "Distance"
++msgstr "Distancia"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_DEST"
++msgid "To"
++msgstr "Destino"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SIGNAL_TOOLS_TITLE"
+ msgid "Signal tools"
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index a00d0bce..35d99fb0 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -1372,12 +1372,12 @@ msgctxt "APRS_LABEL_POSITION_AGE"
+ msgid "{Position age|Pos age}"
+ msgstr "{Âge position|Âge pos}"
+ 
+-#: core/ui/ui_aprs.c core/ui/ui_gps.c
++#: core/ui/ui_aprs.c core/ui/ui_gps.c core/ui/ui_menus.c
+ msgctxt "LABEL_SPEED"
+ msgid "Speed"
+ msgstr "Vitesse"
+ 
+-#: core/ui/ui_aprs.c
++#: core/ui/ui_aprs.c core/ui/ui_menus.c
+ msgctxt "APRS_LABEL_COURSE"
+ msgid "Course"
+ msgstr "Source"
+@@ -4562,11 +4562,6 @@ msgctxt "MORSE_TOOL_SEND_FAILED"
+ msgid "Couldn't send Morse message"
+ msgstr "Envoi Morse impossible"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "ACARS_DENIED"
+-msgid "Tune AM, stop scan"
+-msgstr "Mettez AM, sans balayage"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "ACARS_GOOD"
+ msgid " received, "
+@@ -4577,6 +4572,11 @@ msgctxt "ACARS_BAD"
+ msgid " damaged"
+ msgstr " abîmés"
+ 
++#: core/ui/ui_menus.c
++msgctxt "ACARS_DENIED"
++msgid "Tune AM, stop scan"
++msgstr "Mettez AM, sans balayage"
++
+ #: core/ui/ui_menus.c
+ msgctxt "ACARS_EMPTY_ON"
+ msgid "Messages without text: on"
+@@ -4602,6 +4602,111 @@ msgctxt "ACARS_NO_TEXT"
+ msgid "No text"
+ msgstr "Sans texte"
+ 
++#: core/ui/ui_menus.c
++msgctxt "AIS_DENIED"
++msgid "Press 1 or 2, stop scan"
++msgstr "Tapez 1 ou 2, sans balayage"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_BOTH_ON"
++msgid "Both channels in turn"
++msgstr "Les deux canaux à tour de rôle"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_BOTH_OFF"
++msgid "One channel"
++msgstr "Un seul canal"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_HINT"
++msgid "1-2 Freq  0 Both"
++msgstr "1-2 Fréq  0 Deux"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_NONE"
++msgid "No ship yet"
++msgstr "Aucun navire"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_UNDER_WAY"
++msgid "Under way"
++msgstr "En route"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_ANCHOR"
++msgid "At anchor"
++msgstr "Au mouillage"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_MOORED"
++msgid "Moored"
++msgstr "À quai"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_AGROUND"
++msgid "Aground"
++msgstr "Échoué"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_FISHING"
++msgid "Fishing"
++msgstr "En pêche"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_BASE"
++msgid "Shore station"
++msgstr "Station côtière"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_MARK"
++msgid "Buoy or light"
++msgstr "Bouée ou phare"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_FISHING"
++msgid "Fishing boat"
++msgstr "Bateau de pêche"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_SAIL"
++msgid "Sailing boat"
++msgstr "Voilier"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_PLEASURE"
++msgid "Pleasure craft"
++msgstr "Plaisance"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_TUG"
++msgid "Tug"
++msgstr "Remorqueur"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_PASSENGER"
++msgid "Passengers"
++msgstr "Passagers"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_CARGO"
++msgid "Cargo"
++msgstr "Cargo"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_TANKER"
++msgid "Tanker"
++msgstr "Pétrolier"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_DISTANCE"
++msgid "Distance"
++msgstr "Distance"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_DEST"
++msgid "To"
++msgstr "Vers"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SIGNAL_TOOLS_TITLE"
+ msgid "Signal tools"
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index 473e9a67..879b0e59 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -1372,12 +1372,12 @@ msgctxt "APRS_LABEL_POSITION_AGE"
+ msgid "{Position age|Pos age}"
+ msgstr "{Età posizione|Età pos}"
+ 
+-#: core/ui/ui_aprs.c core/ui/ui_gps.c
++#: core/ui/ui_aprs.c core/ui/ui_gps.c core/ui/ui_menus.c
+ msgctxt "LABEL_SPEED"
+ msgid "Speed"
+ msgstr "Velocità"
+ 
+-#: core/ui/ui_aprs.c
++#: core/ui/ui_aprs.c core/ui/ui_menus.c
+ msgctxt "APRS_LABEL_COURSE"
+ msgid "Course"
+ msgstr "Rotta"
+@@ -4562,11 +4562,6 @@ msgctxt "MORSE_TOOL_SEND_FAILED"
+ msgid "Couldn't send Morse message"
+ msgstr "Invio Morse non riuscito"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "ACARS_DENIED"
+-msgid "Tune AM, stop scan"
+-msgstr "Usa AM, ferma scansione"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "ACARS_GOOD"
+ msgid " received, "
+@@ -4577,6 +4572,11 @@ msgctxt "ACARS_BAD"
+ msgid " damaged"
+ msgstr " errati"
+ 
++#: core/ui/ui_menus.c
++msgctxt "ACARS_DENIED"
++msgid "Tune AM, stop scan"
++msgstr "Usa AM, ferma scansione"
++
+ #: core/ui/ui_menus.c
+ msgctxt "ACARS_EMPTY_ON"
+ msgid "Messages without text: on"
+@@ -4602,6 +4602,111 @@ msgctxt "ACARS_NO_TEXT"
+ msgid "No text"
+ msgstr "Senza testo"
+ 
++#: core/ui/ui_menus.c
++msgctxt "AIS_DENIED"
++msgid "Press 1 or 2, stop scan"
++msgstr "Premi 1 o 2, ferma scansione"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_BOTH_ON"
++msgid "Both channels in turn"
++msgstr "I due canali a turno"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_BOTH_OFF"
++msgid "One channel"
++msgstr "Un solo canale"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_HINT"
++msgid "1-2 Freq  0 Both"
++msgstr "1-2 Freq  0 Due"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_NONE"
++msgid "No ship yet"
++msgstr "Nessuna nave"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_UNDER_WAY"
++msgid "Under way"
++msgstr "In navigazione"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_ANCHOR"
++msgid "At anchor"
++msgstr "All'ancora"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_MOORED"
++msgid "Moored"
++msgstr "Ormeggiata"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_AGROUND"
++msgid "Aground"
++msgstr "Incagliata"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_FISHING"
++msgid "Fishing"
++msgstr "In pesca"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_BASE"
++msgid "Shore station"
++msgstr "Stazione costiera"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_MARK"
++msgid "Buoy or light"
++msgstr "Boa o faro"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_FISHING"
++msgid "Fishing boat"
++msgstr "Peschereccio"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_SAIL"
++msgid "Sailing boat"
++msgstr "Barca a vela"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_PLEASURE"
++msgid "Pleasure craft"
++msgstr "Da diporto"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_TUG"
++msgid "Tug"
++msgstr "Rimorchiatore"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_PASSENGER"
++msgid "Passengers"
++msgstr "Passeggeri"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_CARGO"
++msgid "Cargo"
++msgstr "Carico"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_TANKER"
++msgid "Tanker"
++msgstr "Petroliera"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_DISTANCE"
++msgid "Distance"
++msgstr "Distanza"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_DEST"
++msgid "To"
++msgstr "Per"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SIGNAL_TOOLS_TITLE"
+ msgid "Signal tools"
+diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
+index ba30d1c9..d38c2770 100644
+--- a/core/ui/lang/zh.po
++++ b/core/ui/lang/zh.po
+@@ -1374,12 +1374,12 @@ msgctxt "APRS_LABEL_POSITION_AGE"
+ msgid "{Position age|Pos age}"
+ msgstr "{位置时间|位置时间}"
+ 
+-#: core/ui/ui_aprs.c core/ui/ui_gps.c
++#: core/ui/ui_aprs.c core/ui/ui_gps.c core/ui/ui_menus.c
+ msgctxt "LABEL_SPEED"
+ msgid "Speed"
+ msgstr "速度"
+ 
+-#: core/ui/ui_aprs.c
++#: core/ui/ui_aprs.c core/ui/ui_menus.c
+ msgctxt "APRS_LABEL_COURSE"
+ msgid "Course"
+ msgstr "移动方位"
+@@ -4564,11 +4564,6 @@ msgctxt "MORSE_TOOL_SEND_FAILED"
+ msgid "Couldn't send Morse message"
+ msgstr "无法发送 Morse"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "ACARS_DENIED"
+-msgid "Tune AM, stop scan"
+-msgstr ""
+-
+ #: core/ui/ui_menus.c
+ msgctxt "ACARS_GOOD"
+ msgid " received, "
+@@ -4579,6 +4574,11 @@ msgctxt "ACARS_BAD"
+ msgid " damaged"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "ACARS_DENIED"
++msgid "Tune AM, stop scan"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "ACARS_EMPTY_ON"
+ msgid "Messages without text: on"
+@@ -4604,6 +4604,111 @@ msgctxt "ACARS_NO_TEXT"
+ msgid "No text"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "AIS_DENIED"
++msgid "Press 1 or 2, stop scan"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_BOTH_ON"
++msgid "Both channels in turn"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_BOTH_OFF"
++msgid "One channel"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_HINT"
++msgid "1-2 Freq  0 Both"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_NONE"
++msgid "No ship yet"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_UNDER_WAY"
++msgid "Under way"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_ANCHOR"
++msgid "At anchor"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_MOORED"
++msgid "Moored"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_AGROUND"
++msgid "Aground"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_FISHING"
++msgid "Fishing"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_BASE"
++msgid "Shore station"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_MARK"
++msgid "Buoy or light"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_FISHING"
++msgid "Fishing boat"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_SAIL"
++msgid "Sailing boat"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_PLEASURE"
++msgid "Pleasure craft"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_TUG"
++msgid "Tug"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_PASSENGER"
++msgid "Passengers"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_CARGO"
++msgid "Cargo"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_T_TANKER"
++msgid "Tanker"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_DISTANCE"
++msgid "Distance"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_DEST"
++msgid "To"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "SIGNAL_TOOLS_TITLE"
+ msgid "Signal tools"
+diff --git a/core/ui/ui_aprs.c b/core/ui/ui_aprs.c
+index 34985121..e97cce6e 100644
+--- a/core/ui/ui_aprs.c
++++ b/core/ui/ui_aprs.c
+@@ -48,6 +48,7 @@ WEAK uint8_t ui_svc_aprs_station_count(void) { return 0; }
+ WEAK bool ui_svc_aprs_station(uint8_t i, aprs_station_t *out) { (void)i; (void)out; return false; }
+ WEAK bool ui_svc_aprs_station_find(const char *call, aprs_station_t *out) { (void)call; (void)out; return false; }
+ WEAK bool ui_svc_aprs_range(const aprs_station_t *s, uint32_t *m, uint16_t *deg) { (void)s; (void)m; (void)deg; return false; }
++WEAK bool ui_svc_range_to(int32_t a, int32_t b, uint32_t *m, uint16_t *deg) { (void)a; (void)b; (void)m; (void)deg; return false; }
+ WEAK void ui_svc_aprs_comment(char out[APRS_COMMENT_SET_MAX + 1]) { out[0] = '\0'; }
+ WEAK bool ui_svc_aprs_set_comment(const char *text) { (void)text; return false; }
+ 
+diff --git a/core/ui/ui_find.c b/core/ui/ui_find.c
+index 0df2caec..ea980bf1 100644
+--- a/core/ui/ui_find.c
++++ b/core/ui/ui_find.c
+@@ -45,6 +45,7 @@ static const struct {
+ #endif
+ #if CONFIG_CW
+ 	{ TRX(ACARS_TITLE, "ACARS"), "aircraft airband data messages", SCR_ACARS },
++	{ TRX(AIS_TITLE, "AIS"), "ships marine vessels mmsi", SCR_AIS },
+ 	{ TRN(MORSE_TOOL_TITLE, "Morse"), "cw telegraph practice", SCR_MORSE },
+ #endif
+ 	{ TRX(WORD_VFO, "VFO"), NULL, SCR_ZONES },
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index 5f9ce9d8..9dd3db0d 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -8066,7 +8066,7 @@ static bool mixed_rx_start(void)
+ // Internal tool IDs stay independent of the shortcuts assigned to visible rows.
+ enum { T_SCAN, T_POSITION, T_HOTSPOT, T_USB_NET, T_SFR, T_ROAM, T_DIAG, T_APRS, T_BATTERY, T_ZONE_OFFER,
+        T_ZONE_SCAN, T_RX_EXT, T_VFO_SCAN_LOW, T_VFO_SCAN_HIGH, T_TONE_SCAN, T_RSSI_GRAPH, T_MONITOR_SCAN, T_CW,
+-       T_SATELLITE, T_NXDN_CHMAP, T_FREQ_COPY, T_ACARS, T_DTMF, T_COUNT };
++       T_SATELLITE, T_NXDN_CHMAP, T_FREQ_COPY, T_ACARS, T_AIS, T_DTMF, T_COUNT };
+ 
+ // Defined with the generic settings groups below; appended to Tools so every existing tool keeps its number
+ #if CONFIG_SCAN && CONFIG_UI_SETTINGS
+@@ -8099,7 +8099,7 @@ static bool tool_shown(uint16_t i)
+ 		return false;
+ #endif
+ 	}
+-	if (i == T_CW || i == T_ACARS) {
++	if (i == T_CW || i == T_ACARS || i == T_AIS) {
+ #if CONFIG_CW
+ 		return true;
+ #else
+@@ -8175,6 +8175,7 @@ static void tools_item(uint16_t row, ui_item_t *it)
+ #if CONFIG_CW
+ 		[T_CW] = TRN(MORSE_TOOL_TITLE, "Morse"),
+ 		[T_ACARS] = TRX(ACARS_TITLE, "ACARS"),
++		[T_AIS] = TRX(AIS_TITLE, "AIS"),
+ #endif
+ #if CONFIG_SATELLITE_TLE
+ 		[T_SATELLITE] = TRN(SATELLITE_2, "Satellite"),
+@@ -8330,6 +8331,7 @@ static void tools_select(uint16_t row, bool hold)
+ #if CONFIG_CW
+ 	case T_CW: ui_push(SCR_MORSE, 0); break;
+ 	case T_ACARS: ui_push(SCR_ACARS, 0); break;
++	case T_AIS: ui_push(SCR_AIS, 0); break;
+ #endif
+ 	case T_POSITION:
+ #if CONFIG_GPS && CONFIG_APRS_RX
+@@ -9163,12 +9165,13 @@ static uint16_t acars_count(void)
+ 	return n < RADIO_ACARS_KEPT ? n : RADIO_ACARS_KEPT;
+ }
+ 
+-static const char *acars_body(void)
++// The frequency and the level, then how many messages came through; or why it isn't receiving
++static const char *data_body(const char *denied)
+ {
+ 	static char text[72];
+ 	const radio_view_t *v = ui_view();
+ 	if (!v->cw.data_mode)
+-		return TR(ACARS_DENIED, "Tune AM, stop scan");
++		return denied;
+ 	sbuf_t b;
+ 	sb_init(&b, text, sizeof text);
+ 	sb_freq(&b, v->ch.rx_hz);
+@@ -9182,6 +9185,19 @@ static const char *acars_body(void)
+ 	return text;
+ }
+ 
++// The VFO in FM there, and the receiver on again
++static void data_tune(uint32_t hz, uint8_t receiver)
++{
++	bool fm = ui_view()->vfo && ui_view()->ch.mode == RADIO_MODE_FM;
++	radio_req_cw(CW_RX_STOP, 0, 0);
++	radio_req_vfo_set(hz);
++	if (!fm)
++		ui_svc_vfo_mode(RADIO_MODE_FM, VFO_VARIANT_DEFAULT);
++	radio_req_cw(receiver, 0, 0);
++}
++
++static const char *acars_body(void) { return data_body(TR(ACARS_DENIED, "Tune AM, stop scan")); }
++
+ static void acars_item(uint16_t i, ui_item_t *it)
+ {
+ 	if (!radio_acars_get((uint16_t)(ui_view()->cw.acars_last - i), &acars_msg))
+@@ -9220,12 +9236,7 @@ static bool acars_key(const input_event_t *ev)
+ 		return true;
+ 	}
+ 	if (ev->action > ACT_DIGIT_0 && ev->action <= ACT_DIGIT_0 + sizeof hz / sizeof hz[0]) {
+-		bool fm = ui_view()->vfo && ui_view()->ch.mode == RADIO_MODE_FM;
+-		acars_leave();
+-		radio_req_vfo_set(hz[ev->action - ACT_DIGIT_0 - 1]);
+-		if (!fm)
+-			ui_svc_vfo_mode(RADIO_MODE_FM, VFO_VARIANT_DEFAULT);
+-		acars_enter();
++		data_tune(hz[ev->action - ACT_DIGIT_0 - 1], CW_RX_ACARS);
+ 		return true;
+ 	}
+ 	return false;
+@@ -9303,6 +9314,237 @@ static const ui_scr_def_t acars_msg_screen = {
+ 	.count = acars_msg_count, .item = acars_msg_item,
+ };
+ 
++// --- AIS (ships, on the two marine data channels): on while the screen is open ---
++// The stations heard, the last one first, by name once it is known, with how far and which way; OK opens one, kept up to
++// date. 1 and 2 tune the channels, 0 changes between them
++static uint32_t ais_ids[RADIO_AIS_KEPT];	// the rows
++static uint8_t ais_n;
++static ais_station_t ais_s;		// the one being drawn, or open
++static bool ais_both;
++
++static uint16_t ais_count(void)
++{
++	ui_frame_t *f = ui_frame();
++	uint32_t focused = f->scr == SCR_AIS && f->focus != 0 && f->focus < ais_n ? ais_ids[f->focus] : 0;
++	ais_n = radio_ais_list(ais_ids);
++	for (uint8_t i = 0; i < ais_n && focused != 0; i++)
++		if (ais_ids[i] == focused)
++			f->focus = i;	// the rows move as ships are heard: the focus stays on the ship
++	return ais_n;
++}
++
++static void ais_name(char *out, size_t cap)
++{
++	sbuf_t b;
++	sb_init(&b, out, cap);
++	if (ais_s.name[0])
++		sb_str(&b, ais_s.name);
++	else
++		sb_u32(&b, ais_s.mmsi, 9);
++}
++
++static bool ais_range(sbuf_t *b)
++{
++#if CONFIG_GPS && CONFIG_APRS_RX
++	uint32_t m;
++	uint16_t deg;
++	if (ais_s.lat_e7 == AIS_NO_POS || !ui_svc_range_to(ais_s.lat_e7, ais_s.lon_e7, &m, &deg))
++		return false;
++	sb_range(b, m, deg);
++	return true;
++#else
++	(void)b;
++	return false;
++#endif
++}
++
++static void ais_item(uint16_t i, ui_item_t *it)
++{
++	if (i >= ais_n || !radio_ais_get(ais_ids[i], &ais_s))
++		return;
++	ais_name(it->label, sizeof it->label);
++	sbuf_t b;
++	sb_init(&b, it->value, sizeof it->value);
++	if (!ais_range(&b))
++		sb_age(&b, ui_st.now_ms - ais_s.ms);
++}
++
++static void ais_select(uint16_t i, bool hold)
++{
++	(void)hold;
++	if (i < ais_n && radio_ais_get(ais_ids[i], &ais_s))
++		ui_push(SCR_AIS_SHIP, 0);
++}
++
++static const char *ais_body(void) { return data_body(TR(AIS_DENIED, "Press 1 or 2, stop scan")); }
++static void ais_enter(void) { radio_req_cw(CW_RX_AIS, 0, 0); }
++
++static void ais_leave(void)
++{
++	acars_leave();
++	radio_ais_both(ais_both = false);
++}
++
++static bool ais_key(const input_event_t *ev)
++{
++	if (ev->gesture != GESTURE_PRESS || ev->action < ACT_DIGIT_0 || ev->action > ACT_DIGIT_0 + 2)
++		return false;
++	uint32_t hz = ev->action == ACT_DIGIT_0 + 2 ? RADIO_AIS_2 : RADIO_AIS_1;
++	ais_both = ev->action == ACT_DIGIT_0 && !ais_both;
++	radio_ais_both(ais_both);
++	if (ev->action == ACT_DIGIT_0)
++		ui_toast(ais_both ? TR(AIS_BOTH_ON, "Both channels in turn") : TR(AIS_BOTH_OFF, "One channel"));
++	if (ev->action != ACT_DIGIT_0 || (ais_both && !ui_view()->cw.data_mode))
++		data_tune(hz, CW_RX_AIS);
++	return true;
++}
++
++static const ui_scr_def_t ais_screen = {
++	.name = "ais", .flags = SF_LIST, .prefix = TRX(AIS_TITLE, "AIS"),
++	.hint = TRN(AIS_HINT, "1-2 Freq  0 Both"), .empty = TRN(AIS_NONE, "No ship yet"),
++	.body = ais_body, .count = ais_count, .item = ais_item, .select = ais_select, .key = ais_key,
++	.enter = ais_enter, .leave = ais_leave,
++};
++
++enum { AIS_R_POS, AIS_R_RANGE, AIS_R_SPEED, AIS_R_COURSE, AIS_R_STATUS, AIS_R_TYPE, AIS_R_DEST, AIS_R_CALL, AIS_R_COUNT };
++
++static tr_id_t ais_status(void)
++{
++	switch (ais_s.status) {
++	case 0: case 8: return TRN(AIS_UNDER_WAY, "Under way");
++	case 1: return TRN(AIS_ANCHOR, "At anchor");
++	case 5: return TRN(AIS_MOORED, "Moored");
++	case 6: return TRN(AIS_AGROUND, "Aground");
++	case 7: return TRN(AIS_FISHING, "Fishing");
++	default: return TR_NONE;
++	}
++}
++
++static tr_id_t ais_type(void)
++{
++	uint8_t t = ais_s.type;
++	if (ais_s.kind == AIS_BASE)
++		return TRN(AIS_T_BASE, "Shore station");
++	if (ais_s.kind == AIS_MARK)
++		return TRN(AIS_T_MARK, "Buoy or light");
++	if (t == 30)
++		return TRN(AIS_T_FISHING, "Fishing boat");
++	if (t == 36)
++		return TRN(AIS_T_SAIL, "Sailing boat");
++	if (t == 37)
++		return TRN(AIS_T_PLEASURE, "Pleasure craft");
++	if (t == 31 || t == 32 || t == 52)
++		return TRN(AIS_T_TUG, "Tug");
++	if (t / 10u == 6u)
++		return TRN(AIS_T_PASSENGER, "Passengers");
++	if (t / 10u == 7u)
++		return TRN(AIS_T_CARGO, "Cargo");
++	if (t / 10u == 8u)
++		return TRN(AIS_T_TANKER, "Tanker");
++	return TR_NONE;
++}
++
++// A row of the open station; false: nothing known for it
++static bool ais_row(uint8_t row, ui_item_t *it)
++{
++	sbuf_t b;
++	sb_init(&b, it->value, sizeof it->value);
++	const char *label = NULL;
++	switch (row) {
++	case AIS_R_POS:
++		if (ais_s.lat_e7 == AIS_NO_POS)
++			return false;
++		sb_init(&b, it->label, sizeof it->label);
++		sb_coord(&b, ais_s.lat_e7, 'N', 'S');
++		sb_chr(&b, ' ');
++		sb_coord(&b, ais_s.lon_e7, 'E', 'W');
++		return true;
++	case AIS_R_RANGE:
++		label = TR(AIS_DISTANCE, "Distance");
++		if (!ais_range(&b))
++			return false;
++		break;
++	case AIS_R_SPEED:
++		if (ais_s.speed >= AIS_NO_SPEED)
++			return false;
++		label = TR(LABEL_SPEED, "Speed");
++		sb_u32(&b, ais_s.speed / 10u, 1);
++		sb_chr(&b, '.');
++		sb_u32(&b, ais_s.speed % 10u, 1);
++		sb_str(&b, " kn");
++		break;
++	case AIS_R_COURSE:
++		if (ais_s.course >= AIS_NO_COURSE)
++			return false;
++		label = TR(APRS_LABEL_COURSE, "Course");
++		sb_u32(&b, ais_s.course / 10u, 3);
++		sb_chr(&b, ' ');
++		sb_compass(&b, (uint16_t)(ais_s.course / 10u));
++		break;
++	case AIS_R_STATUS:
++	case AIS_R_TYPE: {
++		const char *t = tr(row == AIS_R_TYPE ? ais_type() : ais_status());
++		if (t == NULL)
++			return false;
++		str_copy(it->label, sizeof it->label, t);
++		return true;
++	}
++	case AIS_R_DEST:
++		label = TR(AIS_DEST, "To");
++		sb_str(&b, ais_s.dest);
++		break;
++	default:
++		label = TR(TEXT_TITLE_CALLSIGN, "Callsign");
++		sb_str(&b, ais_s.call);
++		break;
++	}
++	if (it->value[0] == 0)
++		return false;
++	str_copy(it->label, sizeof it->label, label);
++	return true;
++}
++
++static uint16_t ais_ship_count(void)
++{
++	ui_item_t it;
++	uint16_t n = 0;
++	radio_ais_get(ais_s.mmsi, &ais_s);	// what is new of it; as it was when others have taken its place
++	for (uint8_t row = 0; row < AIS_R_COUNT; row++)
++		n += ais_row(row, &it);
++	return n;
++}
++
++static void ais_ship_item(uint16_t i, ui_item_t *it)
++{
++	for (uint8_t row = 0; row < AIS_R_COUNT; row++)
++		if (ais_row(row, it) && i-- == 0)
++			return;
++	it->label[0] = it->value[0] = 0;
++}
++
++static const char *ais_ship_title(void)
++{
++	static char name[AIS_NAME + 1];
++	ais_name(name, sizeof name);
++	return name;
++}
++
++static const char *ais_ship_body(void)
++{
++	static char text[40];
++	sbuf_t b;
++	sb_init(&b, text, sizeof text);
++	sb_u32(&b, ais_s.mmsi, 9);
++	sb_str(&b, "  ");
++	sb_age_long(&b, ui_st.now_ms - ais_s.ms);
++	return text;
++}
++
++static const ui_scr_def_t ais_ship_screen = {
++	.name = "ais-ship", .flags = SF_LIST, .hint = TRN(HINT_BACK, "Back"),
++	.title = ais_ship_title, .body = ais_ship_body, .count = ais_ship_count, .item = ais_ship_item,
++};
++
+ static const ui_scr_def_t morse_screen = {
+ 	.name = "morse", .flags = SF_LIST | SF_FIELD, .prefix = TRN(MORSE_TOOL_TITLE, "Morse"),
+ 	.hint = TRN(HINT_BACK, "Back"), .body = morse_body, .count = morse_count, .item = morse_item,
+@@ -9314,9 +9556,9 @@ static const ui_scr_def_t morse_screen = {
+ static uint16_t signal_tools_count(void)
+ {
+ #if CONFIG_MONITOR_SCAN && CONFIG_CW
+-	return 3;
++	return 4;
+ #elif CONFIG_CW
+-	return 2;
++	return 3;
+ #else
+ 	return 1;
+ #endif
+@@ -9331,8 +9573,8 @@ static void signal_tools_item(uint16_t i, ui_item_t *it)
+ 	}
+ #endif
+ #if CONFIG_CW
+-	str_copy(it->label, sizeof it->label, i == signal_tools_count() - 1 ?
+-		"ACARS" : TR(MORSE_TOOL_TITLE, "Morse"));
++	i = (uint16_t)(signal_tools_count() - i);
++	str_copy(it->label, sizeof it->label, i == 1 ? "AIS" : i == 2 ? "ACARS" : TR(MORSE_TOOL_TITLE, "Morse"));
+ #endif
+ }
+ 
+@@ -9346,7 +9588,8 @@ static void signal_tools_select(uint16_t i, bool hold)
+ 	}
+ #endif
+ #if CONFIG_CW
+-	ui_push(i == signal_tools_count() - 1 ? SCR_ACARS : SCR_MORSE, 0);
++	i = (uint16_t)(signal_tools_count() - i);
++	ui_push(i == 1 ? SCR_AIS : i == 2 ? SCR_ACARS : SCR_MORSE, 0);
+ #endif
+ }
+ 
+@@ -11731,6 +11974,8 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
+ 	[SCR_MORSE] = &morse_screen,
+ 	[SCR_ACARS] = &acars_screen,
+ 	[SCR_ACARS_MSG] = &acars_msg_screen,
++	[SCR_AIS] = &ais_screen,
++	[SCR_AIS_SHIP] = &ais_ship_screen,
+ #endif
+ #if CONFIG_MONITOR_SCAN || CONFIG_CW
+ 	[SCR_SIGNAL_TOOLS] = &signal_tools_screen,
+diff --git a/core/ui/ui_nav.h b/core/ui/ui_nav.h
+index bb2bc3f4..b3af0b7a 100644
+--- a/core/ui/ui_nav.h
++++ b/core/ui/ui_nav.h
+@@ -68,7 +68,7 @@ typedef enum {
+ #endif
+ #if CONFIG_CW
+ 	SCR_MORSE,
+-	SCR_ACARS, SCR_ACARS_MSG,
++	SCR_ACARS, SCR_ACARS_MSG, SCR_AIS, SCR_AIS_SHIP,
+ #endif
+ #if CONFIG_MONITOR_SCAN || CONFIG_CW
+ 	SCR_SIGNAL_TOOLS,
+diff --git a/core/ui/ui_svc_aprs.c b/core/ui/ui_svc_aprs.c
+index c4d9b728..b14e7dc8 100644
+--- a/core/ui/ui_svc_aprs.c
++++ b/core/ui/ui_svc_aprs.c
+@@ -127,17 +127,22 @@ bool ui_svc_aprs_station_find(const char *call, aprs_station_t *out)
+ 	return aprs_station_find(call, out);
+ }
+ 
+-bool ui_svc_aprs_range(const aprs_station_t *s, uint32_t *m, uint16_t *deg)
++bool ui_svc_range_to(int32_t to_lat, int32_t to_lon, uint32_t *m, uint16_t *deg)
+ {
+ 	int32_t lat, lon;
+ 	uint32_t err_m;
+ 	bool dmr_gps;
+-	if (!s->has_pos || !position_now(&lat, &lon, &err_m, &dmr_gps, hal_millis())) {
++	if (!position_now(&lat, &lon, &err_m, &dmr_gps, hal_millis())) {
+ 		return false;
+ 	}
+-	*m = aprs_distance_m(lat, lon, s->lat, s->lon);
+-	*deg = aprs_bearing_deg(lat, lon, s->lat, s->lon);
++	*m = aprs_distance_m(lat, lon, to_lat, to_lon);
++	*deg = aprs_bearing_deg(lat, lon, to_lat, to_lon);
+ 	return true;
+ }
++
++bool ui_svc_aprs_range(const aprs_station_t *s, uint32_t *m, uint16_t *deg)
++{
++	return s->has_pos && ui_svc_range_to(s->lat, s->lon, m, deg);
++}
+ #endif
+ #endif
+diff --git a/core/ui/ui_svc_aprs.h b/core/ui/ui_svc_aprs.h
+index f337f54d..8c9f53b2 100644
+--- a/core/ui/ui_svc_aprs.h
++++ b/core/ui/ui_svc_aprs.h
+@@ -30,6 +30,8 @@ bool ui_svc_aprs_station_find(const char *call, aprs_station_t *out);
+ // How far and which way a heard station is from our position (position_now, as the beacons and DMR GPS Info use
+ // it): false when the station or we have no position
+ bool ui_svc_aprs_range(const aprs_station_t *s, uint32_t *m, uint16_t *deg);
++// The same to a position (degrees x 1e7)
++bool ui_svc_range_to(int32_t to_lat, int32_t to_lon, uint32_t *m, uint16_t *deg);
+ // Our beacon comment (aprs_comment), and a new one typed on the radio: kept by a storage job, false while another
+ // job is pending
+ void ui_svc_aprs_comment(char out[APRS_COMMENT_SET_MAX + 1]);
+diff --git a/platform/hrc7000/fm_rx_audio.c b/platform/hrc7000/fm_rx_audio.c
+index 7b1409fb..0c9ebc90 100644
+--- a/platform/hrc7000/fm_rx_audio.c
++++ b/platform/hrc7000/fm_rx_audio.c
+@@ -14,7 +14,10 @@
+ #include "FreeRTOS.h"
+ 
+ #define RING_HALVES	4u
+-#define RING		(RING_HALVES * HRC7000_FM_RX_SAMPLES)	// samples, a power of two
++#define RING_HALVES_WIDE 8u	// 64 ms at 32 kHz
++
++static uint16_t ring_samples = RING_HALVES * HRC7000_FM_RX_SAMPLES;	// a power of two
++#define RING		ring_samples
+ 
+ static hrc7000_t *modem;
+ static int16_t *ring;
+@@ -41,6 +44,12 @@ void hrc_fm_rx_attach(hrc7000_t *m)
+ 	modem = m;
+ }
+ 
++void hrc_fm_rx_wide(bool wide)
++{
++	if (ring == NULL)
++		ring_samples = (wide ? RING_HALVES_WIDE : RING_HALVES) * HRC7000_FM_RX_SAMPLES;
++}
++
+ bool hrc_fm_rx_start(void)
+ {
+ 	if (modem == NULL || ring != NULL) {
+diff --git a/platform/hrc7000/fm_rx_audio.h b/platform/hrc7000/fm_rx_audio.h
+index 4dd978e9..81f45e86 100644
+--- a/platform/hrc7000/fm_rx_audio.h
++++ b/platform/hrc7000/fm_rx_audio.h
+@@ -17,6 +17,8 @@ void hrc_fm_rx_attach(hrc7000_t *modem);
+ // Start and stop (task level). Start takes the ring from the RTOS heap and fails without it, or without the DMR
+ // glue's system interrupt (CONFIG_DMR off)
+ bool hrc_fm_rx_start(void);
++// The next start's ring: wide for a capture at four times the rate, so that a late poll loses nothing
++void hrc_fm_rx_wide(bool wide);
+ void hrc_fm_rx_stop(void);
+ // Up to max samples since the last call (hal_afsk_t rx_read)
+ uint16_t hrc_fm_rx_read(int16_t *buf, uint16_t max);
+diff --git a/platform/hrc7000/hrc_afsk.c b/platform/hrc7000/hrc_afsk.c
+index 23df193a..b5893507 100644
+--- a/platform/hrc7000/hrc_afsk.c
++++ b/platform/hrc7000/hrc_afsk.c
+@@ -186,6 +186,7 @@ static void rx_stop(void)
+ 		hooks->data_profile(0, false);
+ 		data_profile_active = false;
+ 	}
++	hrc_fm_rx_wide(false);
+ 	receiving = false;
+ 	if (hooks->listen != NULL) {
+ 		hooks->listen(false);
+@@ -194,8 +195,13 @@ static void rx_stop(void)
+ 
+ static bool rx_data_start(uint32_t rate, bool flat)
+ {
+-	if (!hooks || !hooks->data_profile || !rx_start())
++	if (!hooks || !hooks->data_profile || receiving)
+ 		return false;
++	hrc_fm_rx_wide(rate > HRC7000_FM_RX_RATE);
++	if (!rx_start()) {
++		hrc_fm_rx_wide(false);
++		return false;
++	}
+ 	if (!hooks->data_profile(rate, flat)) {
+ 		rx_stop();
+ 		return false;
+diff --git a/tests/host/hrc7000FmRxTest.c b/tests/host/hrc7000FmRxTest.c
+index c28939a5..9b1b440e 100644
+--- a/tests/host/hrc7000FmRxTest.c
++++ b/tests/host/hrc7000FmRxTest.c
+@@ -21,11 +21,11 @@ static hrc7000_t device = { .regs = regs, .buf = ram };
+ static void (*rx_irq)(void);
+ static bool irq_enabled, listen_on, fail_alloc, fail_hook;
+ static unsigned locked, allocations, frees, listen_changes, tx_routes;
+-static int16_t heap[1024];
++static int16_t heap[2 * (1024)];
+ 
+ static void *pvPortMalloc(size_t n)
+ {
+-	CHECK(n == sizeof(heap));
++	CHECK(n == sizeof(heap) || n == sizeof(heap) / 2);
+ 	if (fail_alloc)
+ 		return NULL;
+ 	allocations++;
+@@ -61,7 +61,7 @@ static void listen(bool on) { listen_on = on; listen_changes++; }
+ static uint32_t data_profile_rate;
+ static bool profile(uint32_t rate, bool flat)
+ {
+-	if (rate && (flat || !listen_on || !irq_enabled))
++	if (rate && (flat != (rate == 32000) || !listen_on || !irq_enabled))
+ 		return false;
+ 	data_profile_rate = rate;
+ 	return true;
+@@ -153,6 +153,21 @@ int main(void)
+ 	CHECK(!hrc_afsk.rx_data_start(8000, false) && data_profile_rate == 8000);
+ 	hrc_afsk.rx_stop();
+ 	CHECK(!listen_on && !irq_enabled && data_profile_rate == 0);
++	// Four times the rate: twice the ring, all of it kept for a poll that comes late; the usual one after it
++	CHECK(hrc_afsk.rx_data_start(32000, true) && data_profile_rate == 32000);
++	for (unsigned i = 0; i < 8; i++) receive_half((int16_t)(100 + i), (i & 1) + 1);
++	CHECK(!hrc_fm_rx_discontinuity());
++	for (unsigned i = 0; i < 8; i++) {
++		int16_t wide[256];
++		CHECK(hrc_afsk.rx_read(wide, 256) == 256 && wide[0] == 100 + (int)i && wide[255] == 355 + (int)i);
++	}
++	for (unsigned i = 0; i < 9; i++) receive_half(7, (i & 1) + 1);
++	CHECK(hrc_fm_rx_discontinuity());
++	hrc_afsk.rx_stop();
++	CHECK(hrc_afsk.rx_start());
++	for (unsigned i = 0; i < 5; i++) receive_half(7, (i & 1) + 1);
++	CHECK(hrc_fm_rx_discontinuity());
++	hrc_afsk.rx_stop();
+ 	CHECK(allocations == frees && tx_routes == 0 && listen_changes != 0 && locked == 0);
+ 	printf("FM receive PCM: %u checks passed (APRS RX=%d, CW=%d)\n", checks, CONFIG_APRS_RX, CONFIG_CW);
+ 	return 0;
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index 6f1af05b..a42e268d 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -15172,6 +15172,100 @@ static void test_acars(void)
+ 	sm.view.am = false;
+ }
+ 
++// A position report (type 1) as the discriminator gives it at 32 kHz: a level for each bit, a straight edge between two
++static void ais_burst(uint32_t mmsi, unsigned speed, unsigned damage)
++{
++	uint8_t f[23] = {0}, out[300];
++	unsigned n = 0, ones = 0, level = 0, t = 0;
++	uint64_t head = (uint64_t)1 << 32 | mmsi;	// type 1, repeat 0, MMSI: 6 + 2 + 30 bits
++	for (unsigned i = 0; i < 38; i++)
++		f[i / 8u] |= (uint8_t)((head >> (37u - i) & 1u) << (7u - i % 8u));
++	for (unsigned i = 0; i < 10; i++)
++		f[(50u + i) / 8u] |= (uint8_t)((speed >> (9u - i) & 1u) << (7u - (50u + i) % 8u));
++	uint16_t fcs = (uint16_t)~ais_fcs(f, 21);
++	f[21] = (uint8_t)(fcs ^ damage);
++	f[22] = (uint8_t)(fcs >> 8);
++	for (unsigned i = 0; i < 24; i++)
++		out[n++] = i & 1u;
++	for (unsigned i = 0; i < 8; i++)
++		out[n++] = 0x7eu >> i & 1u;
++	for (unsigned i = 0; i < 23u * 8u; i++) {
++		out[n] = f[i / 8u] >> i % 8u & 1u;
++		ones = out[n++] ? ones + 1u : 0;
++		if (ones == 5u)
++			out[n++] = ones = 0;
++	}
++	for (unsigned i = 0; i < 8; i++)
++		out[n++] = 0x7eu >> i & 1u;
++	while (n < sizeof out)
++		out[n++] = 0;
++	fm_pos = fm_count = 0;
++	for (unsigned i = 0; i < n; i++) {
++		unsigned was = level;
++		level ^= !out[i];
++		for (; t < (i + 1u) * 10u; t += 3) {
++			int at = (int)(t - i * 10u), from = was ? 3000 : -3000, to = level ? 3000 : -3000;
++			fm_samples[fm_count++] = (int16_t)(400 + (at < 5 ? from + (to - from) * at / 5 : to));
++			if (fm_count == 256u) {
++				now += 8u;
++				radio_sm_poll(&sm, now);
++				radio_sm_tick(&sm, now);
++				fm_pos = fm_count = 0;
++			}
++		}
++	}
++	now = (now + 4u) / 5u * 5u;
++}
++
++static void test_ais(void)
++{
++	uint32_t ids[RADIO_AIS_KEPT];
++	ais_station_t s;
++	setup_codeplug();
++	start();
++	int tx = hw.tx_calls;
++	sm.view.am = true;
++	req(RREQ_CW_TOOL, CW_RX_AIS);	// not on AM
++	CHECK(!fm_capture && sm.view.cw.refused);
++	sm.view.am = false;
++	req(RREQ_VFO_SET, RADIO_AIS_1);
++	req(RREQ_CW_TOOL, CW_RX_AIS);
++	CHECK(fm_capture && sm.view.cw.data_mode == RADIO_DATA_AIS && data_flat && data_rate == 32000);
++	CHECK(radio_ais_list(ids) == 0 && !radio_ais_get(0, &s));
++	ais_burst(224123450, 114, 1);	// damaged: counted only
++	CHECK(sm.view.cw.data_ok == 0 && sm.view.cw.data_bad == 1 && radio_ais_list(ids) == 0);
++	ais_burst(224123450, 114, 0);
++	ais_burst(224999001, 3, 0);
++	CHECK(sm.view.cw.data_ok == 2 && sm.view.cw.data_bad == 1);
++	CHECK(radio_ais_list(ids) == 2 && ids[0] == 224999001 && ids[1] == 224123450);
++	CHECK(radio_ais_get(224123450, &s) && s.speed == 114 && s.kind == AIS_SHIP_A);
++	ais_burst(224123450, 98, 0);	// the same ship again: its record, now first
++	CHECK(radio_ais_list(ids) == 2 && ids[0] == 224123450 && radio_ais_get(224123450, &s) && s.speed == 98);
++	req(RREQ_PTT, 1);
++	req(RREQ_PTT, 0);
++	CHECK(fm_capture && hw.tx_calls == tx);
++
++	// Both channels: the other one after a while, still receiving, the counts and the ships as they were
++	radio_ais_both(true);
++	for (unsigned i = 0; i < 1300 && sm.view.ch.rx_hz == RADIO_AIS_1; i++) {
++		now += 10u;
++		fm_count = 80;
++		fm_pos = 0;
++		memset(fm_samples, 0, sizeof fm_samples);
++		radio_sm_poll(&sm, now);
++		radio_sm_tick(&sm, now);
++	}
++	CHECK(sm.view.ch.rx_hz == RADIO_AIS_2 && hw.rx_hz == RADIO_AIS_2);
++	CHECK(fm_capture && sm.view.cw.data_mode == RADIO_DATA_AIS && sm.view.cw.data_ok == 3 && sm.view.cw.data_bad == 1);
++	radio_ais_both(false);
++	for (uint32_t i = 0; i < RADIO_AIS_KEPT; i++)	// more ships than are kept: the ones heard longest ago go
++		ais_burst(211000000u + i, 50, 0);
++	CHECK(radio_ais_list(ids) == RADIO_AIS_KEPT && ids[0] == 211000000u + RADIO_AIS_KEPT - 1u);
++	CHECK(!radio_ais_get(224123450, &s) && !radio_ais_get(224999001, &s));
++	req(RREQ_CW_TOOL, CW_RX_STOP);
++	CHECK(!fm_capture && !sm.data_rx && !sm.view.cw.data_mode && hw.tx_calls == tx);
++}
++
+ static void test_cw_audio_receive(void)
+ {
+ 	static const uint8_t speeds[] = { 5, 20, 40 };
+@@ -15420,6 +15514,7 @@ int main(int argc, char **argv)
+ 	test_cw_rssi_edges();
+ 	test_cw_tool();
+ 	test_acars();
++	test_ais();
+ 	test_cw_audio_receive();
+ 	test_cw_rf();
+ #endif
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index b674a1e0..60eab71e 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -1916,6 +1916,30 @@ void radio_req_monitor_scan(uint8_t command)
+ #if CONFIG_CW
+ static radio_acars_t acars_kept[RADIO_ACARS_KEPT];
+ static bool acars_empty;
++static ais_station_t ais_kept[RADIO_AIS_KEPT];	// the last one heard first
++static uint8_t ais_n;
++uint8_t radio_ais_list(uint32_t mmsi[RADIO_AIS_KEPT])
++{
++	for (uint8_t i = 0; i < ais_n; i++)
++		mmsi[i] = ais_kept[i].mmsi;
++	return ais_n;
++}
++bool radio_ais_get(uint32_t mmsi, ais_station_t *out)
++{
++	for (uint8_t i = 0; i < ais_n; i++)
++		if (ais_kept[i].mmsi == mmsi) {
++			*out = ais_kept[i];
++			return true;
++		}
++	return false;
++}
++void radio_ais_both(bool on) { (void)on; }
++bool ui_svc_range_to(int32_t lat, int32_t lon, uint32_t *m, uint16_t *deg)
++{
++	*m = (uint32_t)(lat % 100000000 / 1000);	// not the distance: one that a test can tell
++	*deg = lon < 0 ? 315 : 45;
++	return true;
++}
+ bool radio_acars_get(uint16_t id, radio_acars_t *out)
+ {
+ 	*out = acars_kept[id % RADIO_ACARS_KEPT];
+@@ -1940,9 +1964,11 @@ void radio_req_cw(uint8_t command, uint8_t wpm, uint16_t pitch)
+ 		/* fall through */
+ 	case CW_RX_STOP: view.cw.refused = view.cw.active = false; view.cw.data_mode = 0; break;
+ 	case CW_RX_ACARS:
+-		view.cw.refused = !(view.am || radio_am_channel(&view.ch)) || view.scan;
++	case CW_RX_AIS:
++		view.cw.refused = (view.am || radio_am_channel(&view.ch)) != (command == CW_RX_ACARS) || view.scan ||
++			view.ch.mode != RADIO_MODE_FM;
+ 		view.cw.active = !view.cw.refused;
+-		view.cw.data_mode = view.cw.active;
++		view.cw.data_mode = !view.cw.active ? RADIO_DATA_OFF : command == CW_RX_ACARS ? RADIO_DATA_ACARS : RADIO_DATA_AIS;
+ 		view.cw.data_ok = view.cw.data_bad = 0;
+ 		break;
+ 	case CW_PREVIEW_CQ:
+@@ -3834,6 +3860,49 @@ static bool run_token(char *t, char *err, size_t len)
+ 	}
+ #endif
+ #if CONFIG_CW
++	if (strcmp(t, "ais") == 0 && arg != NULL) {	// a ship heard: mmsi,lat,lon,speed,course,status,type[,name[,dest[,call]]], _ for a space
++		ais_station_t k;
++		unsigned id, speed, course, status, type;
++		int lat, lon;
++		char name[21] = "", dest[21] = "", call[8] = "";
++		if (view.cw.data_mode != RADIO_DATA_AIS ||
++		    sscanf(arg, "%u,%d,%d,%u,%u,%u,%u,%20[^,],%20[^,],%7[^,]", &id, &lat, &lon, &speed, &course, &status, &type,
++			   name, dest, call) < 7)
++			return false;
++		ais_new(&k, id);
++		uint8_t at = ais_n;
++		for (uint8_t i = 0; i < ais_n; i++)
++			if (ais_kept[i].mmsi == id)
++				at = i;
++		if (at < ais_n)
++			k = ais_kept[at];
++		else if (ais_n < RADIO_AIS_KEPT)
++			ais_n++;
++		else
++			at--;
++		memmove(&ais_kept[1], &ais_kept[0], at * sizeof k);
++		k.kind = AIS_SHIP_A;
++		k.lat_e7 = lat;
++		k.lon_e7 = lon;
++		k.speed = (uint16_t)speed;
++		k.course = (uint16_t)course;
++		k.status = (uint8_t)status;
++		k.type = (uint8_t)type;
++		k.ms = now_ms;
++		if (name[0])
++			strcpy(k.name, name);
++		if (dest[0])
++			strcpy(k.dest, dest);
++		if (call[0])
++			strcpy(k.call, call);
++		for (char *c = k.name; *c; c++)
++			*c = *c == '_' ? ' ' : *c;
++		ais_kept[0] = k;
++		view.cw.data_ok++;
++		changed();
++		advance(100);
++		return true;
++	}
+ 	if (strcmp(t, "acars") == 0 && arg != NULL) {	// a message received, _ for a space
+ 		if (!view.cw.data_mode)
+ 			return false;
+diff --git a/tests/host/uiSignalToolsTest.c b/tests/host/uiSignalToolsTest.c
+index 2a2ecbf1..7e9cd152 100644
+--- a/tests/host/uiSignalToolsTest.c
++++ b/tests/host/uiSignalToolsTest.c
+@@ -297,15 +297,16 @@ static void signal_tools_access_test(const sim_geom_t *screen)
+ 	sim_reset(screen, SIM_MAP_K);
+ 	ui_push(SCR_TOOLS, 0);
+ 	const ui_scr_def_t *tools = ui_scr[SCR_TOOLS];
+-	bool have_scan = false, have_morse = false, have_acars = false;
++	bool have_scan = false, have_morse = false, have_acars = false, have_ais = false;
+ 	for (uint16_t i = 0; i < tools->count(); i++) {
+ 		ui_item_t item = {0};
+ 		tools->item(i, &item);
+ 		have_scan |= strcmp(item.label, "Frequency Scan") == 0;
+ 		have_morse |= strcmp(item.label, "Morse") == 0;
+ 		have_acars |= strcmp(item.label, "ACARS") == 0;
++		have_ais |= strcmp(item.label, "AIS") == 0;
+ 	}
+-	CHECK(have_scan && have_morse && have_acars);
++	CHECK(have_scan && have_morse && have_acars && have_ais);
+ }
+ 
+ // On while its screen is open, only on AM; the last messages, each whole in lines that break between words
+@@ -371,6 +372,51 @@ static void acars_test(const sim_geom_t *screen)
+ 	CHECK(run("back") && !sim_view()->cw.data_mode && sim_rec.tx_count == 0);
+ }
+ 
++static bool ais_shows(const char *label, const char *value)
++{
++	const ui_scr_def_t *ship = ui_scr[SCR_AIS_SHIP];
++	for (uint16_t i = 0; i < ship->count(); i++) {
++		ui_item_t it = {0};
++		ship->item(i, &it);
++		if (strcmp(it.label, label) == 0)
++			return value == NULL || strcmp(it.value, value) == 0;
++	}
++	return false;
++}
++
++// One row a ship, the last one heard first, the focus staying on its ship; the open one kept up to date
++static void ais_test(const sim_geom_t *screen)
++{
++	const ui_scr_def_t *ais = ui_scr[SCR_AIS], *ship = ui_scr[SCR_AIS_SHIP];
++	ui_item_t item = {0};
++	sim_reset(screen, SIM_MAP_K);
++	ui_push(SCR_AIS, 0);
++	CHECK(!sim_view()->cw.data_mode && strcmp(ais->body(), "Press 1 or 2, stop scan") == 0 && ais->count() == 0);
++	CHECK(run("1") && sim_view()->ch.rx_hz == RADIO_AIS_1 && sim_view()->cw.data_mode == RADIO_DATA_AIS);
++	CHECK(run("2") && sim_view()->ch.rx_hz == RADIO_AIS_2 && sim_view()->cw.data_mode == RADIO_DATA_AIS);
++	CHECK(run("0") && sim_view()->cw.data_mode == RADIO_DATA_AIS);
++
++	CHECK(run("ais:2241022,422406000,-87207000,1023,3600,15,0"));
++	CHECK(run("ais:224123450,422406000,-87207000,114,2451,0,70"));
++	CHECK(run("ais:224999001,422500000,-87207000,3,0,5,37,BREAMO_2"));
++	CHECK(ais->count() == 3 && strstr(ais->body(), "3 received, 0 damaged") != NULL);
++	ais->item(0, &item);
++	CHECK(strcmp(item.label, "BREAMO 2") == 0);
++	ais->item(2, &item);
++	CHECK(strcmp(item.label, "002241022") == 0);
++
++	CHECK(run("down"));	// on 224123450; another one is heard and goes first
++	CHECK(run("ais:2241022,422406000,-87207000,1023,3600,15,0 ok expect:screen=ais-ship"));
++	CHECK(strcmp(ship->title(), "224123450") == 0 && strncmp(ship->body(), "224123450  ", 11) == 0);
++	CHECK(ais_shows("Speed", "11.4 kn") && ais_shows("Course", "245 SW") && ais_shows("Under way", NULL));
++	CHECK(ais_shows("Cargo", NULL) && !ais_shows("To", NULL) && !ais_shows("Callsign", NULL));
++	CHECK(run("ais:224123450,422406000,-87207000,98,2451,0,70,MAR_DE_VIGO,VIGO,EA1234"));
++	CHECK(ais_shows("Speed", "9.8 kn") && ais_shows("To", "VIGO") && ais_shows("Callsign", "EA1234"));
++	CHECK(strcmp(ship->title(), "MAR DE VIGO") == 0);
++	CHECK(run("back expect:screen=ais") && sim_view()->cw.data_mode == RADIO_DATA_AIS);
++	CHECK(run("back") && !sim_view()->cw.data_mode && sim_rec.tx_count == 0);
++}
++
+ #if CONFIG_DTMF_MEMORY
+ static uint8_t selected_slot;
+ void radio_req_dtmf_memory(uint8_t slot) { selected_slot = slot; }
+@@ -470,6 +516,7 @@ int main(void)
+ #endif
+ 	signal_tools_access_test(screen);
+ 	acars_test(screen);
++	ais_test(screen);
+ 	frequency_copy_test(screen);
+ 	monitor_rx_bands_test(screen);
+ 	monitor_analog_test(screen);

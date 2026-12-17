@@ -58,7 +58,7 @@ index 16b0d2fb..47c7d7c7 100644
  		uint8_t wpm, tx_deny;
 +		uint8_t data_mode;	// the ACARS receiver is on (1)
 +		uint16_t acars_last;	// the newest ACARS message kept (radio_acars_get), 0 = none since start-up
-+		uint16_t acars_ok, acars_bad;	// blocks received and damaged since the session began
++		uint16_t data_ok, data_bad;	// blocks received and damaged since the session began
  		bool active, preview, evidence, refused, key_armed, rf_tx, rf_envelope;
  	} cw;
  #endif
@@ -87,7 +87,7 @@ index 16b0d2fb..47c7d7c7 100644
  bool radio_req_cw_send_text(const char *text, uint8_t len, uint8_t wpm, uint16_t pitch_hz);
  #endif
 diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
-index c7fe9440..5b432c66 100644
+index c7fe9440..834716d9 100644
 --- a/core/radio/radio_sm.c
 +++ b/core/radio/radio_sm.c
 @@ -11463,6 +11463,11 @@ static void monitor_tick(radio_sm_t *sm, uint32_t now_ms)
@@ -97,7 +97,7 @@ index c7fe9440..5b432c66 100644
 +// The decoders of the Phase 2 build's data RX (experimental/data-rx); only ACARS is called here, the rest isn't linked
 +#pragma GCC diagnostic push
 +#pragma GCC diagnostic ignored "-Wunused-function"
-+#include "radio/data_rx.h"
++#include "radio/acars_rx.h"
 +#pragma GCC diagnostic pop
  #define CW_ENVELOPE_DBM (-105)
  #define CW_AUDIO_STALL_MS 160u
@@ -119,7 +119,7 @@ index c7fe9440..5b432c66 100644
  	cw_rx_init(&sm->cw_envelope, sm->view.cw.wpm, CW_ENVELOPE_DBM);
  	cw_audio_init(&sm->cw_detector);
 +	if (sm->data_rx)
-+		data_reset(sm->data_rx, DATA_ACARS);
++		acars_reset(sm->data_rx);
  	sm->cw_sample_ms = 0;
  	sm->view.cw.evidence = false;
  }
@@ -164,7 +164,7 @@ index c7fe9440..5b432c66 100644
 +static void acars_keep(radio_sm_t *sm, const data_text_t *t, uint32_t now_ms)
 +{
 +	_Static_assert(sizeof t->s == RADIO_ACARS_TEXT, "ACARS text");
-+	sm->view.cw.acars_ok++;
++	sm->view.cw.data_ok++;
 +	changed(sm);
 +	uint8_t i = RADIO_ACARS_BODY;
 +	while (i < t->len && t->s[i] == ' ')
@@ -194,14 +194,14 @@ index c7fe9440..5b432c66 100644
 +}
 +
 +// The blocks damaged among these samples: the address, the label and the start of text came through, the rest didn't
-+static unsigned acars_feed(data_rx_t *r, const int16_t *pcm, unsigned n)
++static unsigned acars_feed(acars_rx_t *r, const int16_t *pcm, unsigned n)
 +{
-+	dr_acars_t *a = &r->d.acars;
++	dr_acars_t *a = &r->a;
 +	unsigned bad = 0;
 +	for (unsigned i = 0; i < n; i++) {
 +		bool block = a->lock && a->bytes >= 13u;
 +		uint8_t sequence = r->last.sequence;
-+		dr_acars_sample(a, pcm[i], &r->work, &r->last);
++		acars_sample(r, pcm[i]);
 +		if (block && !a->lock && r->last.sequence == sequence)
 +			bad++;
 +	}
@@ -217,20 +217,20 @@ index c7fe9440..5b432c66 100644
 +		return false;
 +#if RADIO_MDC_RX
 +	// Same loan as MDC-1200. Both owners have stopped before this point.
-+	_Static_assert(sizeof(data_rx_t) <= sizeof(afsk_demod_t), "Data RX scratch size");
-+	_Static_assert(_Alignof(data_rx_t) <= _Alignof(afsk_demod_t), "Data RX alignment");
++	_Static_assert(sizeof(acars_rx_t) <= sizeof(afsk_demod_t), "Data RX scratch size");
++	_Static_assert(_Alignof(acars_rx_t) <= _Alignof(afsk_demod_t), "Data RX alignment");
 +	size_t size;
-+	data_rx_t *r = aprs_rx_scratch(&size);
++	acars_rx_t *r = aprs_rx_scratch(&size);
 +	if (!r || size < sizeof(*r))
 +		return false;
 +#else
-+	static data_rx_t standalone;
-+	data_rx_t *r = &standalone;
++	static acars_rx_t standalone;
++	acars_rx_t *r = &standalone;
 +#endif
 +	if (!h->rx_data_start(8000, false))
 +		return false;
 +	memset(r, 0, sizeof(*r));
-+	data_reset(r, DATA_ACARS);
++	acars_reset(r);
 +	sm->data_rx = r;
 +	sm->view.cw.data_mode = mode;
 +	return true;
@@ -292,7 +292,7 @@ index c7fe9440..5b432c66 100644
  			sm->view.cw.text[0] = '\0';
  			sm->view.cw.evidence = false;
 +			if (mode)
-+				sm->view.cw.acars_ok = sm->view.cw.acars_bad = 0;
++				sm->view.cw.data_ok = sm->view.cw.data_bad = 0;
  			sm->view.cw.active = true;
  		} else {
  			sm->view.cw.refused = true;
@@ -314,11 +314,11 @@ index c7fe9440..5b432c66 100644
  		budget -= n;
  		sm->cw_sample_last_ms = now_ms;
 +		if (sm->data_rx) {
-+			data_rx_t *r = sm->data_rx;
++			acars_rx_t *r = sm->data_rx;
 +			uint8_t sequence = r->last.sequence;
 +			unsigned bad = acars_feed(r, samples, n);
 +			if (bad) {
-+				sm->view.cw.acars_bad += (uint16_t)bad;
++				sm->view.cw.data_bad += (uint16_t)bad;
 +				changed(sm);
 +			}
 +			if (r->last.sequence != sequence)
@@ -701,9 +701,9 @@ index 4b6f0069..c041077d 100644
 +	sb_str(&b, "  ");
 +	sb_i32(&b, v->rssi_dbm);
 +	sb_str(&b, " dBm\n");
-+	sb_u32(&b, v->cw.acars_ok, 1);
++	sb_u32(&b, v->cw.data_ok, 1);
 +	sb_str(&b, TR(ACARS_GOOD, " received, "));
-+	sb_u32(&b, v->cw.acars_bad, 1);
++	sb_u32(&b, v->cw.data_bad, 1);
 +	sb_str(&b, TR(ACARS_BAD, " damaged"));
 +	return text;
 +}
@@ -990,7 +990,7 @@ index ab67009b..c28939a5 100644
  	printf("FM receive PCM: %u checks passed (APRS RX=%d, CW=%d)\n", checks, CONFIG_APRS_RX, CONFIG_CW);
  	return 0;
 diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
-index 687cc24d..607b7f00 100644
+index 687cc24d..46206fe9 100644
 --- a/tests/host/radioCoreTest.c
 +++ b/tests/host/radioCoreTest.c
 @@ -249,6 +249,14 @@ static bool afsk_rx_start(void)
@@ -1052,7 +1052,7 @@ index 687cc24d..607b7f00 100644
 +	for (unsigned t = 0; t < acars_nbits * 20u; t++) {
 +		unsigned b = acars_bits[t / 20u];
 +		if (t % 6u == 0)
-+			fm_samples[fm_count++] = (int16_t)(11500.0 * sin(phase * 3.141592653589793 / 20));
++			fm_samples[fm_count++] = (int16_t)(11500.0 * sin(phase * 3.141592653589793 / 20 + 2.1));	// turned as the radio's own filters do
 +		phase = (phase + (prev == b ? 2u : 1u)) % 40u;
 +		if (t % 20u == 19)
 +			prev = b;
@@ -1080,15 +1080,15 @@ index 687cc24d..607b7f00 100644
 +	CHECK(fm_capture && sm.view.cw.data_mode == 1 && !data_flat && data_rate == 8000);
 +	CHECK(sm.view.cw.acars_last == 0 && !radio_acars_get(0, &m));
 +	acars_block(message, 0x10);	// damaged: counted, not kept
-+	CHECK(sm.view.cw.acars_last == 0 && sm.view.cw.acars_ok == 0 && sm.view.cw.acars_bad == 1);
++	CHECK(sm.view.cw.acars_last == 0 && sm.view.cw.data_ok == 0 && sm.view.cw.data_bad == 1);
 +	acars_block(message, 0);
-+	CHECK(sm.view.cw.acars_last == 1 && sm.view.cw.acars_ok == 1 && sm.view.cw.acars_bad == 1);
++	CHECK(sm.view.cw.acars_last == 1 && sm.view.cw.data_ok == 1 && sm.view.cw.data_bad == 1);
 +	CHECK(radio_acars_get(1, &m) && m.id == 1 && now - m.ms < 1000u && strcmp(m.text, ".N1234A H1 TEST MESSAGE") == 0);
 +	acars_block("2.N1234A!Q0A\003", 0);	// without text: kept only when asked to
-+	CHECK(sm.view.cw.acars_last == 1 && sm.view.cw.acars_ok == 2);
++	CHECK(sm.view.cw.acars_last == 1 && sm.view.cw.data_ok == 2);
 +	radio_acars_keep_empty(true);
 +	acars_block("2.N1234A!Q0A\003", 0);
-+	CHECK(sm.view.cw.acars_last == 2 && sm.view.cw.acars_ok == 3 && sm.view.cw.acars_bad == 1);
++	CHECK(sm.view.cw.acars_last == 2 && sm.view.cw.data_ok == 3 && sm.view.cw.data_bad == 1);
 +	CHECK(radio_acars_get(2, &m) && strcmp(m.text, ".N1234A Q0 ") == 0);
 +	radio_acars_keep_empty(false);
 +	req(RREQ_PTT, 1);
@@ -1156,7 +1156,7 @@ index 5e71324b..f0b00ebb 100644
 +		view.cw.refused = !(view.am || radio_am_channel(&view.ch)) || view.scan;
 +		view.cw.active = !view.cw.refused;
 +		view.cw.data_mode = view.cw.active;
-+		view.cw.acars_ok = view.cw.acars_bad = 0;
++		view.cw.data_ok = view.cw.data_bad = 0;
 +		break;
  	case CW_PREVIEW_CQ:
  	case CW_PREVIEW_CALL:
@@ -1168,7 +1168,7 @@ index 5e71324b..f0b00ebb 100644
 +	if (strcmp(t, "acars") == 0 && arg != NULL) {	// a message received, _ for a space
 +		if (!view.cw.data_mode)
 +			return false;
-+		view.cw.acars_ok++;
++		view.cw.data_ok++;
 +		if (strlen(arg) > RADIO_ACARS_BODY || acars_empty) {
 +			radio_acars_t *m = &acars_kept[++view.cw.acars_last % RADIO_ACARS_KEPT];
 +			memset(m, 0, sizeof *m);

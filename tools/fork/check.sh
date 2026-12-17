@@ -30,6 +30,15 @@ else
 	exit 1
 fi
 
+for t in acars ais; do
+	[ -f "experimental/$t/test_${t}_rx.c" ] || continue
+	if ! cc -O2 -Wall -Wextra -Werror -Iexperimental/data-rx "experimental/$t/test_${t}_rx.c" -lm -o "build/test_$t" 2> "$LOGS/check-$t.log" ||
+	   ! "build/test_$t" >> "$LOGS/check-$t.log" 2>&1; then
+		echo "FAIL $t decoder (see $LOGS/check-$t.log)"
+		fail=1
+	fi
+done
+
 cd build/current/tests/host || exit 1
 UI="uiFlowTest uiFlowTestClassic uiFlowTestDstar uiFlowTestNoColor settingsTest gfxTest gfxTestZh st7789Test debuglinkTest"
 CORE="aprsTest utmTest rda5807mTest radioRdsTest aprsRadioTest aprsRadioMdcTest radioCoreTestMonitor radioCoreTestCw radioCoreTestMonitorCw
