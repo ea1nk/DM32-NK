@@ -1735,10 +1735,10 @@ index 832b2153..01155f5d 100644
  #if CONFIG_DMR_ROAMING
  	case UI_SET_ROAM_SURVEY:
 diff --git a/docs/spec/airband-and-broadcast.md b/docs/spec/airband-and-broadcast.md
-index c617e6a6..2b48c85b 100644
+index c617e6a6..d004ed39 100644
 --- a/docs/spec/airband-and-broadcast.md
 +++ b/docs/spec/airband-and-broadcast.md
-@@ -154,7 +154,7 @@ A broadcast VFO band scan follows the configured grid, including the wrap at the
+@@ -154,13 +154,13 @@ A broadcast VFO band scan follows the configured grid, including the wrap at the
  for the tuner to report that it has reached each frequency. The scan compares that frequency's RSSI against the
  squelch threshold on the first valid reading. Where the radio also receives the air band, the scan stays below it.
  
@@ -1747,6 +1747,13 @@ index c617e6a6..2b48c85b 100644
  
  The driver reads these from RDS (IEC 62106-2). Blocks 3 and 4 have no error flag on this chip, so a state is believed
  only when it is repeated, and the same group read twice within its 87.6 ms counts once.
+ 
+ The chip also passes damaged groups as good ones, so the station's PI is believed after 3 groups in a row and a group
+-with another PI is dropped: it doesn't clear what is known. A group that changes while it is read, or whose block 2
++with another PI is dropped: it doesn't clear what is known until it came 12 times in a row. A group that changes while it is read, or whose block 2
+ needed more than two bits repaired, is dropped too. After 30 groups in a row without the station's PI the chip's RDS
+ decoder is switched off and on, since it can lock on wrongly in the noise before a station. A part of the name or the text already shown changes only when
+ the new one comes twice in a row: errors in blocks 3 and 4 are not reported. `rda5807m_t.rds_diag`
 @@ -171,10 +171,13 @@ counts all this for the bench.
  | PTY 31, alarm | block 2 of all | 3 groups in a row | an emergency message on this station. PTY 30, its test, is ignored |
  | TP and TA | block 2 of all; 0A, 0B, 15B | 3; 2 | both set: traffic news on this station now |
@@ -1854,7 +1861,7 @@ index fc5731ae..39c4555a 100644
  | Show talker alias | On, Off | On | Show received talker aliases (names) under the caller's ID | Works |
  | Dual watch talk back | On, Off | Off | Off: a call on the other channel never moves **PTT**. On: when a call ends on the other channel, that channel becomes the selected one for 10 s (restarting with each reply and call there), so **PTT** answers there ([Dual watch](12-scan.md#talk-back)) | Works |
 diff --git a/drivers/bcast/rda5807m/rda5807m.c b/drivers/bcast/rda5807m/rda5807m.c
-index 05548bc4..648ba155 100644
+index 05548bc4..fe085a96 100644
 --- a/drivers/bcast/rda5807m/rda5807m.c
 +++ b/drivers/bcast/rda5807m/rda5807m.c
 @@ -36,6 +36,7 @@ static bool wr(rda5807m_t *dev, uint8_t reg, uint16_t val)
@@ -2083,6 +2090,15 @@ index 05548bc4..648ba155 100644
  static void rds_group(rda5807m_t *dev, uint32_t khz)
  {
  	uint16_t g[4];
+@@ -330,7 +428,7 @@ static void rds_group(rda5807m_t *dev, uint32_t khz)
+ 			dev->rds.new_pi = g[0];
+ 			dev->rds.new_count = 0;
+ 		}
+-		if (++dev->rds.new_count < RDA5807M_PI_SURE) {
++		if (++dev->rds.new_count < (dev->rds.pi != 0 ? RDA5807M_PI_OTHER : RDA5807M_PI_SURE)) {
+ 			if (++dev->rds.lost >= RDA5807M_RDS_LOST) {
+ 				rds_restart(dev);
+ 			}
 @@ -346,6 +444,8 @@ static void rds_group(rda5807m_t *dev, uint32_t khz)
  	unsigned type = g[1] >> 12;
  	if (type == 14)
@@ -2139,10 +2155,18 @@ index 05548bc4..648ba155 100644
  			rds_group(dev, st->khz);
  		else
 diff --git a/drivers/bcast/rda5807m/rda5807m.h b/drivers/bcast/rda5807m/rda5807m.h
-index 64f3a620..c4246ad4 100644
+index 64f3a620..770398ba 100644
 --- a/drivers/bcast/rda5807m/rda5807m.h
 +++ b/drivers/bcast/rda5807m/rda5807m.h
-@@ -105,7 +105,9 @@ typedef struct {
+@@ -76,6 +76,7 @@
+ enum { RDA5807M_BAND_WORLD = 2, RDA5807M_BAND_EAST = 3 };	// 76-108 MHz, 65-76 MHz (with RDA5807M_65M_MODE)
+ #define RDA5807M_GROUP_READS	4u	// status reads (25 ms apart) after which the same group is a new one
+ #define RDA5807M_PI_SURE	3u	// times in a row a PI is heard before it is the station's
++#define RDA5807M_PI_OTHER	12u	// the same once the station has one: a wrong lock gives the same wrong PI a few times
+ #define RDA5807M_RDS_LOST	30u	// groups (about 2.6 s) without the station's PI: the RDS decoder is restarted
+ #define RDA5807M_EON_NETS	6u	// other networks kept (group 14)
+ #define RDA5807M_LO_KHZ		65000u
+@@ -105,7 +106,9 @@ typedef struct {
  		// Each part of the name and the text as last heard: one shown changes when the new one comes twice in a row
  		uint16_t ps_heard[4], text_mask;
  		uint32_t text_heard[16];
@@ -2153,7 +2177,7 @@ index 64f3a620..c4246ad4 100644
  		uint16_t new_pi;	// another PI than pi, heard new_count times in a row
  		uint8_t new_count;
  		uint8_t lost;		// groups in a row without pi: the chip's RDS decoder may have locked on wrongly
-@@ -121,8 +123,13 @@ typedef struct {
+@@ -121,8 +124,13 @@ typedef struct {
  			uint8_t af[BCAST_EON_FREQS], af_count;
  			bool heard, on;		// an announcement on it now: as last heard, and believed
  			uint8_t count;
@@ -2167,7 +2191,7 @@ index 64f3a620..c4246ad4 100644
  		bcast_rds_t info;
  	} rds;
  	// For the bench (the debug link's peek): status and signal as last read, groups taken and refused, RDS restarts
-@@ -134,6 +141,8 @@ typedef struct {
+@@ -134,6 +142,8 @@ typedef struct {
  	rda5807m_cfg_t cfg;
  	uint16_t r02, r03, r04, r05, r07;	// shadows (TUNE / SEEK never kept set)
  	uint8_t band;		// band of the last tune
@@ -2176,7 +2200,7 @@ index 64f3a620..c4246ad4 100644
  	bool on;
  	uint32_t writes;	// register writes (diagnostics)
  } rda5807m_t;
-@@ -160,6 +169,8 @@ bool rda5807m_probe(rda5807m_t *dev);
+@@ -160,6 +170,8 @@ bool rda5807m_probe(rda5807m_t *dev);
  // Power up (soft reset, configuration, tuned to khz, audio muted) or down
  bool rda5807m_power(rda5807m_t *dev, bool on, uint32_t khz);
  bool rda5807m_tune(rda5807m_t *dev, uint32_t khz);
@@ -2524,10 +2548,32 @@ index 1693387d..4e35d60a 100644
  	test_other();
  	test_failures();
 diff --git a/tests/host/rda5807mTest.c b/tests/host/rda5807mTest.c
-index e622ebed..13a85480 100644
+index e622ebed..51f86304 100644
 --- a/tests/host/rda5807mTest.c
 +++ b/tests/host/rda5807mTest.c
-@@ -704,6 +704,8 @@ static void test_rds_announcements(void)
+@@ -571,7 +571,7 @@ static void station(rda5807m_t *d, uint16_t pi)
+ {
+ 	rda5807m_status_t st;
+ 	chip.reg[12] = pi;
+-	for (uint16_t i = 0; i < RDA5807M_PI_SURE; i++) {
++	for (uint16_t i = 0; i < (d->rds.pi != 0 ? RDA5807M_PI_OTHER : RDA5807M_PI_SURE); i++) {
+ 		chip.reg[13] = (uint16_t)(0x8000 | i);
+ 		CHECK(rda5807m_status(d, &st));
+ 	}
+@@ -636,6 +636,12 @@ static void test_rds(void)
+ 	CHECK(rda5807m_status(&d, &st) && d.rds.pi == 0x1234 && d.rds.new_count == 0);
+ 	chip.reg[11] = 0;
+ 	CHECK(rda5807m_status(&d, &st) && d.rds.pi == 0x1234 && d.rds.ps_mask == 15);	// once: a damaged group
++	// A few times in a row: the chip locked on wrongly, and what is known stays
++	chip.reg[12] = 0xF16F;
++	for (uint16_t i = 0; i < RDA5807M_PI_SURE + 4u; i++) {
++		chip.reg[13] = (uint16_t)(0x8000 | i);
++		CHECK(rda5807m_status(&d, &st) && d.rds.pi == 0x1234 && d.rds.ps_mask == 15);
++	}
+ 	station(&d, 0x4321);
+ 	CHECK(d.rds.pi == 0x4321 && !d.rds.ps_mask);
+ 	CHECK(rda5807m_tune(&d, 99900) && !d.rds.pi && !d.rds.text[0]);
+@@ -704,6 +710,8 @@ static void test_rds_announcements(void)
  
  	// TMC in 3A
  	CHECK(!r.tmc);
@@ -2536,7 +2582,7 @@ index e622ebed..13a85480 100644
  	r = group(&d, 0x3410 | 10u << 5, 0, 0xCD46);
  	CHECK(r.tmc && !r.eon);
  
-@@ -768,9 +770,164 @@ static void test_rds_announcements(void)
+@@ -768,9 +776,164 @@ static void test_rds_announcements(void)
  	CHECK(rda5807m_tune(&d, 99900) && d.rds.info.on_pi == 0 && !d.rds.info.eon);
  }
  
