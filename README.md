@@ -13,6 +13,7 @@
 |---|---|---|
 | Estilos **Clásico refinado** y **Tarjetas** | Dos estilos visuales sobre paneles, con el modo en su color y el menú principal en cuadrícula. Probados en un DM-32UV | [Estilos visuales](#estilos-visuales-clásico-refinado-y-tarjetas), [capturas](docs/estilos/README.md) |
 | Pantalla más rápida en el DM-32UV | El bus del LCD sin esperas: una pantalla completa en unos 18 ms en lugar de 133 ms. Es el PR [#212](https://github.com/donttellmeimcute/DM32-nxdn-p25/pull/212) de HenriVSL, cerrado en el original sin integrar | `integration/current/dm32-lcd-*.patch` |
+| **ACARS en la compilación normal** | Mensajes de aviones en banda aérea (AM): los 8 últimos, con matrícula, vuelo y tipo, y cada uno entero al abrirlo. En **Herramientas > ACARS**; las teclas 1 a 4 sintonizan las frecuencias de uso en Europa. El original solo lo lleva en su versión P25 Fase 2. Probado en un DM-32UV con señal de prueba; con señales flojas se pierden mensajes | `integration/current/acars-rx.patch` |
 | Scripts de compilación del fork | Compilación completa con pruebas y empaquetado del `.bin` y su `.json` para el flasher web (*Use my own firmware build*) | [`tools/fork/`](tools/fork/) |
 
 ### Enviado al original, pendiente de revisión
@@ -26,6 +27,8 @@ Este fork ya lo incluye. Cuando el original lo integre, dejará de ser una difer
 | **Avisos RDS**: tráfico (TA), salto a la otra emisora del grupo y vuelta (EON), y alarma PTY 31 ([#519](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/519)). Probado con señal sintética, entre Radio 3 y Radio 5, y comparado con un equipo de medida GSERTEL. Se ajusta en **Ajustes > Hablar y escuchar > Avisos RDS** | PR [#520](https://github.com/donttellmeimcute/DM32-nxdn-p25/pull/520) |
 | **Seguir la emisora (AF)**: si la señal de FM se debilita, la radio pasa sola a otra frecuencia del mismo programa, y la pantalla muestra la que suena ([#530](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/530)). Probado en un DM-32UV con señal sintética; falta probarlo en movimiento. Viene apagado: **Ajustes > Hablar y escuchar > Seguir emisora (AF)** | PR [#531](https://github.com/donttellmeimcute/DM32-nxdn-p25/pull/531) |
 | **Pantalla de FM comercial** en todos los estilos: nombre de la emisora en grande, nivel de señal, tipo de programa (PTY, con nombres RDS o RBDS) y RadioText sin huecos, deslizante en los estilos clásicos ([#530](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/530)). Comprobado con Radio 3 | PR [#531](https://github.com/donttellmeimcute/DM32-nxdn-p25/pull/531) |
+| **Barcos por AIS** en 161,975 y 162,025 MHz ([#534](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/534)): una línea por barco con nombre o MMSI, distancia y rumbo, y una pantalla con sus datos. En **Herramientas > AIS** ([cómo se usa](docs/ais.md)). Solo recepción. Probado en un DM-32UV con señal de prueba; faltan barcos reales | PR [#535](https://github.com/donttellmeimcute/DM32-nxdn-p25/pull/535) |
+| **Decodificador de ACARS corregido** ([#532](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/532)): el del original no descodificaba ningún mensaje con el audio de un DM-32UV | PR [#533](https://github.com/donttellmeimcute/DM32-nxdn-p25/pull/533) |
 | Correcciones de la recepción **AUTO** ([#521](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/521)): pitidos, avisos y volumen funcionan mientras AUTO escucha; tras **Parar**, AUTO vuelve al cambiar de frecuencia; el mapeo de canales se guarda como cualquier escritura del codeplug (pregunta con un codeplug ajeno); una memoria AUTO muestra en Home el modo detectado; el editor de canales no deja el canal en solo RX al pasar por AUTO | PR [#522](https://github.com/donttellmeimcute/DM32-nxdn-p25/pull/522) |
 
 ### Integrado en el original
@@ -45,10 +48,11 @@ Este fork no publica binarios: se compila con `sh tools/fork/package.sh`, que de
 
 **English.** This is **EA1NK**'s fork of
 [donttellmeimcute/DM32-nxdn-p25](https://github.com/donttellmeimcute/DM32-nxdn-p25), synced with it regularly. Only in this fork: the
-Classic Refined and Cards visual styles, and the faster DM-32UV LCD bus (upstream PR #212 by HenriVSL, closed there
-without merging). Sent upstream and pending, already included here: 10.2 KB of flash freed (PR #510), steady RDS with
+Classic Refined and Cards visual styles, ACARS in the normal build (upstream has it in its P25 Phase 2 build), and the
+faster DM-32UV LCD bus (upstream PR #212 by HenriVSL, closed there without merging). Sent upstream and pending, already included here: 10.2 KB of flash freed (PR #510), steady RDS with
 traffic announcements, EON and the PTY 31 alarm (PR #520), following a weak broadcast station to its other frequencies
-(AF) with a clearer broadcast FM screen (PR #531), and fixes to AUTO digital reception (PR #522). Merged upstream: P1 / P2 past
+(AF) with a clearer broadcast FM screen (PR #531), ships heard over AIS (PR #535), an ACARS decoder that works with the
+DM-32UV's audio (PR #533), and fixes to AUTO digital reception (PR #522). Merged upstream: P1 / P2 past
 the zones (PR #463), the APRS beacon symbol and comment on the radio (PR #465), Monitor in Frequency Scan (PR #316),
 the P25 trunk terminator fix (PR #318) and a test fix (PR #275).
 
