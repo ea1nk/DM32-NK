@@ -696,6 +696,8 @@ def main():
 	run('git', 'apply', '--binary', PATCH_DIR / 'div64.patch', cwd=tree)
 	# Broadcast FM: traffic news (TA, and EON to the station that has it) and the PTY 31 alarm in RDS, accented text
 	run('git', 'apply', '--binary', PATCH_DIR / 'rds-alerts.patch', cwd=tree)
+	# Broadcast FM: alternative frequencies (AF), the program type, the other station's name, and its screen laid out anew
+	run('git', 'apply', '--binary', PATCH_DIR / 'rds-af.patch', cwd=tree)
 	run('python3', tree / 'tools/i18n.py', '--sync', cwd=tree)
 	# Pack the final generated UI assets, without dropping languages or visual styles.
 	run('python3', ROOT / 'tools/pack_ui_assets.py', tree, cwd=tree)

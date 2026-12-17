@@ -11,6 +11,7 @@
 //   40 traffic news on B (TA there, EON 14A / 14B on A)      70 normal
 //   85 alarm on A (PTY 31)   100 normal, end at 110
 // With a fifth argument, ta, other or alarm, only that one for 60 s, on from 10 to 50: time to look at the screen.
+// af: one program on both, each listing the other, 110 s. A fades at 10 s (B is the strong one) and returns at 60, when B fades.
 // A plays a 400 Hz tone and B 1 kHz, so the ear tells which is heard.
 #include <math.h>
 #include <stdint.h>
@@ -62,14 +63,15 @@ static void make_group(station_t *s, double t)
 	int is_a = s->pi == PI_A;
 	int ta_a = on("ta", t, 15, 30), ta_b = on("other", t, 40, 70), alarm = on("alarm", t, 85, 100);
 	int ta = is_a ? ta_a : ta_b;
+	int af = scene != NULL && strcmp(scene, "af") == 0;
 	uint16_t common = (uint16_t)(0x0400 | (is_a && alarm ? 31 : 10) << 5), b, c, d;
 	unsigned n = s->group++, seg = n / 2 % 4;
 	int cprime = 0;
 	if (n % 2 == 0) {				// 0A: the name and TA
 		b = (uint16_t)(common | ta << 4 | 8 | seg);
-		c = 0xE0CD;
+		c = af ? (uint16_t)(225 << 8 | code(is_a ? khz_b : khz_a)) : 0xE0CD;
 		d = (uint16_t)((uint8_t)s->ps[2 * seg] << 8 | (uint8_t)s->ps[2 * seg + 1]);
-	} else if (is_a && n % 4 == 1) {		// A describes B
+	} else if (is_a && n % 4 == 1 && !af) {		// A describes B
 		unsigned k = n / 4 % 5;
 		d = PI_B;
 		if (k == 4) {				// 14B
@@ -88,7 +90,7 @@ static void make_group(station_t *s, double t)
 		c = (uint16_t)((uint8_t)p[0] << 8 | (uint8_t)p[1]);
 		d = (uint16_t)((uint8_t)p[2] << 8 | (uint8_t)p[3]);
 	}
-	const uint16_t w[4] = { s->pi, b, c, d };
+	const uint16_t w[4] = { af ? PI_A : s->pi, b, c, d };
 	const uint16_t off[4] = { 0x0FC, 0x198, cprime ? 0x350 : 0x168, 0x1B4 };
 	for (int k = 0; k < 4; k++) {
 		uint32_t v = (uint32_t)w[k] << 10 | (crc10(w[k]) ^ off[k]);
@@ -145,16 +147,22 @@ static int write_iq(const char *path)
 	make_wave();
 	static int8_t out[2 * UP * 4096];
 	size_t k = 0;
-	int seconds = scene == NULL ? SECONDS : 60;
+	int af = scene != NULL && strcmp(scene, "af") == 0;
+	int seconds = scene == NULL || af ? SECONDS : 60;
+	if (af)
+		s[1].ps = s[0].ps;
 	for (long n = 0; n < (long)seconds * MPX; n++) {
-		double v[2] = { mpx(&s[0], n), mpx(&s[1], n) };
+		double v[2] = { mpx(&s[0], n), mpx(&s[1], n) }, t = (double)n / MPX;
+		double amp[2] = { af && t >= 10 && t < 60 ? 4 : 55, af && (t < 10 || t >= 60) ? 12 : 55 };
+		if (af && t >= 70)
+			amp[1] = 4;
 		for (int u = 0; u < UP; u++) {
 			double i = 0, q = 0;
 			for (int j = 0; j < 2; j++) {
 				double dev = last[j] + (v[j] - last[j]) * (u + 1) / UP;
 				s[j].phase = fmod(s[j].phase + 2 * PI * (off[j] + dev) / RATE, 2 * PI);
-				i += 55 * cos(s[j].phase);
-				q += 55 * sin(s[j].phase);
+				i += amp[j] * cos(s[j].phase);
+				q += amp[j] * sin(s[j].phase);
 			}
 			out[k++] = (int8_t)lrint(i);
 			out[k++] = (int8_t)lrint(q);
@@ -268,9 +276,9 @@ int main(int argc, char **argv)
 	khz_b = argc >= 4 ? atoi(argv[3 + check]) : 0;
 	if (argc == 5 && !check)
 		scene = argv[4];
-	if (argc > 5 || (scene != NULL && strcmp(scene, "ta") && strcmp(scene, "other") && strcmp(scene, "alarm")) ||
+	if (argc > 5 || (scene != NULL && strcmp(scene, "ta") && strcmp(scene, "other") && strcmp(scene, "alarm") && strcmp(scene, "af")) ||
 	    khz_b - khz_a < 500 || khz_b - khz_a > 1800 || khz_a < 87600 || khz_b > 107900 || khz_a % 100 || khz_b % 100) {
-		fprintf(stderr, "usage: rds_bench OUT.iq A_KHZ B_KHZ [ta|other|alarm] (B 500 to 1800 above A, 87600 to 107900) | --check FILE.iq A_KHZ B_KHZ\n");
+		fprintf(stderr, "usage: rds_bench OUT.iq A_KHZ B_KHZ [ta|other|alarm|af] (B 500 to 1800 above A, 87600 to 107900) | --check FILE.iq A_KHZ B_KHZ\n");
 		return 2;
 	}
 	if (check) {
