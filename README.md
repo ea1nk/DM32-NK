@@ -1,9 +1,11 @@
 # DM32-nxdn-p25 — NXDN-P25-DM32 multimodo para el Baofeng DM-32UV
 
-> **Este repositorio es un fork de [donttellmeimcute/DM32-nxdn-p25](https://github.com/donttellmeimcute/DM32-nxdn-p25)**,
-> mantenido por **EA1NK**. Se sincroniza con el original con regularidad: cada versión es el firmware del original
-> más los parches propios de este fork, que se aplican al final de la pila (`tools/build_current.py`). El resto de
-> este documento es el README del original, con las secciones del fork añadidas.
+Este repositorio mantiene la línea de **EA1NK** para el DM-32UV. Su punto de partida histórico es
+[donttellmeimcute/DM32-nxdn-p25](https://github.com/donttellmeimcute/DM32-nxdn-p25); el desarrollo y la documentación de
+esta línea se mantienen aquí, sin reproducir el historial de cambios del proyecto de origen.
+
+El build actual parte del commit de RadioFoundry fijado en `tools/build_current.py` y aplica los cambios de esta rama
+desde `integration/current/`. La relación de fork en GitHub y la base técnica usada para compilar son distintas.
 
 ## Qué añade este fork
 
