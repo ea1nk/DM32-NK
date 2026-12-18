@@ -726,6 +726,12 @@ def main():
 	run('git', 'apply', '--binary', PATCH_DIR / 'recent-all-modes.patch', cwd=tree)
 	# Answers to a DMR position request in the Position format (upstream PR #526 by DISKONNECTD-DEV)
 	run('git', 'apply', '--binary', PATCH_DIR / 'lrrp-position-format.patch', cwd=tree)
+	# From RadioFoundry, merged there after the pin: the hotspot's power at RF level 100 % is the radio's own (#1032) and
+	# changes after a transmission, not during it, unkeyed first (#789, #835)
+	run('git', 'apply', '--binary', PATCH_DIR / 'rf-hotspot-power.patch', cwd=tree)
+	# From RadioFoundry: DMR and busy channel fixes #943 and #1372, APRS #1504 (merged there after the pin), the DMR slot
+	# kept when an interrupt is lost #1898 and PTT over a digital channel on a satellite pass #1636 (open)
+	run('git', 'apply', '--binary', PATCH_DIR / 'rf-fixes-dec18.patch', cwd=tree)
 	run('python3', tree / 'tools/i18n.py', '--sync', cwd=tree)
 	# Pack the final generated UI assets, without dropping languages or visual styles.
 	run('python3', ROOT / 'tools/pack_ui_assets.py', tree, cwd=tree)

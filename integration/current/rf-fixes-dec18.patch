@@ -1,0 +1,672 @@
+diff --git a/core/aprs/aprs_ax25.c b/core/aprs/aprs_ax25.c
+index a2c57b15..e335e221 100644
+--- a/core/aprs/aprs_ax25.c
++++ b/core/aprs/aprs_ax25.c
+@@ -561,6 +561,11 @@ void aprs_ax25_poll(uint32_t now_ms)
+ 
+ void aprs_ax25_tick(uint32_t now_ms)
+ {
++	// The wait after a busy or failed try ends here, once: an old rf_next_ms compared 24.8 days later would read as
++	// in the future
++	if (aprs_s.rf_wait && (int32_t)(now_ms - aprs_s.rf_next_ms) >= 0) {
++		aprs_s.rf_wait = false;
++	}
+ 	while (aprs_s.host_tokens < HOST_BURST && now_ms - aprs_s.host_refill_ms >= HOST_REFILL_MS) {
+ 		aprs_s.host_tokens++;
+ 		aprs_s.host_refill_ms += HOST_REFILL_MS;
+@@ -1125,7 +1130,7 @@ bool aprs_rx_listening(void)
+ bool aprs_rf_pending(void)
+ {
+ 	LOCK();
+-	bool p = aprs_s.qn > 0 && aprs_s.taken == 0 && aprs_s.block == APRS_OK && (int32_t)(aprs_s.now - aprs_s.rf_next_ms) >= 0;
++	bool p = aprs_s.qn > 0 && aprs_s.taken == 0 && aprs_s.block == APRS_OK && !aprs_s.rf_wait;
+ 	UNLOCK();
+ 	return p;
+ }
+@@ -1213,6 +1218,7 @@ void aprs_rf_done(aprs_rf_result_t r, uint32_t now_ms)
+ 		memmove(&aprs_s.q[keep], &aprs_s.q[aprs_s.taken], (size_t)(aprs_s.qn - aprs_s.taken) * sizeof(qframe_t));
+ 		aprs_s.qn = (uint8_t)(aprs_s.qn - aprs_s.taken + keep);
+ 		aprs_s.rf_next_ms = now_ms + RF_RETRY_MS;
++		aprs_s.rf_wait = true;
+ 	}
+ 	aprs_s.taken = 0;
+ 	aprs_s.v.rf_active = false;
+diff --git a/core/aprs/aprs_int.h b/core/aprs/aprs_int.h
+index 848ea4a2..3e37cc15 100644
+--- a/core/aprs/aprs_int.h
++++ b/core/aprs/aprs_int.h
+@@ -51,6 +51,7 @@ typedef struct {
+ 	uint8_t qn;
+ 	uint8_t taken;		// frames in the transmission under way
+ 	uint32_t rf_next_ms;	// no transmission before
++	bool rf_wait;		// the last try was busy or failed: wait for rf_next_ms
+ 	uint8_t tones[TONES_BYTES];
+ 	struct {
+ 		bool active;
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index b18dc280..3d6708c7 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -1334,11 +1334,15 @@ static void satellite_apply_pending(radio_sm_t *sm, uint32_t now_ms)
+ 	if (changed_config) {
+ 		if (sm->satellite_restore_config_pending) {
+ 			sm->view.ch.mode = sm->satellite_saved_mode;
++			sm->view.ch.kind = sm->satellite_saved_kind;
+ 			sm->view.ch.bw = sm->satellite_saved_bw;
+ 			sm->view.ch.rx_tone = sm->satellite_saved_rx_tone;
+ 			sm->view.ch.tx_tone = sm->satellite_saved_tx_tone;
+ 		} else {
+ 			sm->view.ch.mode = RADIO_MODE_FM;
++			// A plain FM channel while it tracks: a P25, NXDN, AES or trunked channel underneath would park it, keyed
++			// never (parked(), TXDENY_MODE) nor decoded in its own mode
++			sm->view.ch.kind = CODEPLUG_KIND_NONE;
+ 			sm->view.ch.bw = RADIO_BW_12K5;
+ 			sm->view.ch.rx_tone = (subtone_t){ TONE_NONE, 0u };
+ 			sm->view.ch.tx_tone = sm->satellite_profile_tx_tone_tenths != 0u ?
+@@ -1406,6 +1410,7 @@ void radio_sm_satellite_update(radio_sm_t *sm, bool enabled, uint8_t record_inde
+ 			sm->satellite_saved_pos = sm->view.zone_pos;
+ 			sm->satellite_saved_channel = sm->view.channel_number;
+ 			sm->satellite_saved_mode = sm->view.ch.mode;
++			sm->satellite_saved_kind = sm->view.ch.kind;
+ 			sm->satellite_saved_bw = sm->view.ch.bw;
+ 			sm->satellite_saved_rx_tone = sm->view.ch.rx_tone;
+ 			sm->satellite_saved_tx_tone = sm->view.ch.tx_tone;
+@@ -1952,7 +1957,9 @@ static bool bcl_busy(const radio_sm_t *sm)
+ 	if (sm->view.ch.mode != RADIO_MODE_FM || sm->set.bcl == RADIO_BCL_OFF) {
+ 		return false;
+ 	}
+-	bool carrier = sm->view.state == RS_RX || carrier_heard(sm, sm->view.noise);
++	// An open squelch is a carrier whatever the last reading (it holds above the line it opens at, and through a
++	// voice peak). Level 0 is always open, so there the reading decides alone
++	bool carrier = (sm->view.state == RS_RX && sm->view.squelch != 0) || carrier_heard(sm, sm->view.noise);
+ 	if (sm->set.bcl == RADIO_BCL_CARRIER) {
+ 		return carrier;
+ 	}
+@@ -8644,9 +8651,9 @@ static void ptt_down(radio_sm_t *sm, uint32_t now_ms)
+ 	}
+ #endif
+ 	bool was_rx = sm->view.state == RS_RX;
++	uint8_t reason = tx_check(sm);	// before the reception ends: busy channel lockout asks if the squelch is open
+ 	end_reception(sm, now_ms);
+ 
+-	uint8_t reason = tx_check(sm);
+ 	if (reason != TXDENY_NONE) {
+ 		if (reason == TXDENY_INHIBIT && !sm->set.tx_inhibit) {
+ 			tx_limit_refused(radio_tx_frequency(&sm->view));	// counted here: tx_check is also a plain test elsewhere
+diff --git a/core/radio/radio_sm.h b/core/radio/radio_sm.h
+index 7e815d35..8aee4daa 100644
+--- a/core/radio/radio_sm.h
++++ b/core/radio/radio_sm.h
+@@ -763,6 +763,7 @@ typedef struct {
+ 	uint8_t satellite_saved_vfo_index;
+ 	uint16_t satellite_saved_zone, satellite_saved_pos, satellite_saved_channel;
+ 	uint8_t satellite_saved_mode, satellite_saved_bw;
++	uint8_t satellite_saved_kind;	// the channel's codeplug kind: FM tracking runs as a plain channel (parked())
+ 	subtone_t satellite_saved_rx_tone, satellite_saved_tx_tone;
+ 	uint16_t satellite_profile_tx_tone_tenths;
+ 	uint32_t satellite_restore_rx_hz, satellite_restore_tx_hz;
+diff --git a/docs/spec/modem-hrc7000.md b/docs/spec/modem-hrc7000.md
+index 3d058487..e1945c2d 100644
+--- a/docs/spec/modem-hrc7000.md
++++ b/docs/spec/modem-hrc7000.md
+@@ -496,8 +496,8 @@ Slewing (`split-duplex.md` 3.8, capability bit 2), 2026-10-22, no RF. (measured)
+ | Vector (PIC source) | Name | Fires | What it means / what to do | Clear |
+ |---|---|---|---|---|
+ | 61 (29) | System_inter | after the chip deframes a burst (bit 3), on late entry (bit 2), slot abnormalities, FM signaling | read SYS_INTERP_LIST, act, write it back to SYS_INTERP_CLEAR until 0 | SYS_INTERP_CLEAR |
+-| 62 (30) | Time_slot_inter_tx | every 30 ms on the TX slot clock | **decide the next slot**: write TX RAM / voice RAM, SEND_TYPE, then TXRX_CTRL (0x80 = send in the coming slot, 0x00 / 0x40 otherwise). Start the PA one-shot whenever 0x80 is written | INTERP_CLEAR b0 and b1 |
+-| 63 (31) | Time_slot_inter_rx | every 30 ms on the RX slot clock | same decision while receiving (and for the last repeater-wake wait state) | INTERP_CLEAR b0 and b1 |
++| 62 (30) | Time_slot_inter_tx | every 30 ms on the TX slot clock | **decide the next slot**: write TX RAM / voice RAM, SEND_TYPE, then TXRX_CTRL (0x80 = send in the coming slot, 0x00 / 0x40 otherwise). Start the PA one-shot whenever 0x80 is written | INTERP_CLEAR b0 |
++| 63 (31) | Time_slot_inter_rx | every 30 ms on the RX slot clock | same decision while receiving (and for the last repeater-wake wait state) | INTERP_CLEAR b1 |
+ | 64 (32) | Rf_tx_inter | rf_pre_on_tx × 100 us (**3.1 ms** with RF_CONTROL 0x41F1A) before each TX burst | put the RF chip into TX (first burst: full TX set-up; later bursts: idle → TX); note the time | INTERP_CLEAR b2 (first thing) |
+ | 65 (33) | Rf_rx_inter | rf_pre_on_rx before an RX slot | not used; TX is turned off from the next timeslot interrupt once the burst has run ≥ 20 ms | INTERP_CLEAR b3 |
+ | 59 (27) | PCM_rd_data_interp | every 10 ms while AUDIO_CONTROL b5 is set | speaker buffer consumed: write the next 160 bytes of PCM to 0x180000A0 | INTERP_CLEAR b5 |
+@@ -580,6 +580,7 @@ rising only (gotchas 2.9). TS and RF requests have no readable status, so the dr
+ | When | What |
+ |---|---|
+ | Every receiver restart (5.2: DMR entry, a color code or framing change, a stale or lost reception, the end of every transmission) | writes INTERP_CLEAR b0-b2 and writes SYS_INTERP_LIST back to SYS_INTERP_CLEAR. Not b3 (RF RX) or the PCM pair: other drivers own them |
++| A TX timeslot interrupt two or more slots after the previous one (the TX slot grid: the earliest interrupt time seen, following late ones by at most 30 us a slot; under 22.5 ms late is on time) | the engine steps over the missed slots, so the bursts stay in their timeslot; a missed slot that was due to send loses that burst |
+ | No timeslot interrupt for 200 ms while sending | the transmission ends (`dmr.tx_error=stalled`), and its receiver restart clears as above. Counted (`dmr.modem_stalls`) |
+ | A SYS_INTERP_LIST cause enabled in SYS_INTERP_MASK, pending at the 10 ms polls for 50 ms with no system interrupt taken | written back to SYS_INTERP_CLEAR. Counted (`dmr.modem_stuck`) |
+ | An air session or tap receiving (10.1) with no FM copy half for 200 ms (one comes every 32 ms; a copy interrupt with FM_ADDR_SW naming neither half doesn't count, one that finds the ring full does). The halted engine's check above does not run then | SYS_INTERP_LIST written back to SYS_INTERP_CLEAR, the copy set up again and the modem sources unmasked. Counted (`airp.copy_restarts`); the first one's PIC words kept apart from the engine's (`airp.copy_lost_ms`, `airp.copy_lost_regs`) |
+@@ -661,7 +662,7 @@ Used at DMR entry, after TX through a repeater (direct: 5.2a), after a stalled t
+ 
+ A sequence of TXRX 0xC00000, 0, 0xC00000, 0x8040 with no SLOTON writes, or a busy wait in the color code probe, does not acquire sync reliably. Use this one everywhere.
+ 
+-A restart also forgets what was heard: the polite-access busy window (`dmr-modem.md`) starts again with the next burst taken. Polite access ages the last decoded activity by `now_us`, with a 360 ms window, independently of timeslot interrupts. Every usable burst refreshes the window, including one later dropped by the slot or CRC filter; unusable deframes do not. The own-color-code and all-activity policies retain their existing color-code checks.
++A restart also forgets what was heard: the polite-access busy window (`dmr-modem.md`) starts again with the next burst taken. Polite access ages the last decoded activity by `now_us`, with a 360 ms window, independently of timeslot interrupts. Every usable burst refreshes the window, including one later dropped by the slot or CRC filter; unusable deframes do not. In direct mode a terminator with a good CRC, as the last burst taken, closes the window: the call is over and the channel free, as the call stack's own check has it, so a reply keyed within `DMR_CALL_ALIGN_MS` (300 ms) of the terminator, aligned to that call, is not refused. Any later burst opens the window again. Through a repeater a terminator is part of its hang and keeps the channel busy. The own-color-code and all-activity policies retain their existing color-code checks.
+ 
+ Receive recovery uses wall time too, from both the timeslot handler and the task poll: more than 390 ms without another usable burst, 600 ms of stale activity without a usable burst, or 150 ms after a direct TX hold. A restart clears the pending recovery; subsequent slot interrupts, deframes or abnormal-slot reports schedule it again, and the 600 ms count starts with the first of them, not at the restart (after a long silence, a count from the restart would restart the receiver under the next call's first burst). A silent receiver is not restarted repeatedly. This permits recovery when timeslot interrupts stop but system interrupts continue. Host register-model tests cover stopped timeslot interrupts.
+ 
+diff --git a/docs/spec/satellite.md b/docs/spec/satellite.md
+index cd34136e..0bfc4877 100644
+--- a/docs/spec/satellite.md
++++ b/docs/spec/satellite.md
+@@ -95,7 +95,8 @@ adjusted RX/TX frequencies available to the user.
+ Tracking is an explicit user-selected mode for one satellite. Its nominal RX/TX frequencies and optional TX CTCSS come
+ from the persisted catalog-ID frequency profile, independently of the selected VFO or codeplug channel. IDs without a
+ stored profile cannot start tracking; do not substitute the selected channel's frequencies. Tracking temporarily
+-selects FM mode and 12.5 kHz bandwidth, then restores the prior radio settings when stopped. Optional channel
++selects FM mode and 12.5 kHz bandwidth, as a plain channel even over a P25, NXDN, AES or trunked one (its codeplug
++kind is set aside, so the channel isn't parked and PTT keys), then restores the prior radio settings when stopped. Optional channel
+ synchronization only creates editable codeplug entries; those entries are not used by runtime tracking. While enabled,
+ update the orbital state and frequency targets at a bounded cadence (nominally once per second). Do not retune the receiver
+ for changes smaller than a deadband chosen to avoid audible interruptions and repeated synthesizer programming; the
+diff --git a/drivers/modem/hrc7000/hrc7000_air.c b/drivers/modem/hrc7000/hrc7000_air.c
+index 03bef548..7929688c 100644
+--- a/drivers/modem/hrc7000/hrc7000_air.c
++++ b/drivers/modem/hrc7000/hrc7000_air.c
+@@ -603,9 +603,9 @@ AIR_ISR void hrc7000_air_isr_sys(hrc7000_air_t *a)
+ 	}
+ }
+ 
+-AIR_ISR void hrc7000_air_isr_timeslot(hrc7000_air_t *a)
++AIR_ISR void hrc7000_air_isr_timeslot(hrc7000_air_t *a, bool tx_vector)
+ {
+-	w(a, C7_INTERP_CLEAR, C7_INT_TS_TX | C7_INT_TS_RX);
++	w(a, C7_INTERP_CLEAR, tx_vector ? C7_INT_TS_TX : C7_INT_TS_RX);
+ #if CONFIG_DSTAR_TX_GMSK
+ 	if (a->gmsk.on) {
+ 		return;
+diff --git a/drivers/modem/hrc7000/hrc7000_air.h b/drivers/modem/hrc7000/hrc7000_air.h
+index 5af0262f..a2adba5a 100644
+--- a/drivers/modem/hrc7000/hrc7000_air.h
++++ b/drivers/modem/hrc7000/hrc7000_air.h
+@@ -167,7 +167,7 @@ void hrc7000_air_suspend(hrc7000_air_t *a);
+ void hrc7000_air_resume(hrc7000_air_t *a);
+ 
+ void hrc7000_air_isr_sys(hrc7000_air_t *a);
+-void hrc7000_air_isr_timeslot(hrc7000_air_t *a);
++void hrc7000_air_isr_timeslot(hrc7000_air_t *a, bool tx_vector);
+ void hrc7000_air_isr_rftx(hrc7000_air_t *a);
+ // The board's modem task: receive samples through the soft modem, events to the callback, the transmit watchdog
+ void hrc7000_air_poll(hrc7000_air_t *a);
+diff --git a/drivers/modem/hrc7000/hrc7000_dmr.c b/drivers/modem/hrc7000/hrc7000_dmr.c
+index da251691..34e15dec 100644
+--- a/drivers/modem/hrc7000/hrc7000_dmr.c
++++ b/drivers/modem/hrc7000/hrc7000_dmr.c
+@@ -61,7 +61,7 @@
+ #define VOICE_LOST_TICKS	13u	// about 390 ms without a voice burst on the call's slot
+ #define LOCAL_CC_ANY		(1u << 8)	// cc_opt 1: deframe a burst of any color code
+ #define RF_MODE_SYNC_AUTO	(1u << 12)	// adjustsyncmax: dynamic sync threshold; must be 0 with cc_opt 1
+-#define BUSY_US			360000u	// polite access: activity in the last 360 ms
++#define BUSY_US			360000u	// polite access: activity in the last 360 ms, unless a call ended with it
+ #define RX_LOST_TICKS		13u	// a reception is over (390 ms without a burst taken)
+ #define RX_IDLE_TICKS		20u	// slot timing but nothing taken for 600 ms: the timing is stale
+ #define POST_TX_HOLD_TICKS	5u	// after a direct transmission: an answer is awaited on our slot timing for 150 ms
+@@ -70,6 +70,8 @@
+ #define TC_LOCK_WAIT_TICKS	33u	// an aligned start through a repeater waits this long for the lock (1 s)
+ #define PA_OFF_US		20000u	// the PA goes off at the first tick at least this long after the RF TX interrupt
+ #define STALL_US		200000u
++#define TX_GRID_LATE_US		22500u	// a TX tick this late past its due time is the next slot's: one was missed
++#define TX_GRID_SLEW_US		30u	// the TX slot grid follows late ticks by at most this much a slot
+ #define SYS_STUCK_US		50000u	// a system request pending this long with no handler run: its interrupt was lost
+ #define SYS_LOOPS		4u
+ #define AT_FRESH_TICKS		4u	// a slot's CACH AT bit is reported with the ticks for two frames after it was read
+@@ -840,6 +842,7 @@ static void rx_burst(hrc7000_dmr_t *e)
+ 	e->rx_tick = e->tick;
+ 	e->t_rx = now(e);
+ 	e->rx_any = true;
++	e->rx_call_end = false;
+ 	e->st.last_cc = s.cc;
+ 	e->st.last_ts = ts;
+ 	e->rx_chip_slot = s.chip_slot;
+@@ -945,6 +948,11 @@ static void rx_burst(hrc7000_dmr_t *e)
+ 			}
+ 			e->voice_slots &= (uint8_t)~(1u << s.chip_slot);
+ 			e->listen_voice = false;
++			// Direct mode: the call is over and the channel free, as the call stack's own check has it. A reply keyed
++			// now is aligned to that call (DMR_CALL_ALIGN_MS, 300 ms) and was refused for the rest of the busy window.
++			// Through a repeater a terminator is its hang, and a call there is impolite anyway (gotchas 1.8). Only a good
++			// CRC (trust also takes a bad one while transmitting) and no call left on the other slot frees the channel
++			e->rx_call_end = !e->cfg.repeater && e->voice_slots == 0 && s.crc_ok;
+ 			e->st.rx_terminator++;
+ 			break;
+ 		case DMR_BURST_CSBK:
+@@ -1051,9 +1059,19 @@ void hrc7000_dmr_isr_sys(hrc7000_dmr_t *e)
+ 	}
+ }
+ 
++static uint32_t tx_grid_step(hrc7000_dmr_t *e, uint32_t t)
++{
++	uint32_t due = e->t_tx_grid + SLOT_US;
++	uint32_t missed = (int32_t)(t - due) >= 0 ? (t - due + SLOT_US - TX_GRID_LATE_US) / SLOT_US : 0u;
++	due += missed * SLOT_US;
++	int32_t late = (int32_t)(t - due);
++	e->t_tx_grid = late < 0 ? t : due + ((uint32_t)late < TX_GRID_SLEW_US ? (uint32_t)late : TX_GRID_SLEW_US);
++	return missed;
++}
++
+ void hrc7000_dmr_isr_timeslot(hrc7000_dmr_t *e, bool tx_vector)
+ {
+-	w(e, C7_INTERP_CLEAR, C7_INT_TS_TX | C7_INT_TS_RX);
++	w(e, C7_INTERP_CLEAR, tx_vector ? C7_INT_TS_TX : C7_INT_TS_RX);
+ 	if (tx_vector) {
+ 		e->st.ts_tx_ints++;
+ 	} else {
+@@ -1077,6 +1095,16 @@ void hrc7000_dmr_isr_timeslot(hrc7000_dmr_t *e, bool tx_vector)
+ 	if (!same_slot) {
+ 		e->tc_est ^= 1u;
+ 	}
++	if (tx_vector && e->tick_tx && e->tx_state != TXS_ARMING) {
++		uint32_t missed = tx_grid_step(e, t);
++		e->tick += missed;
++		if (missed & 1u) {
++			e->tx_our_next = !e->tx_our_next;
++			e->tc_est ^= 1u;
++		}
++	} else if (tx_vector) {
++		e->t_tx_grid = t;
++	}
+ 	e->tick_tx = tx_vector;
+ 	e->tick++;
+ 	e->st.ticks++;
+@@ -1284,7 +1312,7 @@ bool hrc7000_dmr_tx_begin(hrc7000_dmr_t *e, dmr_timing_t timing, int8_t ts, dmr_
+ {
+ 	lock(e);
+ 	bool ok = e->running && e->tx_state == TXS_IDLE && !BS_ACTIVE(e);
+-	if (ok && access != DMR_ACCESS_IMPOLITE && e->rx_any && (uint32_t)(now(e) - e->t_rx) < BUSY_US &&
++	if (ok && access != DMR_ACCESS_IMPOLITE && e->rx_any && !e->rx_call_end && (uint32_t)(now(e) - e->t_rx) < BUSY_US &&
+ 	    (access == DMR_ACCESS_POLITE_ALL || (e->cfg.cc >= 0 && e->st.last_cc == (uint8_t)e->cfg.cc))) {
+ 		e->st.tx_rejected++;
+ 		ev_simple(e, DMR_EV_TX_REJECTED, ts, tick_arg(e));
+diff --git a/drivers/modem/hrc7000/hrc7000_dmr.h b/drivers/modem/hrc7000/hrc7000_dmr.h
+index aa40db22..f5a78545 100644
+--- a/drivers/modem/hrc7000/hrc7000_dmr.h
++++ b/drivers/modem/hrc7000/hrc7000_dmr.h
+@@ -150,6 +150,7 @@ typedef struct {
+ 	uint32_t tick;
+ 	uint32_t t_tick;
+ 	uint32_t t_rx_tick;	// time of the last receive-vector tick
++	uint32_t t_tx_grid;	// the TX slot grid: the last TX slot's time
+ 	uint32_t sys_seen, t_sys_seen;	// the stuck request check: sys_ints, and since when a request has waited
+ 	bool sys_waiting;	// a request seen pending with sys_ints at sys_seen (since t_sys_seen)
+ 	bool tick_tx;		// the last tick came on the TX vector
+@@ -158,6 +159,7 @@ typedef struct {
+ 	uint32_t rx_tick;	// tick of the last burst taken
+ 	uint32_t t_rx;		// wall time of the last burst taken (polite access and receive recovery)
+ 	bool rx_any;
++	bool rx_call_end;	// the last burst taken was a call's terminator: polite access sees a free channel
+ 	uint32_t t_resync;	// wall time of the last receiver restart or post-TX hold
+ 	bool resync_pending;	// modem activity or a post-TX hold needs quiet-time recovery
+ 	uint8_t idle_ticks;	// quiet ticks before the stale restart: RX_IDLE_TICKS, POST_TX_HOLD_TICKS after a hold
+diff --git a/platform/hrc7000/dmr_glue.c b/platform/hrc7000/dmr_glue.c
+index 68b2e27f..42ac5b29 100644
+--- a/platform/hrc7000/dmr_glue.c
++++ b/platform/hrc7000/dmr_glue.c
+@@ -160,8 +160,8 @@ static const hrc7000_dmr_ops_t ops = {
+ 
+ #if CONFIG_AIR
+ static void isr_sys(void) { if (air_on) hrc7000_air_isr_sys(AIR); else hrc7000_dmr_isr_sys(&eng); }
+-static void isr_ts_tx(void) { if (air_on) hrc7000_air_isr_timeslot(AIR); else hrc7000_dmr_isr_timeslot(&eng, true); }
+-static void isr_ts_rx(void) { if (air_on) hrc7000_air_isr_timeslot(AIR); else hrc7000_dmr_isr_timeslot(&eng, false); }
++static void isr_ts_tx(void) { if (air_on) hrc7000_air_isr_timeslot(AIR, true); else hrc7000_dmr_isr_timeslot(&eng, true); }
++static void isr_ts_rx(void) { if (air_on) hrc7000_air_isr_timeslot(AIR, false); else hrc7000_dmr_isr_timeslot(&eng, false); }
+ static void isr_rftx(void) { if (air_on) hrc7000_air_isr_rftx(AIR); else hrc7000_dmr_isr_rftx(&eng); }
+ #else
+ static void isr_sys(void) { hrc7000_dmr_isr_sys(&eng); }
+diff --git a/tests/host/Makefile b/tests/host/Makefile
+index a7435855..e0b44810 100644
+--- a/tests/host/Makefile
++++ b/tests/host/Makefile
+@@ -392,6 +392,15 @@ radioCoreTest: $(RCORE) $(wildcard $(CORE)/radio/*.h) $(wildcard $(CORE)/dmr/cal
+                $(CORE)/ui/ui_svc.h
+ 	$(CC) $(CFLAGS) $(CORE_HAL) -I. -DDMR_RX_TRACE=0 -DCONFIG_DMR_IP_GATEWAY=0 -DCONFIG_SFR=1 -DCONFIG_APRS=0 -o $@ $(RCORE) -lm
+ 
++# ... with the satellite tracker, whose passes run over any channel
++TESTS   += radioCoreTestSat
++radioCoreTestSat: CFLAGS += -DCODEPLUG_DM32_ZONE_SCAN=1
++radioCoreTestSat: $(RCORE) $(wildcard $(CORE)/radio/*.h) $(wildcard $(CORE)/dmr/call/*.h) $(CORE)/ui/ui_svc.h
++	$(CC) $(CFLAGS) $(CORE_HAL) -I. -DDMR_RX_TRACE=0 -DCONFIG_DMR_IP_GATEWAY=0 -DCONFIG_SFR=1 -DCONFIG_APRS=0 -DCONFIG_SATELLITE_TLE=1 -o $@ $(RCORE) -lm
++run: run-radiocore-sat
++run-radiocore-sat: radioCoreTestSat
++	./radioCoreTestSat
++
+ ifneq ($(wildcard $(CORE)/radio/monitor_session.h),)
+ TESTS   += radioCoreTestMonitor
+ radioCoreTestMonitor: $(RCORE) $(wildcard $(CORE)/radio/*.h) $(wildcard $(CORE)/dmr/call/*.h)
+diff --git a/tests/host/aprsRadioTest.c b/tests/host/aprsRadioTest.c
+index 353c25f2..e7821f12 100644
+--- a/tests/host/aprsRadioTest.c
++++ b/tests/host/aprsRadioTest.c
+@@ -658,6 +658,41 @@ static void test_busy_channel(void)
+ 	CHECK(hw.starts == 1);
+ }
+ 
++// The wait after a busy or failed try is only for the try that follows it. Its time stamp is not compared again
++// later: half the clock's range on (24.8 days) it would read as still to come, and nothing would be sent
++static void test_retry_wait_uptime(void)
++{
++	// Never a failed try: the stamp is still 0 when the clock passes 2^31 ms
++	reset();
++	aprs_set_test_call("Q1TST");
++	configure(60, false);
++	CHECK(wait_start(1, 70000));
++	wait_idle();
++	now = 0x80000000u + 1000u;
++	CHECK(wait_start(2, 70000));
++	wait_idle();
++	aprs_view_t v;
++	aprs_get_view(&v);
++	CHECK(v.rf_sent == 2);
++	// A busy try, then the next one sent: 2^31 ms after that wait the gate is open
++	reset();
++	aprs_set_test_call("Q1TST");
++	configure(60, false);
++	hw.noise_on_aprs = 30;
++	run(71u * 1000u);
++	aprs_get_view(&v);
++	CHECK(v.rf_busy == 1 && hw.starts == 0);
++	hw.noise_on_aprs = 120;
++	uint32_t t0 = now;
++	CHECK(wait_start(1, 30000));
++	wait_idle();
++	now = t0 + 0x80000000u + 20000u;
++	CHECK(wait_start(2, 70000));
++	wait_idle();
++	aprs_get_view(&v);
++	CHECK(v.rf_sent == 2);
++}
++
+ // On a broadcast channel the beacon's carrier sense reads the channel receiver on 144.390, not the broadcast one
+ static void test_bcast_channel(void)
+ {
+@@ -2671,6 +2706,7 @@ int main(void)
+ 	test_tx_limit();
+ 	test_min_interval();
+ 	test_busy_channel();
++	test_retry_wait_uptime();
+ 	test_bcast_channel();
+ 	test_ptt_cuts();
+ #if CONFIG_DUAL_WATCH
+diff --git a/tests/host/hrc7000AirTest.c b/tests/host/hrc7000AirTest.c
+index e0964733..1b09918c 100644
+--- a/tests/host/hrc7000AirTest.c
++++ b/tests/host/hrc7000AirTest.c
+@@ -176,7 +176,7 @@ static void phy_rdy(void)
+ static void slot(void)
+ {
+ 	now += 30000;
+-	hrc7000_air_isr_timeslot(A);
++	hrc7000_air_isr_timeslot(A, true);
+ }
+ 
+ static const volatile uint8_t *ram_half(int h) { return &buf[C7_TX_RAM + (h == 0 ? 0x00u : 0x24u)]; }
+@@ -419,6 +419,11 @@ static void test_rx_session(void)
+ 	CHECK(got[33 * HALF] == (int16_t)((35 * HALF) & 0x7FFF));
+ 	CHECK(bad_times == 0 && lock_max == 1);
+ 
++	hrc7000_air_isr_timeslot(A, true);
++	CHECK(REG(C7_INTERP_CLEAR) == C7_INT_TS_TX);
++	hrc7000_air_isr_timeslot(A, false);
++	CHECK(REG(C7_INTERP_CLEAR) == C7_INT_TS_RX);
++
+ 	hrc7000_air_close(A, true);
+ 	CHECK(dmr_set_up());
+ 	int before = nevs;
+@@ -454,7 +459,7 @@ static void test_tx(void)
+ 	// A boundary before the RF TX interrupt: idle, the queue waits
+ 	REG(C7_LAYER2_TXRX_CTRL) = 0;
+ 	now = t_begin + 10000;
+-	hrc7000_air_isr_timeslot(A);
++	hrc7000_air_isr_timeslot(A, true);
+ 	CHECK(half_full(0, NULL) && half_full(1, NULL) && REG(C7_LAYER2_TXRX_CTRL) == 0x80u);
+ 	CHECK(hrc7000_air_tx_space(A) == 0);
+ 
+@@ -817,7 +822,7 @@ static void test_fuzz(void)
+ 				break;
+ 			case 4:
+ 				now += fuzz_below(&f, 40000);
+-				hrc7000_air_isr_timeslot(A);
++				hrc7000_air_isr_timeslot(A, true);
+ 				break;
+ 			case 5:
+ 				now += fuzz_below(&f, 2000);
+diff --git a/tests/host/hrc7000DmrTest.c b/tests/host/hrc7000DmrTest.c
+index e73da5ab..ed8e7b65 100644
+--- a/tests/host/hrc7000DmrTest.c
++++ b/tests/host/hrc7000DmrTest.c
+@@ -544,7 +544,7 @@ static void test_tx_color_code(void)
+ 	CHECK(hrc7000_dmr_tx_queue(&eng, &h) && hrc7000_dmr_tx_queue(&eng, &a));
+ 	bool voice_armed = false;
+ 	for (int i = 0; i < 68; i++) {
+-		tick(false);	// a receive interrupt must not change CC during TX
++		hrc7000_dmr_isr_timeslot(&eng, false);	// a receive interrupt must not change CC during TX
+ 		tick(true);
+ 		if (REG(C7_LAYER2_TXRX_CTRL) == 0x80) {
+ 			CHECK((REG(C7_LOCAL_CC) & 0xFu) == 1);
+@@ -691,11 +691,12 @@ static void test_tx(void)
+ 	// RX vector ticks don't drive a transmission
+ 	uint32_t t = eng.tick;
+ 	tick(false);
+-	CHECK(eng.tick == t);
++	CHECK(eng.tick == t && REG(C7_INTERP_CLEAR) == C7_INT_TS_RX);
+ 
+ 	// Tick 1: the header is armed (TX RAM: 9 LC bytes and 3 zeros), PA one-shot started
+ 	tick(true);
+ 	CHECK(REG(C7_LAYER2_TXRX_CTRL) == 0x80 && REG(C7_LAYER2_SEND_TYPE) == 0x10 && pa_arms == 1);
++	CHECK(REG(C7_INTERP_CLEAR) == C7_INT_TS_TX);
+ 	CHECK(buf[C7_TX_RAM + 5] == 9 && buf[C7_TX_RAM + 8] == 1 && buf[C7_TX_RAM + 9] == 0);
+ 	// The RF TX interrupt switches the RF chip to TX
+ 	hrc7000_dmr_isr_rftx(&eng);
+@@ -848,6 +849,50 @@ static void test_tx_edges(void)
+ 	}
+ }
+ 
++// A lost TX tick: the bursts keep their slot
++static void test_tx_slot_skipped(void)
++{
++	setup();
++	hrc7000_dmr_run(&eng);
++	CHECK(hrc7000_dmr_tx_begin(&eng, DMR_TIMING_OWN, 1, DMR_ACCESS_IMPOLITE));
++	dmr_tx_burst_t a = voice(0, 1);
++	CHECK(hrc7000_dmr_tx_queue(&eng, &a));
++	uint32_t t0 = now;
++	for (int i = 0; i < 12; i++) {
++		int arms = pa_arms;
++		if (i == 5) {
++			now += 30000;
++		}
++		tick(true);
++		CHECK((pa_arms != arms) == ((now - t0) / 30000 % 2 == 1));
++	}
++	count_kind(0xFF, NULL);
++}
++
++// A new transmission with no receive tick since the last one, its slots 22.4 ms off: the bursts keep their slot
++static void test_tx_back_to_back(void)
++{
++	setup();
++	hrc7000_dmr_run(&eng);
++	dmr_tx_burst_t d = { .kind = DMR_BURST_DATA_HEADER, .len = 10 }, a = voice(0, 1);
++	CHECK(hrc7000_dmr_tx_begin(&eng, DMR_TIMING_OWN, 1, DMR_ACCESS_IMPOLITE) && hrc7000_dmr_tx_queue(&eng, &d));
++	for (int i = 0; i < 8 && hrc7000_dmr_is_transmitting(&eng); i++) {
++		tick(true);
++	}
++	CHECK(hrc7000_dmr_tx_begin(&eng, DMR_TIMING_OWN, 1, DMR_ACCESS_IMPOLITE) && hrc7000_dmr_tx_queue(&eng, &a));
++	now += 22400;
++	uint32_t t0 = now;
++	for (int i = 0; i < 8; i++) {
++		int arms = pa_arms;
++		if (i == 1) {
++			now += 200;
++		}
++		tick(true);
++		CHECK((pa_arms != arms) == ((now - t0) / 30000 % 2 == 1));
++	}
++	count_kind(0xFF, NULL);
++}
++
+ // Wall time advances while the receive timeslot vector is silent, even across clock wrap.
+ static void test_polite_without_ticks(void)
+ {
+@@ -1023,6 +1068,74 @@ static void test_polite_after_restart(void)
+ 	}
+ }
+ 
++// A call that ended with its terminator leaves the channel free: a reply keyed within the busy window, aligned to that
++// call (the call stack does so within DMR_CALL_ALIGN_MS, 300 ms), was refused as busy until 360 ms after the terminator
++static void polite_try(bool admit)
++{
++	count_kind(0xFF, NULL);
++	CHECK(hrc7000_dmr_tx_begin(&eng, DMR_TIMING_ALIGNED, 1, DMR_ACCESS_POLITE_CC) == admit);
++	CHECK(count_kind(DMR_EV_TX_REJECTED, NULL) == (admit ? 0 : 1));
++	if (admit) {
++		hrc7000_dmr_tx_abort(&eng);
++		tick(true);
++		CHECK(!hrc7000_dmr_is_transmitting(&eng));
++	}
++	count_kind(0xFF, NULL);
++}
++
++static void test_polite_after_terminator(void)
++{
++	for (int repeater = 0; repeater < 2; repeater++) {
++		setup();
++		hrc7000_dmr_run(&eng);
++		const dmr_config_t cfg = { .own_id = 1234, .cc = 1, .access = DMR_ACCESS_POLITE_CC, .repeater = repeater };
++		hrc7000_dmr_configure(&eng, &cfg);
++		hrc7000_dmr_set_cc_filter(&eng, cfg.cc);
++		tick(false);
++		deframe(rti(1, 0, 1, 2, 0, 0));	// voice, own color code
++		count_kind(0xFF, NULL);
++		polite_try(false);		// the call is on
++		tick(false);
++		deframe(rti(0, DMR_BURST_TERMINATOR_LC, 1, 2, 0, 0) | (1u << 25));	// a bad CRC ends nothing
++		polite_try(false);
++		tick(false);
++		deframe(rti(0, DMR_BURST_TERMINATOR_LC, 1, 2, 0, 0));
++		now += 100000u;
++		// Direct mode: the call is over, the reply admitted. A repeater's terminator is its hang: still busy
++		polite_try(!repeater);
++		if (repeater) {
++			continue;
++		}
++		tick(false);
++		deframe(rti(0, DMR_BURST_TERMINATOR_LC, 1, 2, 0, 0));
++		tick(false);
++		deframe(rti(1, 0, 1, 2, 0, 0));	// a new call after the terminator: busy again
++		polite_try(false);
++		CHECK(eng.st.tx_rejected == 3);
++	}
++}
++
++// A terminator on one chip slot while the other slot's call runs leaves the channel busy
++static void test_polite_other_slot_terminator(void)
++{
++	setup();
++	hrc7000_dmr_run(&eng);
++	const dmr_config_t cfg = { .own_id = 1234, .cc = 1, .access = DMR_ACCESS_POLITE_CC };
++	hrc7000_dmr_configure(&eng, &cfg);
++	hrc7000_dmr_set_cc_filter(&eng, cfg.cc);
++	tick(false);
++	deframe(rti(1, 0, 1, 2, 0, 0));	// call A: voice on chip slot 0
++	tick(false);
++	deframe(rti(0, DMR_BURST_TERMINATOR_LC, 1, 2, 1, 0));	// call B ends on chip slot 1
++	now += 10000u;
++	count_kind(0xFF, NULL);
++	polite_try(false);		// call A is still on
++	tick(false);
++	deframe(rti(0, DMR_BURST_TERMINATOR_LC, 1, 2, 0, 0));	// then A ends too
++	now += 10000u;
++	polite_try(true);
++}
++
+ static void test_event_overflow(void)
+ {
+ 	setup();
+@@ -2125,6 +2238,8 @@ int main(void)
+ 	test_tx();
+ 	test_tx_end_hold();
+ 	test_tx_edges();
++	test_tx_slot_skipped();
++	test_tx_back_to_back();
+ 	test_lost_requests();
+ 	test_tx_sync_and_listen();
+ 	test_tx_listen_rc();
+@@ -2139,6 +2254,8 @@ int main(void)
+ 	test_resync_voice_lost();
+ 	test_polite_and_repeater();
+ 	test_polite_after_restart();
++	test_polite_after_terminator();
++	test_polite_other_slot_terminator();
+ 	test_event_overflow();
+ 	test_fm_rx_keeps_pcm();
+ 	test_mic_gain();
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index 6b4133c3..3c195159 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -15562,6 +15562,25 @@ static void test_monitor_air(void)
+ }
+ #endif
+ 
++#if CONFIG_SATELLITE_TLE
++// Over a P25 (or NXDN, AES, trunked) channel the pass runs as a plain FM channel: with the kind left on, parked() held
++// it and every PTT was refused. Stopping gives the channel its kind back
++static void test_satellite_over_kind(void)
++{
++	setup_codeplug();
++	start();
++	sm.view.ch.kind = CODEPLUG_KIND_P25;
++	sm.view.ch.mode = RADIO_MODE_P25;
++	radio_sm_satellite_update(&sm, true, 2u, 3u, 436795000u, 145850000u, 670u, true, 436795010u, 145850010u, 10, 10, now);
++	CHECK(sm.view.ch.mode == RADIO_MODE_FM && sm.view.ch.kind == CODEPLUG_KIND_NONE);
++	req(RREQ_PTT, 1);
++	CHECK(sm.view.state == RS_TX && sm.view.tx_deny == TXDENY_NONE);
++	req(RREQ_PTT, 0);
++	radio_sm_satellite_update(&sm, false, 0u, 0u, 0u, 0u, 0u, false, 0u, 0u, 0, 0, now);
++	CHECK(sm.view.ch.kind == CODEPLUG_KIND_P25 && sm.view.ch.mode == RADIO_MODE_P25);
++}
++#endif
++
+ int main(int argc, char **argv)
+ {
+ #if CONFIG_CW
+@@ -15713,6 +15732,9 @@ int main(int argc, char **argv)
+ 	test_error_paths();
+ 	test_ptt_line_stuck();
+ 	test_hotspot();
++#if CONFIG_SATELLITE_TLE
++	test_satellite_over_kind();
++#endif
+ 	test_hotspot_session();
+ 	test_hotspot_cwid();
+ #if CONFIG_SFR
+diff --git a/tests/host/radioFeaturesTest.c b/tests/host/radioFeaturesTest.c
+index 871f551e..9ce795ea 100644
+--- a/tests/host/radioFeaturesTest.c
++++ b/tests/host/radioFeaturesTest.c
+@@ -3617,6 +3617,33 @@ static void test_bcl_inhibit(void)
+ 	req(RREQ_PTT, 0);
+ 	CHECK(sm.view.state == RS_IDLE && !hw.audio);
+ 	run(100);
++	// The squelch holds open a little above the line it opens at. A reception whose last noise reading is in
++	// between is still a busy channel
++	hw.sig[0].hz = 146520000;
++	run(100);
++	hw.sig[0].noise = (uint8_t)(radio_sm_squelch_open_below(sm.view.squelch) + 1);
++	run(200);
++	CHECK(sm.view.state == RS_RX && hw.audio);
++	req(RREQ_PTT, 1);
++	CHECK(sm.view.state == RS_TX_DENIED && sm.view.tx_deny == TXDENY_BUSY && hw.tx_calls == 0 && hw.audio);
++	req(RREQ_PTT, 0);
++	hw.sig[0].hz = 0;
++	hw.sig[0].noise = 30;
++	run(300);
++	CHECK(sm.view.state == RS_IDLE);
++	// Squelch level 0 is always open: it is no sign of a carrier, the noise reading alone decides
++	uint8_t sq = sm.view.squelch;
++	int keyed = hw.tx_calls;
++	req(RREQ_SQUELCH, -9);
++	run(100);
++	CHECK(sm.view.squelch == 0 && sm.view.state == RS_RX);
++	req(RREQ_PTT, 1);
++	CHECK(sm.view.state == RS_TX && hw.tx_calls == keyed + 1);
++	req(RREQ_PTT, 0);
++	run(600);
++	req(RREQ_SQUELCH, sq);
++	run(300);
++	CHECK(sm.view.squelch == sq && sm.view.state == RS_IDLE);
+ 	// Another refusal still has its tone
+ 	settings(set_inhibit);
+ 	beep_get_stats(&b0);

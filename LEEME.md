@@ -32,6 +32,8 @@ También:
 - **Recientes en todos los modos**, con tus propias llamadas (trabajo de jeffgus).
 - **La posición pedida por DMR** sale en el formato que hayas elegido: grados, locator, UTM o MGRS (trabajo de
   DISKONNECTD-DEV).
+- **Hotspot con Pi-Star:** con `RFLevel` al 100 % la radio usa su propia potencia, no la máxima (de RadioFoundry).
+- **Arreglos de RadioFoundry** en DMR, canal ocupado, APRS y satélites.
 - **10 KB de flash ahorrados en cálculos**, sin quitar funciones.
 
 ## Qué se ha quitado para ganar espacio

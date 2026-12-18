@@ -31,6 +31,8 @@ Also:
 - **Monitor** in Frequency Scan.
 - **Recent on every digital mode**, with your own calls (jeffgus's work).
 - **Positions requested over DMR** shown in the format you chose: degrees, locator, UTM or MGRS (DISKONNECTD-DEV's work).
+- **Hotspot with Pi-Star:** with `RFLevel` at 100 % the radio uses its own power setting, not full power (from RadioFoundry).
+- **RadioFoundry's fixes** to DMR, busy channel lockout, APRS and satellites.
 - **10 KB of flash saved in calculations**, without removing features.
 
 ## What was removed to free space
