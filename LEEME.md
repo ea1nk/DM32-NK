@@ -1,9 +1,14 @@
-# DM32-nxdn-p25 — NXDN-P25-DM32 multimodo para el Baofeng DM-32UV
+# DM32-NK — firmware multimodo para el Baofeng DM-32UV
 
 [English](README.md) · **Español**
 
-Firmware abierto para el **Baofeng DM-32UV** con DMR, P25, NXDN, YSF, M17, D-STAR, FM y AM. Este repositorio mantiene la
-línea de **EA1NK**, con funciones propias y solo dos estilos de pantalla, para dejar sitio a lo demás.
+Firmware abierto para el **Baofeng DM-32UV**:
+
+- **Voz:** DMR, P25, NXDN, YSF, M17, D-STAR y FM. **Solo recepción:** dPMR, AM y FM comercial con RDS.
+- **Datos, solo recepción:** ACARS (aviones), AIS (barcos) y POCSAG (buscas).
+
+Este repositorio mantiene la línea de **EA1NK**, con funciones propias y solo dos estilos de pantalla, para dejar sitio a lo
+demás.
 
 > Firmware experimental. Úsalo bajo tu responsabilidad, en frecuencias en las que tengas licencia y con un respaldo de
 > tu radio. AES-256 es solo para sistemas autorizados a cifrar, no para bandas de radioaficionado.
@@ -89,6 +94,7 @@ canales y los demás ajustes no cambian.
 | D-STAR | DV en el VFO y en memorias. Experimental |
 | dPMR | Voz en Modo 1, solo recepción. Experimental |
 | FM, AM y FM comercial | AM y FM comercial, solo recepción |
+| ACARS, AIS y POCSAG | Datos, solo recepción, en **Herramientas** |
 
 ## Instalar
 
