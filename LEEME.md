@@ -98,8 +98,8 @@ más los parches de `integration/current/`.
 
 ## Créditos y licencia
 
-- **RadioFoundry**: The RadioFoundry Authors (MIT; avisos conservados).
-- **Open25-DM32**: tylerwatt12 (KD8ZMM).
+- **[RadioFoundry](https://github.com/RadioFoundry/RadioFoundry)**: The RadioFoundry Authors (MIT; avisos conservados).
+- **[Open25-DM32](https://github.com/tylerwatt12/Open25-DM32)**: tylerwatt12 (KD8ZMM).
 - **[DM32-nxdn-p25](https://github.com/donttellmeimcute/DM32-nxdn-p25)**: **lyra XE1POC**. Esta línea parte de su trabajo:
   modos digitales en el DM-32UV, AM, recepción ampliada, AES-256, editor y flasher, y el decodificador del que parte ACARS.
 - **HenriVSL**: bus rápido de la pantalla.
