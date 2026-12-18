@@ -284,6 +284,7 @@ def prepare(tree, dstar=False, data_rx=False):
 	if not data_rx:
 		shutil.copyfile(ROOT / 'experimental/acars/acars_rx.h', tree / 'core/radio/acars_rx.h')
 		shutil.copyfile(ROOT / 'experimental/ais/ais_rx.h', tree / 'core/radio/ais_rx.h')
+		shutil.copyfile(ROOT / 'experimental/pocsag/pocsag_rx.h', tree / 'core/radio/pocsag_rx.h')
 	run('git', 'apply', '--binary', PATCH_DIR / 'imet-sonde-rx.patch', cwd=tree)
 	run('git', 'apply', '--binary', PATCH_DIR / 'issue127-131-139-dmr.patch', cwd=tree)
 	run('git', 'apply', '--binary', PATCH_DIR / 'issue125-pin-migration.patch', cwd=tree)
@@ -732,6 +733,9 @@ def main():
 	# From RadioFoundry: DMR and busy channel fixes #943 and #1372, APRS #1504 (merged there after the pin), the DMR slot
 	# kept when an interrupt is lost #1898 and PTT over a digital channel on a satellite pass #1636 (open)
 	run('git', 'apply', '--binary', PATCH_DIR / 'rf-fixes-dec18.patch', cwd=tree)
+	# POCSAG: pager messages, from the same capture as AIS, kept and shown as ACARS's
+	if not args.p25_phase2:
+		run('git', 'apply', '--binary', PATCH_DIR / 'pocsag-rx.patch', cwd=tree)
 	run('python3', tree / 'tools/i18n.py', '--sync', cwd=tree)
 	# Pack the final generated UI assets, without dropping languages or visual styles.
 	run('python3', ROOT / 'tools/pack_ui_assets.py', tree, cwd=tree)

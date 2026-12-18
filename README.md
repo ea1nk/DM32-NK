@@ -23,6 +23,8 @@ line, with features of its own and only two visual styles, to make room for the 
 
 Also:
 
+- **Pager messages (POCSAG)**, such as DAPNET's, in **Tools > POCSAG**: 512, 1200 and 2400 bit/s, the last eight by their
+  text. Key 1 tunes 439.9875 MHz. Receive only. Not yet tried on the radio.
 - **Faster display:** a full screen in about 18 ms instead of 133 ms (HenriVSL's work).
 - **P1 and P2 reach the VFO**, the GPS pages and the APRS stations heard, past the last zone.
 - **APRS symbol and comment** set on the radio, in **Tools > APRS**.

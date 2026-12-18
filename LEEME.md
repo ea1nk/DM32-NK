@@ -23,6 +23,8 @@ línea de **EA1NK**, con funciones propias y solo dos estilos de pantalla, para 
 
 También:
 
+- **Mensajes de buscas (POCSAG)**, como los de DAPNET, en **Herramientas > POCSAG**: 512, 1200 y 2400 bit/s, los ocho
+  últimos por su texto. La tecla 1 sintoniza 439,9875 MHz. Solo recepción. Aún sin probar en la radio.
 - **Pantalla más rápida:** una pantalla completa en unos 18 ms en lugar de 133 ms (trabajo de HenriVSL).
 - **P1 y P2 llegan al VFO**, a las páginas GPS y a las estaciones APRS oídas, después de la última zona.
 - **Icono y comentario APRS** desde la radio, en **Herramientas > APRS**.

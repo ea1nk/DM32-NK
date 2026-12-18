@@ -30,7 +30,7 @@ else
 	exit 1
 fi
 
-for t in acars ais; do
+for t in acars ais pocsag; do
 	[ -f "experimental/$t/test_${t}_rx.c" ] || continue
 	if ! cc -O2 -Wall -Wextra -Werror -Iexperimental/data-rx "experimental/$t/test_${t}_rx.c" -lm -o "build/test_$t" 2> "$LOGS/check-$t.log" ||
 	   ! "build/test_$t" >> "$LOGS/check-$t.log" 2>&1; then
