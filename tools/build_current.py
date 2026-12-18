@@ -736,6 +736,12 @@ def main():
 	# POCSAG: pager messages, from the same capture as AIS, kept and shown as ACARS's
 	if not args.p25_phase2:
 		run('git', 'apply', '--binary', PATCH_DIR / 'pocsag-rx.patch', cwd=tree)
+	# dPMR: who calls whom, the channel code and emergency calls, from the voice frames' control channel
+	run('git', 'apply', '--binary', PATCH_DIR / 'dpmr-calls.patch', cwd=tree)
+	# M17: the text and position sent with the voice. P25 and NXDN: emergency calls. YSF: the repeater a call comes through
+	run('git', 'apply', '--binary', PATCH_DIR / 'call-details.patch', cwd=tree)
+	# NXDN and dPMR: the receive filter their standards give (root raised cosine and inverse sinc) in the soft modem
+	run('git', 'apply', '--binary', PATCH_DIR / 'rx-matched-filter.patch', cwd=tree)
 	run('python3', tree / 'tools/i18n.py', '--sync', cwd=tree)
 	# Pack the final generated UI assets, without dropping languages or visual styles.
 	run('python3', ROOT / 'tools/pack_ui_assets.py', tree, cwd=tree)

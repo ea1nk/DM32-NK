@@ -43,7 +43,7 @@ cd build/current/tests/host || exit 1
 UI="uiFlowTest uiFlowTestClassic uiFlowTestDstar uiFlowTestNoColor settingsTest gfxTest gfxTestZh st7789Test debuglinkTest"
 CORE="aprsTest utmTest rda5807mTest radioRdsTest aprsRadioTest aprsRadioMdcTest radioCoreTestMonitor radioCoreTestCw radioCoreTestMonitorCw
 	radioCoreTestCwAprs cwAudioTest hrc7000FmRxTest uiSignalToolsTest radioFeaturesTest radioFeaturesTestNoDual
-	radioCoreTest radioCoreTestYsf radioCoreTestP25 radioCoreTestP25T p25Test p25TrunkTest radioListenBandsTest
+	airSoftmodemTest nxdnEngineTest nxdnTest m17Test ysfEngineTest radioCoreTest radioCoreTestYsf radioCoreTestP25 radioCoreTestP25T p25Test p25TrunkTest radioListenBandsTest
 	radioListenBandsTestMonitor"
 if ! make -j8 $UI $CORE > "$LOGS/check-tests-build.log" 2>&1; then
 	echo "FAIL building the host tests (see $LOGS/check-tests-build.log)"

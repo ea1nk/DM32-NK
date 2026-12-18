@@ -36,10 +36,29 @@ Also:
 - **RadioFoundry's fixes** to DMR, busy channel lockout, APRS and satellites.
 - **10 KB of flash saved in calculations**, without removing features.
 
+## Checked against the standards
+
+The digital modes were compared with their published standards (ETSI, TIA, NXDN Forum, Yaesu and M17). What changed:
+
+| Mode | Change | Standard |
+|---|---|---|
+| NXDN48, NXDN96 and dPMR | **Less noise in reception.** The receiver uses the filter the standard defines, instead of a generic one. In simulation it decodes the same with a signal about 5 dB weaker in NXDN48, 4 dB in dPMR and 2 to 3 dB in NXDN96 | NXDN TS 1-A 3.5, ETSI TS 102 658 14.2 |
+| dPMR | Shows who calls, the number or group called, the channel code and emergency calls, and keeps the call in Recent | ETSI TS 102 658 5.2, 6.1.5 and annex A |
+| M17 | Shows the text and the position sent with the voice | M17 specification 3.2 |
+| P25 and NXDN | Emergency calls are shown. In P25, calls with manufacturer code 01, which is also the standard one, are no longer ignored | TIA-102.AABF-A, NXDN TS 1-A 6.4 |
+| YSF | Shows the repeater or hotspot a call comes through and, in DN, the caller's distance or position | Yaesu's specification; the position, from [RadioFoundry's notes](https://radiofoundry.org/docs/spec/ysf-app) |
+
+Already as the standards say: the deviation of every mode checked, P25's receive filter and how P25 handles damaged voice.
+
+Still different: the radio's chip transmits P25, NXDN and M17 with its own pulse shape, which is close to the standard's but not
+the same.
+
+These changes are tested with generated signals, **not yet on the air**.
+
 ## What was removed to free space
 
 The radio's flash was **99.6 %** full and nothing more would fit. Options about looks were removed. It is now at
-**94.9 %**, with about **45 KB free** for new features:
+**95.6 %**, with about **39 KB free** for new features:
 
 | Removed | What takes its place |
 |---|---|
@@ -62,7 +81,7 @@ Do you prefer every style? They are in the [`todos-los-temas`](../../tree/todos-
 | YSF | V/D-1, DN and VW, with WIRES-X |
 | M17 | Voice with Codec 2. Experimental |
 | D-STAR | DV in the VFO and in memories. Experimental |
-| dPMR | Receive only. Experimental |
+| dPMR | Mode 1 voice, receive only. Experimental |
 | FM, AM and broadcast FM | AM and broadcast FM are receive only |
 
 ## Install

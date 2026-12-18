@@ -37,10 +37,31 @@ También:
 - **Arreglos de RadioFoundry** en DMR, canal ocupado, APRS y satélites.
 - **10 KB de flash ahorrados en cálculos**, sin quitar funciones.
 
+## Revisado con las normas
+
+Los modos digitales se han comparado con sus normas publicadas (ETSI, TIA, NXDN Forum, Yaesu y M17). Esto es lo que ha
+cambiado:
+
+| Modo | Cambio | Norma |
+|---|---|---|
+| NXDN48, NXDN96 y dPMR | **Menos ruido en recepción.** El receptor usa el filtro que define la norma en lugar de uno genérico. En simulación decodifica igual con una señal unos 5 dB más débil en NXDN48, 4 dB en dPMR y de 2 a 3 dB en NXDN96 | NXDN TS 1-A 3.5, ETSI TS 102 658 14.2 |
+| dPMR | Muestra quién llama, el número o grupo al que llama, el código de canal y las emergencias, y guarda la llamada en Recientes | ETSI TS 102 658 5.2, 6.1.5 y anexo A |
+| M17 | Muestra el texto y la posición que van con la voz | Especificación M17 3.2 |
+| P25 y NXDN | Se avisa de las llamadas de emergencia. En P25 ya no se ignoran las llamadas con código de fabricante 01, que también es el estándar | TIA-102.AABF-A, NXDN TS 1-A 6.4 |
+| YSF | Muestra el repetidor o hotspot por el que llega la llamada y, en DN, la distancia o la posición de quien llama | Especificación de Yaesu; la posición, de las [notas de RadioFoundry](https://radiofoundry.org/docs/spec/ysf-app) |
+
+Ya cumplían la norma: la desviación de todos los modos revisados, el filtro de recepción de P25 y su tratamiento de la voz
+dañada.
+
+Sigue siendo distinto: el chip de la radio transmite P25, NXDN y M17 con su propia forma de pulso, parecida a la de la norma
+pero no igual.
+
+Estos cambios están probados con señales generadas, **todavía no en el aire**.
+
 ## Qué se ha quitado para ganar espacio
 
 La memoria flash de la radio estaba al **99,6 %** y no cabía nada más. Se han retirado opciones de aspecto, y ahora está al
-**94,9 %**, con unos **45 KB libres** para funciones nuevas:
+**95,6 %**, con unos **39 KB libres** para funciones nuevas:
 
 | Retirado | Qué queda en su lugar |
 |---|---|
@@ -63,7 +84,7 @@ canales y los demás ajustes no cambian.
 | YSF | V/D-1, DN y VW, con WIRES-X |
 | M17 | Voz con Codec 2. Experimental |
 | D-STAR | DV en el VFO y en memorias. Experimental |
-| dPMR | Solo recepción. Experimental |
+| dPMR | Voz en Modo 1, solo recepción. Experimental |
 | FM, AM y FM comercial | AM y FM comercial, solo recepción |
 
 ## Instalar
