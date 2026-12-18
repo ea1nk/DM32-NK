@@ -742,6 +742,8 @@ def main():
 	run('git', 'apply', '--binary', PATCH_DIR / 'call-details.patch', cwd=tree)
 	# NXDN and dPMR: the receive filter their standards give (root raised cosine and inverse sinc) in the soft modem
 	run('git', 'apply', '--binary', PATCH_DIR / 'rx-matched-filter.patch', cwd=tree)
+	# AUTO: the home screen shows the call it holds as that mode's own does; M17's last text stays after the call
+	run('git', 'apply', '--binary', PATCH_DIR / 'auto-live-call.patch', cwd=tree)
 	run('python3', tree / 'tools/i18n.py', '--sync', cwd=tree)
 	# Pack the final generated UI assets, without dropping languages or visual styles.
 	run('python3', ROOT / 'tools/pack_ui_assets.py', tree, cwd=tree)

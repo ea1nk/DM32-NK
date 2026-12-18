@@ -1,0 +1,267 @@
+diff --git a/core/radio/radio_m17.c b/core/radio/radio_m17.c
+index 77034152..1fd8dbf3 100644
+--- a/core/radio/radio_m17.c
++++ b/core/radio/radio_m17.c
+@@ -55,6 +55,7 @@ static bool capture_retried;
+ static m17_meta_t meta;			// the last call's
+ static volatile uint8_t meta_seq;	// odd while the radio task writes it
+ static uint8_t meta_serial;
++static uint32_t meta_calls;		// the engine's calls when meta was last cleared
+ 
+ bool radio_m17_meta(m17_meta_t *out)
+ {
+@@ -145,10 +146,8 @@ bool radio_m17_begin(const channel_t *ch, uint16_t number)
+ 		return false;
+ 	}
+ 	eng = (m17_engine_t *)(void *)mem;
+-	meta_serial = 0;	// as the engine's, which has no call yet
+-	meta_seq++;
+-	memset(&meta, 0, sizeof(meta));
+-	meta_seq++;
++	meta_serial = 0;	// as the engine's, which has no call yet: the last call's text stays until there is one
++	meta_calls = 0;
+ 	void *top = NULL;
+ 	m17_voice_runner_t run = NULL;
+ #ifdef HAL_VOCODER_WINDOW
+@@ -228,6 +227,12 @@ bool radio_m17_poll(radio_m17_view_t *v)
+ 		n.tx = ev.tx;
+ 		n.can = (uint8_t)M17_TYPE_CAN(ev.rx.type);
+ 		n.meta_serial = ev.meta_serial;
++		if (ev.rx_calls != meta_calls) {	// another call: the last one's text goes, whatever this one sends
++			meta_calls = ev.rx_calls;
++			meta_seq++;
++			memset(&meta, 0, sizeof(meta));
++			meta_seq++;
++		}
+ 		if (ev.meta_serial != meta_serial) {
+ 			meta_serial = ev.meta_serial;
+ 			meta_seq++;
+@@ -235,8 +240,9 @@ bool radio_m17_poll(radio_m17_view_t *v)
+ 			meta_seq++;
+ 		}
+ 		n.tx_can = eng->cfg.tx_can;
+-		strcpy(n.src, ev.rx.src);
+-		strcpy(n.dst, ev.rx.dst);
++		// (before the first call since the engine started: the last one heard)
++		strcpy(n.src, ev.rx_calls ? ev.rx.src : v->src);
++		strcpy(n.dst, ev.rx_calls ? ev.rx.dst : v->dst);
+ 		m17_addr_decode(eng->cfg.dst, n.talk);
+ 	}
+ 	n.fit = (uint16_t)radio_m17_fit();
+diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
+index ca49d39c..a55c175a 100644
+--- a/core/ui/ui_app.c
++++ b/core/ui/ui_app.c
+@@ -1694,7 +1694,10 @@ bool ui_home_key(const input_event_t *ev)
+ 
+ void ui_home_draw(void)
+ {
++	ui_auto_live_t live;
++	ui_auto_live_begin(view, &live);
+ 	ui_draw_home(view, &ui_st);
++	ui_auto_live_end(view, &live);
+ }
+ 
+ // --- Quick settings (information-architecture.md 5) ---
+@@ -3785,7 +3788,10 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
+ 	zone_queued = queued;
+ #endif
+ #if CONFIG_UI_KAWAII
++	ui_auto_live_t live;
++	ui_auto_live_begin(v, &live);
+ 	ui_classic_recent_update(v, now);
++	ui_auto_live_end(v, &live);
+ #endif
+ #if CONFIG_YSF && !CONFIG_RECENT_ALL_MODES
+ 	ui_ysf_recent_update(v, now);
+diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
+index 12bf9375..c901dcf8 100644
+--- a/core/ui/ui_screens.c
++++ b/core/ui/ui_screens.c
+@@ -5186,10 +5186,12 @@ static bool classic_air_portrait(const radio_view_t *v, const ui_state_t *s)
+                 if (v->ch.mode == RADIO_MODE_DMR) { sb_str(&b, "ID "); sb_u32(&b, v->dmr.last.src, 1); sb_chr(&b, ' '); }
+ #endif
+                 sb_age(&b, age); y = call_line(sm, y, buf, ui_col.dim);
++#if CONFIG_M17
+                 if (v->ch.mode == RADIO_MODE_M17 && strncmp(last, v->m17.src, M17_CALLSIGN_LEN + 1) == 0) {
+                     classic_extra_y = (int16_t)y;
+                     classic_extra_pan = pan;
+                 }
++#endif
+             }
+         }
+     }
+@@ -5202,6 +5204,64 @@ void ui_classic_recent_update(const radio_view_t *v, uint32_t now) { (void)v; (v
+ void ui_classic_recent_reset(void) {}
+ #endif
+ 
++void ui_auto_live_begin(const radio_view_t *v, ui_auto_live_t *keep)
++{
++	keep->on = false;
++#if CONFIG_MONITOR_SCAN && CONFIG_UI_KAWAII
++	const radio_monitor_view_t *m = &v->monitor_scan;
++	uint8_t mode, kind = CODEPLUG_KIND_NONE;
++	bool rx = false;
++
++	if (!m->auto_digital || m->state != MC_HELD || m->control || !factory_ui_enabled())
++		return;
++	switch (m->mode) {
++#if CONFIG_P25
++	case MC_P25: mode = RADIO_MODE_P25; rx = (v->p25.flags & RADIO_P25_RX) != 0; break;
++#endif
++#if CONFIG_NXDN
++	case MC_DPMR: kind = CODEPLUG_KIND_DPMR; __attribute__((fallthrough));
++	case MC_NXDN48:
++	case MC_NXDN96: mode = RADIO_MODE_NXDN; rx = (v->nxdn.flags & RADIO_NXDN_RX) != 0; break;
++#endif
++#if CONFIG_YSF
++	case MC_YSF: mode = RADIO_MODE_YSF; rx = (v->ysf.flags & RADIO_YSF_RX) != 0; break;
++#endif
++#if CONFIG_M17
++	case MC_M17: mode = RADIO_MODE_M17; rx = (v->m17.flags & RADIO_M17_RX) != 0; break;
++#endif
++#if CONFIG_DSTAR
++	case MC_DSTAR: mode = RADIO_MODE_DSTAR; rx = v->dstar.rx; break;
++#endif
++	default: return;
++	}
++	radio_view_t *w = (radio_view_t *)v;	// the UI task's own copy (ui.c), taken anew at each change
++	*keep = (ui_auto_live_t){ .on = true, .mode = v->ch.mode, .kind = v->ch.kind, .scan = m->state, .state = v->state };
++	w->ch.mode = mode;
++	w->ch.kind = kind;
++	w->monitor_scan.state = MC_OFF;
++	if (rx)
++		w->state = RS_RX;
++#else
++	(void)v;
++#endif
++}
++
++void ui_auto_live_end(const radio_view_t *v, const ui_auto_live_t *keep)
++{
++#if CONFIG_MONITOR_SCAN
++	if (!keep->on)
++		return;
++	radio_view_t *w = (radio_view_t *)v;
++	w->ch.mode = keep->mode;
++	w->ch.kind = keep->kind;
++	w->monitor_scan.state = keep->scan;
++	w->state = keep->state;
++#else
++	(void)v;
++	(void)keep;
++#endif
++}
++
+ static void draw_home(const radio_view_t *v, const ui_state_t *s)
+ {
+ #if CONFIG_DUAL_WATCH
+diff --git a/core/ui/ui_screens.h b/core/ui/ui_screens.h
+index f8bb5d9d..387563b4 100644
+--- a/core/ui/ui_screens.h
++++ b/core/ui/ui_screens.h
+@@ -312,6 +312,15 @@ void ui_factory_scroll_begin(void);
+ void ui_draw_home(const radio_view_t *v, const ui_state_t *s);
+ void ui_classic_recent_reset(void);
+ void ui_classic_recent_update(const radio_view_t *v, uint32_t now);
++// AUTO holding a voice call of P25, NXDN, dPMR, YSF, M17 or D-STAR: the UI's view becomes, until ui_auto_live_end, that
++// mode's own, so the call is drawn and remembered as on one of its channels. Only in the styles with call panels
++typedef struct {
++	bool on;
++	uint8_t mode, kind, scan;
++	radio_state_t state;
++} ui_auto_live_t;
++void ui_auto_live_begin(const radio_view_t *v, ui_auto_live_t *keep);
++void ui_auto_live_end(const radio_view_t *v, const ui_auto_live_t *keep);
+ #if CONFIG_YSF && !CONFIG_RECENT_ALL_MODES	// (with it, YSF calls are in Recent, ui_app.c)
+ typedef struct {
+ 	uint32_t ms;
+diff --git a/tests/host/Makefile b/tests/host/Makefile
+index e0b44810..e6b5b4b9 100644
+--- a/tests/host/Makefile
++++ b/tests/host/Makefile
+@@ -916,7 +916,7 @@ run-utm: utmTest
+ # Explicit target: built after the optional radio API patches are loaded, without RF hardware.
+ uiSignalToolsTest: UIFLAGS += -DCONFIG_DTMF_MEMORY=1
+ uiSignalToolsTest: uiSignalToolsTest.c $(UIDEPS)
+-	$(CC) $(UIFLAGS) -DCONFIG_MONITOR_SCAN=1 -DCONFIG_CW=1 -DCONFIG_P25=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 \
++	$(CC) $(UIFLAGS) -DCONFIG_UI_KAWAII=1 -DCONFIG_FONT_AA=1 -DCONFIG_FONT_BIG=1 -DCONFIG_MONITOR_SCAN=1 -DCONFIG_CW=1 -DCONFIG_P25=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 \
+ 		-o $@ uiSignalToolsTest.c $(UIAPP) -lz -lm
+ 
+ TESTS += uiFlowTestReplay
+@@ -956,7 +956,7 @@ check-bubble-ui: uiFlowTestBubble uiFlowTestBubbleCompact
+ # uiSim with the visual styles (Factory Classic, Classic Refined, Cards: the script token style:N picks one), for
+ # screenshots at the DM-32UV's geometry: ./uiSimClassic --geom 240x320i10x5 --scale 2 --script "style:4" --out x.png
+ uiSimClassic: uiSim.c $(UIDEPS) $(CORE)/ui/factory_hub_art.inc
+-	$(CC) $(UIFLAGS) -DCONFIG_UI_KAWAII=1 -DCONFIG_FONT_AA=1 -DCONFIG_FONT_BIG=1 -DCONFIG_RSSI_GRAPH=1 -DCONFIG_M17=1 -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 -DCONFIG_HOTSPOT_M17=1 $(CLASSIC_DSTAR_FLAGS) -o $@ uiSim.c $(UIAPP) $(CLASSIC_DSTAR) $(if $(CLASSIC_DSTAR),$(CORE)/aprs/aprs_fmt.c,) -lz -lm
++	$(CC) $(UIFLAGS) -DCONFIG_MONITOR_SCAN=1 -DCONFIG_UI_KAWAII=1 -DCONFIG_FONT_AA=1 -DCONFIG_FONT_BIG=1 -DCONFIG_RSSI_GRAPH=1 -DCONFIG_M17=1 -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 -DCONFIG_HOTSPOT_M17=1 $(CLASSIC_DSTAR_FLAGS) -o $@ uiSim.c $(UIAPP) $(CLASSIC_DSTAR) $(if $(CLASSIC_DSTAR),$(CORE)/aprs/aprs_fmt.c,) -lz -lm
+ 
+ uiFlowTest: uiFlowTest.c $(UIDEPS)
+ 	$(CC) $(UIFLAGS) -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 -o $@ uiFlowTest.c $(UIAPP) -lz -lm
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index 7b178cd6..10800366 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -4459,6 +4459,19 @@ static bool run_token(char *t, char *err, size_t len)
+ 		return true;
+ 	}
+ #endif
++#if CONFIG_MONITOR_SCAN
++	if (strcmp(t, "autoheld") == 0 && arg != NULL) {	// after a call's token: AUTO holds it, as MC_* number arg
++		view.ch.mode = RADIO_MODE_AUTO;
++		view.ch.kind = CODEPLUG_KIND_NONE;
++		view.monitor_scan.auto_digital = true;
++		view.monitor_scan.state = MC_HELD;
++		view.monitor_scan.mode = (uint8_t)atoi(arg);
++		view.state = RS_IDLE;
++		changed();
++		advance(100);
++		return true;
++	}
++#endif
+ #if CONFIG_NXDN
+ 	if (strcmp(t, "dpmrrx") == 0) {	// a dPMR channel; dpmrrx:<src>,<dst or 1234**>,<channel code>[,e]: a call on it
+ 		unsigned src = 0, ran = 0;
+diff --git a/tests/host/uiSignalToolsTest.c b/tests/host/uiSignalToolsTest.c
+index c2cf2961..c50cbe2c 100644
+--- a/tests/host/uiSignalToolsTest.c
++++ b/tests/host/uiSignalToolsTest.c
+@@ -531,6 +531,30 @@ static void home_auto_memory_test(const sim_geom_t *screen)
+ 	CHECK(run("wait:100 expect:screen=home expect:shows=P25T expect:hides=AUTO"));
+ }
+ 
++// AUTO holding a dPMR call: the caller and who is called, as on a dPMR channel; the view is AUTO's again after the drawing
++static void home_auto_call_test(void)
++{
++#if CONFIG_NXDN && CONFIG_UI_KAWAII
++	sim_reset(sim_geom_find("240x320i10x5"), SIM_MAP_K);
++	CHECK(run("nxdn wait:100"));
++	ui_apply_setting(UI_SET_CLASSIC_STYLE, UI_STYLE_REFINED);
++	radio_view_t *v = (radio_view_t *)sim_view();
++	v->ch.kind = CODEPLUG_KIND_NONE;
++	v->ch.mode = RADIO_MODE_AUTO;
++	v->monitor_scan.auto_digital = true;
++	v->monitor_scan.state = MC_HELD;
++	v->monitor_scan.mode = MC_DPMR;
++	v->nxdn.dpmr = true;
++	v->nxdn.flags = RADIO_NXDN_ON | RADIO_NXDN_RX | RADIO_NXDN_PLAYED | RADIO_NXDN_UNIT;
++	v->nxdn.src = 2141234;
++	v->nxdn.dst = 1234567;
++	v->nxdn.ran = 38;
++	sim_view_changed();
++	CHECK(run("wait:200 expect:screen=home expect:shows=2141234 expect:shows=1234567 expect:shows=CC_38 expect:shows=dPMR"));
++	CHECK(v->ch.mode == RADIO_MODE_AUTO && v->monitor_scan.state == MC_HELD && v->state == RS_IDLE);
++#endif
++}
++
+ int main(void)
+ {
+ 	const sim_geom_t *screen = sim_geom_find("160x128");
+@@ -543,6 +567,7 @@ int main(void)
+ 	acars_test(screen);
+ 	ais_test(screen);
+ 	pocsag_test(screen);
++	home_auto_call_test();
+ 	frequency_copy_test(screen);
+ 	monitor_rx_bands_test(screen);
+ 	monitor_analog_test(screen);

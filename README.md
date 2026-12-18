@@ -27,6 +27,7 @@ Also:
 - **Faster display:** a full screen in about 18 ms instead of 133 ms (HenriVSL's work).
 - **P1 and P2 reach the VFO**, the GPS pages and the APRS stations heard, past the last zone.
 - **APRS symbol and comment** set on the radio, in **Tools > APRS**.
+- **AUTO shows the call it receives**: who calls, whom, and the rest of the mode's data, also in dPMR.
 - **AUTO fixed:** beeps, alerts and volume work while it listens, and it resumes by itself after a change of frequency.
 - **P25 trunking:** a call without voice ends properly and keeps the hold on the talkgroup.
 - **Monitor** in Frequency Scan.
@@ -54,7 +55,8 @@ Still different: the radio's chip transmits P25, NXDN and M17 with its own pulse
 the same.
 
 The NXDN48 filter was measured on the radio, with the same noisy test signal before and after: from 1344 to 1856 voice frames
-received, of about 2400. The other changes are tested with generated signals on a computer, **not yet on the air**.
+received, of about 2400. NXDN96, M17 (text and position), dPMR and the NXDN emergency are tested on the radio with generated
+signals. P25's and YSF's changes are tested only on a computer. **None yet with another maker's radio.**
 
 ## What was removed to free space
 

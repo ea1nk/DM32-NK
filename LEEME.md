@@ -27,6 +27,7 @@ También:
 - **Pantalla más rápida:** una pantalla completa en unos 18 ms en lugar de 133 ms (trabajo de HenriVSL).
 - **P1 y P2 llegan al VFO**, a las páginas GPS y a las estaciones APRS oídas, después de la última zona.
 - **Icono y comentario APRS** desde la radio, en **Herramientas > APRS**.
+- **AUTO muestra la llamada que recibe**: quién llama, a quién y los demás datos del modo, también en dPMR.
 - **AUTO corregido:** pitidos, avisos y volumen funcionan mientras escucha, y vuelve solo al cambiar de frecuencia.
 - **P25 troncal:** una llamada sin voz termina bien y conserva la espera en el grupo.
 - **Monitor** en el escaneo de frecuencias.
@@ -57,7 +58,8 @@ Sigue siendo distinto: el chip de la radio transmite P25, NXDN y M17 con su prop
 pero no igual.
 
 El filtro de NXDN48 se ha medido en la radio, con la misma señal de prueba con ruido antes y después: de 1344 a 1856 tramas de
-voz recibidas, de unas 2400. Los demás cambios están probados con señales generadas en el ordenador, **todavía no en el aire**.
+voz recibidas, de unas 2400. NXDN96, M17 (texto y posición), dPMR y la emergencia de NXDN están probados en la radio con señales
+generadas. Los cambios de P25 y YSF, solo en el ordenador. **Ninguno todavía con un equipo de otra marca.**
 
 ## Qué se ha quitado para ganar espacio
 
