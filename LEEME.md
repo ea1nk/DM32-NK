@@ -56,7 +56,8 @@ dañada.
 Sigue siendo distinto: el chip de la radio transmite P25, NXDN y M17 con su propia forma de pulso, parecida a la de la norma
 pero no igual.
 
-Estos cambios están probados con señales generadas, **todavía no en el aire**.
+El filtro de NXDN48 se ha medido en la radio, con la misma señal de prueba con ruido antes y después: de 1344 a 1856 tramas de
+voz recibidas, de unas 2400. Los demás cambios están probados con señales generadas en el ordenador, **todavía no en el aire**.
 
 ## Qué se ha quitado para ganar espacio
 

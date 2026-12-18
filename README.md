@@ -53,7 +53,8 @@ Already as the standards say: the deviation of every mode checked, P25's receive
 Still different: the radio's chip transmits P25, NXDN and M17 with its own pulse shape, which is close to the standard's but not
 the same.
 
-These changes are tested with generated signals, **not yet on the air**.
+The NXDN48 filter was measured on the radio, with the same noisy test signal before and after: from 1344 to 1856 voice frames
+received, of about 2400. The other changes are tested with generated signals on a computer, **not yet on the air**.
 
 ## What was removed to free space
 
