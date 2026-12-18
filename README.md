@@ -38,7 +38,7 @@ La memoria flash de la radio estaba al **99,6 %** y no cabía nada más. Se han 
 |---|---|
 | Los diez estilos de **burbujas**, Rosa, RadioFoundry, Centrado, Clásico de fábrica y Clásico centrado | **Clásico refinado** y **Tarjetas** |
 | La **foto** de las pantallas de arranque y de PC Loader | La pantalla de RadioFoundry, con tus dos líneas de texto |
-| La opción **Nombre de canal grande**, que solo servía en el estilo Rosa | – |
+| La opción **Nombre de canal XL**, que solo servía en el estilo Rosa | – |
 
 No se ha quitado ningún modo, banda ni herramienta. Si vienes de un estilo retirado, la radio pasa a Clásico refinado; los
 canales y los demás ajustes no cambian.
