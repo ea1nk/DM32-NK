@@ -14,17 +14,16 @@ line, with features of its own and only two visual styles, to make room for the 
 |---|---|
 | <img src="docs/capturas/ais.png" width="200" alt="List of ships received over AIS"> | **Ships over AIS.** One row for each ship, with its name or MMSI, distance and bearing. Open one for its position, speed, destination and callsign. It listens on 161.975 and 162.025 MHz, one or both in turn.<br><br>**Tools > AIS** · [How to use it](docs/ais.md) · Tested with a test signal, not yet with real ships. |
 | <img src="docs/capturas/acars.png" width="200" alt="List of ACARS messages"> | **Aircraft messages over ACARS.** The last eight, with the aircraft, flight and type, and each one whole when opened. Keys 1 to 4 tune the frequencies used in Europe.<br><br>**Tools > ACARS** · Tested with real aircraft. Some messages are lost when the signal is weak. |
+| <img src="docs/capturas/pocsag.png" width="200" alt="List of pager messages received"><br><img src="docs/capturas/pocsag-mensaje.png" width="200" alt="A pager message opened"> | **Pager messages (POCSAG)**, such as DAPNET's, at 512, 1200 and 2400 bit/s. The last eight by their text; each one opens whole, with its number, function and speed. Lost characters show as "?". Key 1 tunes 439.9875 MHz. Receive only.<br><br>**Tools > POCSAG** · Tested with a test signal, not yet with real pager transmitters. |
 | <img src="docs/capturas/fm-radio3.png" width="200" alt="Radio 3 with its name, level, program type and text"> | **Broadcast FM with full RDS.** The station's name in large type, the signal level, the program type and RadioText with accented letters. Damaged data no longer clears the screen.<br><br>Tested with real stations. |
 | <img src="docs/capturas/fm-af.png" width="200" alt="The radio has moved to 88.500 MHz by itself"> | **Follows the station (AF).** When the signal fades, the radio moves by itself to another frequency of the same program.<br><br>**Settings > Talk & listen > Follow station (AF)** · Off by default. Tested on the bench, not yet on the move. |
 | <img src="docs/capturas/fm-trafico.png" width="200" alt="Traffic news on the screen"> | **Traffic news and alarms.** The radio shows when traffic news is on. If another station of the group has it, the radio goes there and comes back afterwards (TA, EON and the PTY 31 alarm).<br><br>**Settings > Talk & listen > RDS alerts** |
 | <img src="docs/capturas/menu.png" width="200" alt="Main menu as a grid"> | **Classic Refined and Cards.** Two styles drawn on panels: the mode in its color, green while receiving and red while transmitting. Classic Refined shows the main menu as a grid.<br><br>**Settings > Display > Visual style** · [More captures (in Spanish)](docs/estilos/README.md) |
 
-*Captures taken from a DM-32UV. The ACARS, AIS, AF and traffic ones use test signals and invented data.*
+*Captures taken from a DM-32UV. The ACARS, AIS, POCSAG, AF and traffic ones use test signals and invented data.*
 
 Also:
 
-- **Pager messages (POCSAG)**, such as DAPNET's, in **Tools > POCSAG**: 512, 1200 and 2400 bit/s, the last eight by their
-  text. Key 1 tunes 439.9875 MHz. Receive only. Not yet tried on the radio.
 - **Faster display:** a full screen in about 18 ms instead of 133 ms (HenriVSL's work).
 - **P1 and P2 reach the VFO**, the GPS pages and the APRS stations heard, past the last zone.
 - **APRS symbol and comment** set on the radio, in **Tools > APRS**.

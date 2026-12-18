@@ -14,17 +14,16 @@ línea de **EA1NK**, con funciones propias y solo dos estilos de pantalla, para 
 |---|---|
 | <img src="docs/capturas/ais.png" width="200" alt="Lista de barcos recibidos por AIS"> | **Barcos por AIS.** Una línea por barco, con nombre o MMSI, distancia y rumbo. Al abrirlo, su posición, velocidad, destino e indicativo. Escucha 161,975 y 162,025 MHz, uno o los dos por turnos.<br><br>**Herramientas > AIS** · [Cómo se usa](docs/ais.md) · Probado con señal de prueba; faltan barcos reales. |
 | <img src="docs/capturas/acars.png" width="200" alt="Lista de mensajes ACARS"> | **Mensajes de aviones por ACARS.** Los ocho últimos, con matrícula, vuelo y tipo, y cada uno entero al abrirlo. Las teclas 1 a 4 sintonizan las frecuencias de uso en Europa.<br><br>**Herramientas > ACARS** · Probado con aviones reales. Con señales flojas se pierden mensajes. |
+| <img src="docs/capturas/pocsag.png" width="200" alt="Lista de mensajes de buscas recibidos"><br><img src="docs/capturas/pocsag-mensaje.png" width="200" alt="Un mensaje de busca abierto"> | **Mensajes de buscas (POCSAG)**, como los de DAPNET, a 512, 1200 y 2400 bit/s. Los ocho últimos por su texto; cada uno se abre entero, con su número, función y velocidad. Los caracteres perdidos salen como «?». La tecla 1 sintoniza 439,9875 MHz. Solo recepción.<br><br>**Herramientas > POCSAG** · Probado con señal de prueba; faltan transmisores reales. |
 | <img src="docs/capturas/fm-radio3.png" width="200" alt="Radio 3 con nombre, nivel, tipo de programa y texto"> | **FM comercial con RDS completo.** Nombre de la emisora en grande, nivel de señal, tipo de programa y RadioText con acentos y ñ. Los datos dañados ya no borran la pantalla.<br><br>Probado con emisoras reales. |
 | <img src="docs/capturas/fm-af.png" width="200" alt="La radio ha pasado sola a 88.500 MHz"> | **Sigue la emisora (AF).** Si la señal se debilita, la radio pasa sola a otra frecuencia del mismo programa.<br><br>**Ajustes > Hablar y escuchar > Seguir emisora (AF)** · Viene apagado. Probado en banco; falta probarlo en movimiento. |
 | <img src="docs/capturas/fm-trafico.png" width="200" alt="Aviso de tráfico en pantalla"> | **Avisos de tráfico y alarmas.** Cuando hay un aviso de tráfico, la radio lo muestra, y si lo da otra emisora del grupo, cambia a ella y vuelve después (TA, EON y alarma PTY 31).<br><br>**Ajustes > Hablar y escuchar > Avisos RDS** |
 | <img src="docs/capturas/menu.png" width="200" alt="Menú principal en cuadrícula"> | **Clásico refinado y Tarjetas.** Dos estilos sobre paneles: el modo en su color, verde al recibir y rojo al transmitir. Clásico refinado lleva el menú en cuadrícula.<br><br>**Ajustes > Pantalla > Estilo visual** · [Más capturas](docs/estilos/README.md) |
 
-*Capturas tomadas de un DM-32UV. Las de ACARS, AIS, AF y tráfico son con señales de prueba y datos inventados.*
+*Capturas tomadas de un DM-32UV. Las de ACARS, AIS, POCSAG, AF y tráfico son con señales de prueba y datos inventados.*
 
 También:
 
-- **Mensajes de buscas (POCSAG)**, como los de DAPNET, en **Herramientas > POCSAG**: 512, 1200 y 2400 bit/s, los ocho
-  últimos por su texto. La tecla 1 sintoniza 439,9875 MHz. Solo recepción. Aún sin probar en la radio.
 - **Pantalla más rápida:** una pantalla completa en unos 18 ms en lugar de 133 ms (trabajo de HenriVSL).
 - **P1 y P2 llegan al VFO**, a las páginas GPS y a las estaciones APRS oídas, después de la última zona.
 - **Icono y comentario APRS** desde la radio, en **Herramientas > APRS**.
