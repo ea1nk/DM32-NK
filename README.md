@@ -27,11 +27,23 @@ También:
 - **AUTO corregido:** pitidos, avisos y volumen funcionan mientras escucha, y vuelve solo al cambiar de frecuencia.
 - **P25 troncal:** una llamada sin voz termina bien y conserva la espera en el grupo.
 - **Monitor** en el escaneo de frecuencias.
-- **Espacio para crecer:** unos 45 KB de flash libres. Salen de los estilos retirados y de 10 KB ahorrados en cálculos,
-  sin quitar funciones.
+- **10 KB de flash ahorrados en cálculos**, sin quitar funciones.
 
-¿Prefieres todos los estilos? Están en la rama [`todos-los-temas`](../../tree/todos-los-temas), o compila con
-`CONFIG_UI_STYLES_ALL=y`.
+## Qué se ha quitado para ganar espacio
+
+La memoria flash de la radio estaba al **99,6 %** y no cabía nada más. Se han retirado opciones de aspecto, y ahora está al
+**94,9 %**, con unos **45 KB libres** para funciones nuevas:
+
+| Retirado | Qué queda en su lugar |
+|---|---|
+| Los diez estilos de **burbujas**, Rosa, RadioFoundry, Centrado, Clásico de fábrica y Clásico centrado | **Clásico refinado** y **Tarjetas** |
+| La **foto** de las pantallas de arranque y de PC Loader | La pantalla de RadioFoundry, con tus dos líneas de texto |
+| La opción **Nombre de canal grande**, que solo servía en el estilo Rosa | – |
+
+No se ha quitado ningún modo, banda ni herramienta. Si vienes de un estilo retirado, la radio pasa a Clásico refinado; los
+canales y los demás ajustes no cambian.
+
+¿Prefieres todos los estilos? Están en la rama [`todos-los-temas`](../../tree/todos-los-temas).
 
 ## Modos
 
@@ -104,9 +116,11 @@ adds:
 - **ACARS**: aircraft messages, tested with real aircraft.
 - **Broadcast FM with full RDS**: a screen with the station's name, level, program type and text; following a weak station to
   its other frequencies (AF); traffic news, EON and the PTY 31 alarm.
-- **Two visual styles**, Classic Refined and Cards. The others are in the
-  [`todos-los-temas`](../../tree/todos-los-temas) branch.
-- A faster display, P1 / P2 to the VFO, the APRS symbol and comment on the radio, and about 45 KB of free flash.
+- A faster display, P1 / P2 to the VFO, and the APRS symbol and comment on the radio.
+
+**Removed to free flash:** every visual style but Classic Refined and Cards, and the photo on the start and PC Loader screens.
+Flash went from 99.6 % to 94.9 % full, with about 45 KB free. No mode, band or tool was removed. The branch
+[`todos-los-temas`](../../tree/todos-los-temas) has every style.
 
 Build it with `sh tools/fork/package.sh` and install it with the
 [web flasher](https://donttellmeimcute.github.io/dm32-web-cps-flasher/), option *Use my own firmware build*. It takes the AMBE
