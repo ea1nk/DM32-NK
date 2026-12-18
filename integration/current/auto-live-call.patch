@@ -1,16 +1,49 @@
+diff --git a/core/m17/m17_engine.c b/core/m17/m17_engine.c
+index b1dd51e4..fc1ac27d 100644
+--- a/core/m17/m17_engine.c
++++ b/core/m17/m17_engine.c
+@@ -87,11 +87,10 @@ static void judge(m17_engine_t *e)
+ 	view_call(e);
+ }
+ 
++// A call whose LSF is known: the last one's goes. Not at a call's first frame, which noise now and then looks like
+ static void meta_clear(m17_engine_t *e)
+ {
+ 	e->text_have = 0;
+-	if (e->meta.text[0] == '\0' && !e->meta.position)
+-		return;
+ 	view_begin(e);
+ 	memset(&e->meta, 0, sizeof(e->meta));
+ 	e->view.meta_serial++;
+@@ -173,7 +172,6 @@ static void call_begin(m17_engine_t *e)
+ 	e->in_call = true;
+ 	e->played = false;
+ 	e->acc_mask = 0;
+-	meta_clear(e);
+ 	view_begin(e);
+ 	e->view.rx_calls++;
+ 	view_end(e);
+@@ -213,6 +211,7 @@ static void call_lsf(m17_engine_t *e, const uint8_t lsf[M17_LSF_BYTES], bool lat
+ 		return;
+ 	memcpy(e->lsf, lsf, M17_LSF_BYTES);
+ 	e->call.have_lsf = true;
++	meta_clear(e);
+ 	e->call.late = late;
+ 	e->call.type = l.type;
+ 	m17_addr_decode(l.src, e->call.src);
 diff --git a/core/radio/radio_m17.c b/core/radio/radio_m17.c
-index 77034152..1fd8dbf3 100644
+index 77034152..f120b9eb 100644
 --- a/core/radio/radio_m17.c
 +++ b/core/radio/radio_m17.c
 @@ -55,6 +55,7 @@ static bool capture_retried;
  static m17_meta_t meta;			// the last call's
  static volatile uint8_t meta_seq;	// odd while the radio task writes it
  static uint8_t meta_serial;
-+static uint32_t meta_calls;		// the engine's calls when meta was last cleared
++static char last_src[M17_CALLSIGN_LEN + 1], last_dst[M17_CALLSIGN_LEN + 1];	// the last call's whose LSF was read
  
  bool radio_m17_meta(m17_meta_t *out)
  {
-@@ -145,10 +146,8 @@ bool radio_m17_begin(const channel_t *ch, uint16_t number)
+@@ -145,10 +146,7 @@ bool radio_m17_begin(const channel_t *ch, uint16_t number)
  		return false;
  	}
  	eng = (m17_engine_t *)(void *)mem;
@@ -19,32 +52,24 @@ index 77034152..1fd8dbf3 100644
 -	memset(&meta, 0, sizeof(meta));
 -	meta_seq++;
 +	meta_serial = 0;	// as the engine's, which has no call yet: the last call's text stays until there is one
-+	meta_calls = 0;
  	void *top = NULL;
  	m17_voice_runner_t run = NULL;
  #ifdef HAL_VOCODER_WINDOW
-@@ -228,6 +227,12 @@ bool radio_m17_poll(radio_m17_view_t *v)
- 		n.tx = ev.tx;
- 		n.can = (uint8_t)M17_TYPE_CAN(ev.rx.type);
- 		n.meta_serial = ev.meta_serial;
-+		if (ev.rx_calls != meta_calls) {	// another call: the last one's text goes, whatever this one sends
-+			meta_calls = ev.rx_calls;
-+			meta_seq++;
-+			memset(&meta, 0, sizeof(meta));
-+			meta_seq++;
-+		}
- 		if (ev.meta_serial != meta_serial) {
- 			meta_serial = ev.meta_serial;
- 			meta_seq++;
-@@ -235,8 +240,9 @@ bool radio_m17_poll(radio_m17_view_t *v)
+@@ -235,8 +233,15 @@ bool radio_m17_poll(radio_m17_view_t *v)
  			meta_seq++;
  		}
  		n.tx_can = eng->cfg.tx_can;
 -		strcpy(n.src, ev.rx.src);
 -		strcpy(n.dst, ev.rx.dst);
-+		// (before the first call since the engine started: the last one heard)
-+		strcpy(n.src, ev.rx_calls ? ev.rx.src : v->src);
-+		strcpy(n.dst, ev.rx_calls ? ev.rx.dst : v->dst);
++		if (ev.rx.have_lsf) {
++			strcpy(last_src, ev.rx.src);
++			strcpy(last_dst, ev.rx.dst);
++		}
++		// Receiving, the call's own or nothing yet. Between calls the last one, also after noise that looked like one
++		if (ev.rx.have_lsf || !ev.rx_active) {
++			strcpy(n.src, last_src);
++			strcpy(n.dst, last_dst);
++		}
  		m17_addr_decode(eng->cfg.dst, n.talk);
  	}
  	n.fit = (uint16_t)radio_m17_fit();
@@ -198,6 +223,27 @@ index e0b44810..e6b5b4b9 100644
  
  uiFlowTest: uiFlowTest.c $(UIDEPS)
  	$(CC) $(UIFLAGS) -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 -o $@ uiFlowTest.c $(UIAPP) -lz -lm
+diff --git a/tests/host/m17Test.c b/tests/host/m17Test.c
+index f67ec576..8e2342c2 100644
+--- a/tests/host/m17Test.c
++++ b/tests/host/m17Test.c
+@@ -698,7 +698,15 @@ static void soft_modem(void)
+ 				m17_engine_meta(&rx.e, &mt);
+ 				CHECK(strcmp(mt.text, "Hola a todos, de EA1NK") == 0);
+ 				CHECK(mt.position && abs(mt.lat_e7 - 425000000) < 200 && abs(mt.lon_e7 + 82500000) < 400);
+-				CHECK(rx.e.view.meta_serial == 2);
++				CHECK(rx.e.view.meta_serial == 3);	// the call, its text, its position
++				// Noise that looks like a call's first frame: nothing is lost
++				m17_stream_frame(lsf, 0, 0, d, syms);
++				rx.e.kind = 1;	// a stream frame
++				rx.e.st.lich_ok = false;
++				m17_air_mode.rx_frame(NULL, &rx.e);
++				m17_air_mode.rx_lost(&rx.e);
++				m17_engine_meta(&rx.e, &mt);
++				CHECK(strcmp(mt.text, "Hola a todos, de EA1NK") == 0 && mt.position);
+ 			}
+ 		}
+ 	}
 diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
 index 7b178cd6..10800366 100644
 --- a/tests/host/sim/ui_sim.c
