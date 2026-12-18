@@ -60,12 +60,6 @@ the P25 trunk terminator fix (PR #318) and a test fix (PR #275).
 
 ---
 
-[![Regálame un radio en Throne](https://img.shields.io/badge/Throne-Reg%C3%A1lame%20un%20radio-ff69b4?style=for-the-badge)](https://throne.com/lyraarsgoetia) [![Apóyame en Ko-fi](https://img.shields.io/badge/Ko--fi-Ap%C3%B3yame-ff5e5b?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/lyraarsgoetia)
-
-**¿Quieres firmware para tu radio?** Regálamelo desde mi lista de deseos y lo porto: **<https://throne.com/lyraarsgoetia>** · *Want firmware for your radio? Gift it from my wishlist and I'll port it.*
-
-Unete a mi grupo de telegram <https://t.me/+fGNVb8mR-eliYmMx>
-
 Firmware abierto para el **Baofeng DM-32UV** con **DMR, P25, NXDN48, NXDN96, M17, YSF y D-STAR**.
 El VFO recibe **FM comercial** desde 87.5 MHz hasta antes de 108 MHz. Para escuchar **105.7 MHz**,
 teclea **1 0 5 7** y pulsa **OK**. Funciona con **RX past bands** desactivado. A 108 MHz comienza la recepción AM.
@@ -560,15 +554,6 @@ la herramienta restablece el commit base y elimina los archivos sin seguimiento 
 códec, sus manifiestos y `SHA256SUMS` en la misma release. Después solicita la sincronización del flasher si
 `FLASHER_TOKEN` está configurado. El workflow usa código fuente y la toolchain C-SKY.
 
-## Apoya el proyecto
-
-¿Quieres soporte para otro radio? Si me regalas uno desde mi lista de deseos, puedo hacer firmware para él:
-**<https://throne.com/lyraarsgoetia>**
-
-También puedes apoyar el desarrollo del firmware y del flasher en Ko-fi: **<https://ko-fi.com/lyraarsgoetia>**
-
-Apoyar en Ko-fi o regalar un radio es apoyar mi tiempo de desarrollo. El firmware es gratuito y libre (GPL-3.0-or-later): apoyar no compra el firmware, ni acceso anticipado, ni el códec AMBE. El AMBE no se distribuye aquí y sigue saliendo de tu propia radio.
-
 ## Créditos y licencia
 
 - **Open25-DM32** original: tylerwatt12 (KD8ZMM). Puedes apoyar su trabajo en [GitHub Sponsors](https://github.com/sponsors/tylerwatt12?metadata_project=open25-dm32) o [Ko-fi](https://ko-fi.com/kd8zmm).
@@ -623,10 +608,6 @@ three patches on top of the others, `integration/current/mdc1200-ptt-id.patch`, 
 `mdc1200-editor.patch` (firmware only for the first two; the third changes only `site/`), and off unless built with
 `CONFIG_MDC1200=y`. `tools/build_current.py` builds it in by default; `python3 tools/build_current.py --no-mdc1200` leaves it
 out. Tested on a DM-32UV against Motorola and Kenwood radios.
-
-**Support:** want firmware for another radio? Gift one from my wishlist and I can port it:
-<https://throne.com/lyraarsgoetia> · Support development on Ko-fi: <https://ko-fi.com/lyraarsgoetia>
-Donations support development time. The firmware is free (GPL-3.0-or-later): supporting does not buy the firmware, early access, or the AMBE codec, which is not distributed here and still comes from your own radio.
 
 ### PIN opcionales en la DM-32UV
 
