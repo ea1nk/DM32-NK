@@ -29,6 +29,8 @@ Also:
 - **AUTO fixed:** beeps, alerts and volume work while it listens, and it resumes by itself after a change of frequency.
 - **P25 trunking:** a call without voice ends properly and keeps the hold on the talkgroup.
 - **Monitor** in Frequency Scan.
+- **Recent on every digital mode**, with your own calls (jeffgus's work).
+- **Positions requested over DMR** shown in the format you chose: degrees, locator, UTM or MGRS (DISKONNECTD-DEV's work).
 - **10 KB of flash saved in calculations**, without removing features.
 
 ## What was removed to free space
@@ -103,7 +105,7 @@ plus the patches in `integration/current/`.
 - **[DM32-nxdn-p25](https://github.com/donttellmeimcute/DM32-nxdn-p25)**: **lyra XE1POC**. This line starts from that work: the
   digital modes on the DM-32UV, AM, extended receive, AES-256, the editor and flasher, and the decoder ACARS is based on.
 - **HenriVSL**: the fast display bus.
-- **9V1BF**, **jeffgus**, **na7q**, **Arielfoever**, **Jim Ancona (N1ADJ)** and the **M17 Project**: D-STAR, M17 and other
+- **9V1BF**, **jeffgus**, **DISKONNECTD-DEV**, **na7q**, **Arielfoever**, **Jim Ancona (N1ADJ)** and the **M17 Project**: D-STAR, M17 and other
   contributions.
 
 The project is distributed under [GPL-3.0-or-later](LICENSE) unless a file says otherwise (RadioFoundry's code is MIT). The

@@ -29,6 +29,9 @@ También:
 - **AUTO corregido:** pitidos, avisos y volumen funcionan mientras escucha, y vuelve solo al cambiar de frecuencia.
 - **P25 troncal:** una llamada sin voz termina bien y conserva la espera en el grupo.
 - **Monitor** en el escaneo de frecuencias.
+- **Recientes en todos los modos**, con tus propias llamadas (trabajo de jeffgus).
+- **La posición pedida por DMR** sale en el formato que hayas elegido: grados, locator, UTM o MGRS (trabajo de
+  DISKONNECTD-DEV).
 - **10 KB de flash ahorrados en cálculos**, sin quitar funciones.
 
 ## Qué se ha quitado para ganar espacio
@@ -103,7 +106,7 @@ más los parches de `integration/current/`.
 - **[DM32-nxdn-p25](https://github.com/donttellmeimcute/DM32-nxdn-p25)**: **lyra XE1POC**. Esta línea parte de su trabajo:
   modos digitales en el DM-32UV, AM, recepción ampliada, AES-256, editor y flasher, y el decodificador del que parte ACARS.
 - **HenriVSL**: bus rápido de la pantalla.
-- **9V1BF**, **jeffgus**, **na7q**, **Arielfoever**, **Jim Ancona (N1ADJ)** y el **M17 Project**: D-STAR, M17 y otras
+- **9V1BF**, **jeffgus**, **DISKONNECTD-DEV**, **na7q**, **Arielfoever**, **Jim Ancona (N1ADJ)** y el **M17 Project**: D-STAR, M17 y otras
   contribuciones.
 
 El proyecto se distribuye bajo [GPL-3.0-or-later](LICENSE) salvo que un archivo indique otra cosa (el código de
