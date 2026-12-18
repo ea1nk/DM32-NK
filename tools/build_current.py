@@ -719,6 +719,9 @@ def main():
 		run('git', 'apply', '--binary', PATCH_DIR / 'acars-rx.patch', cwd=tree)
 		# AIS: the ships heard on the two marine data channels, from the discriminator at 32 kHz
 		run('git', 'apply', '--binary', PATCH_DIR / 'ais-rx.patch', cwd=tree)
+	# Classic Refined and Cards alone among the visual styles, and the start screen without the photo: 42 KB of flash.
+	# CONFIG_UI_STYLES_ALL=y brings the others back
+	run('git', 'apply', '--binary', PATCH_DIR / 'styles-two.patch', cwd=tree)
 	run('python3', tree / 'tools/i18n.py', '--sync', cwd=tree)
 	# Pack the final generated UI assets, without dropping languages or visual styles.
 	run('python3', ROOT / 'tools/pack_ui_assets.py', tree, cwd=tree)

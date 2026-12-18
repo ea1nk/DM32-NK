@@ -7,7 +7,7 @@ canal sobre un panel:
 - **Etiqueta de modo:** el panel lleva arriba la zona (o VFO) y una etiqueta con el color del modo.
 - **Color según el estado:** el panel se pone **verde al recibir** y **rojo al transmitir**.
 
-Se eligen en la radio en **Settings → Display → Visual style**, junto a los estilos que ya había.
+Se eligen en la radio en **Settings → Display → Visual style**, y son los dos únicos de la compilación normal.
 
 > Las capturas salen del simulador del propio firmware con la geometría del DM-32UV: 240×320 píxeles, los 16
 > colores de su pantalla y el bisel que tapa los bordes. Ambos estilos están probados en un DM-32UV real.

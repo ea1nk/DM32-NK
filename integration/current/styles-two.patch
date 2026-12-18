@@ -1,0 +1,308 @@
+diff --git a/boards/dm32/config.mk b/boards/dm32/config.mk
+index 3ace6cd1..592c3369 100644
+--- a/boards/dm32/config.mk
++++ b/boards/dm32/config.mk
+@@ -12,6 +12,7 @@ CONFIG_DIAG ?= n
+ CONFIG_DSTAR ?= y
+ CONFIG_FONT_XL ?= y
+ CONFIG_UI_KAWAII ?= y
++CONFIG_UI_STYLES_ALL ?= n
+ CONFIG_DMR_REPLAY ?= $(CONFIG_DMR)
+ # The default image omits the single-frequency repeater to save main RAM.
+ CONFIG_SFR ?= n
+diff --git a/config/features.mk b/config/features.mk
+index e4d90191..bac543a5 100644
+--- a/config/features.mk
++++ b/config/features.mk
+@@ -198,7 +198,9 @@ CONFIG_LANG_DEFAULT_ZH ?= n
+ # screen is monochrome)
+ CONFIG_UI_COLOR ?= y
+ CONFIG_UI_KAWAII ?= n
+-CONFIG_UI_BUBBLES ?= $(CONFIG_UI_KAWAII)
++# every visual style; off: Classic Refined and Cards alone (then no Bubble styles either)
++CONFIG_UI_STYLES_ALL ?= $(CONFIG_UI_KAWAII)
++CONFIG_UI_BUBBLES ?= $(if $(filter y,$(CONFIG_UI_STYLES_ALL)),$(CONFIG_UI_KAWAII),n)
+ # Phase 2 is composed from a separate overlay and needs the space occupied by the proportional font.
+ CONFIG_UI_BUBBLE_FONT ?= $(if $(wildcard core/radio/phase2_radio.inc),n,y)
+ # the Settings menu on the radio (off: settings keep their stored values and are set with qdmr; docs/spec/ui.md)
+@@ -415,7 +417,7 @@ endif
+ 
+ # Tools > RSSI graph: a time history for the tuned receive frequency.
+ CONFIG_RSSI_GRAPH ?= n
+-FEATURES += RSSI_GRAPH UI_BUBBLES UI_BUBBLE_FONT
++FEATURES += RSSI_GRAPH UI_STYLES_ALL UI_BUBBLES UI_BUBBLE_FONT
+ FEATURES += MONITOR_SCAN CW AUTO_DIGITAL
+ CONFIG_AUTO_DIGITAL = $(CONFIG_MONITOR_SCAN)
+ 
+diff --git a/core/config.h b/core/config.h
+index 877ba230..11c55dfb 100644
+--- a/core/config.h
++++ b/core/config.h
+@@ -226,6 +226,13 @@
+ #ifndef CONFIG_UI_COLOR
+ #define CONFIG_UI_COLOR			1
+ #endif
++// Every visual style (CONFIG_UI_KAWAII); 0: Classic Refined and Cards alone
++#ifndef CONFIG_UI_STYLES_ALL
++#define CONFIG_UI_STYLES_ALL		1
++#endif
++#if CONFIG_UI_BUBBLES && !CONFIG_UI_STYLES_ALL
++#error "CONFIG_UI_BUBBLES needs CONFIG_UI_STYLES_ALL"
++#endif
+ #ifndef CONFIG_UI_BUBBLES
+ #define CONFIG_UI_BUBBLES			0
+ #endif
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index 9dd3db0d..85f61cce 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -9698,6 +9698,7 @@ static const tr_id_t n_backlight[] = { TRX(SET_VALUE_BACKLIGHT_5S_20S, "5s/20s")
+ };
+ #if CONFIG_UI_COLOR
+ #if CONFIG_UI_KAWAII
++#if CONFIG_UI_STYLES_ALL
+ static const int16_t v_style[] = { UI_STYLE_DEFAULT, UI_STYLE_RADIOFOUNDRY, UI_STYLE_CENTERED, UI_STYLE_FACTORY,
+ #if CONFIG_UI_BUBBLES
+ 	UI_STYLE_PINK, UI_STYLE_BUBBLE_TAN, UI_STYLE_BUBBLE_OLIVE, UI_STYLE_BUBBLE_NAVY, UI_STYLE_BUBBLE_DARK,
+@@ -9725,12 +9726,16 @@ static const tr_id_t n_style[] = {
+ 	TRX(SET_VALUE_STYLE_FACTORY_CENTERED, "Factory Centered"),
+ 	TRN(SET_VALUE_STYLE_REFINED, "Classic Refined"), TRN(SET_VALUE_STYLE_CARDS, "Cards"),
+ };
++#else
++static const int16_t v_style[] = { UI_STYLE_REFINED, UI_STYLE_CARDS };
++static const tr_id_t n_style[] = { TRN(SET_VALUE_STYLE_REFINED, "Classic Refined"), TRN(SET_VALUE_STYLE_CARDS, "Cards") };
++#endif
+ _Static_assert(sizeof v_style / sizeof v_style[0] == sizeof n_style / sizeof n_style[0], "visual style labels");
+ #endif
+ static const int16_t v_theme[] = { UI_THEME_DARK, UI_THEME_LIGHT, UI_THEME_HIGH_CONTRAST, UI_THEME_NIGHT,
+ 	UI_THEME_BLACK_ORANGE, UI_THEME_NIGHT_GREEN };
+ static const tr_id_t n_theme[] = {
+-#if CONFIG_UI_KAWAII
++#if CONFIG_UI_KAWAII && CONFIG_UI_STYLES_ALL
+ 	TRN(SET_VALUE_ACCENT_PINK, "Pink"),
+ #else
+ 	TRN(SET_VALUE_THEME_DARK, "Dark"),
+@@ -10084,7 +10089,9 @@ static const set_item_t s_display[] = {
+ #if CONFIG_UI_COLOR && CONFIG_UI_KAWAII
+ 	LIST(TRN(SET_LABEL_VISUAL_STYLE, "Visual style"), "classic theme pink centered home refined cards estilo tarjetas", UI_SET_CLASSIC_STYLE,
+ 		v_style, n_style),
++#if CONFIG_UI_STYLES_ALL
+ 	TOGGLE(TRN(SET_LABEL_LARGE_CHANNEL_NAME, "Large channel name"), "Home Pink frequency name", UI_SET_HOME_NAME_FIRST),
++#endif
+ #endif
+ 	LIST(TRN(SET_LABEL_STATUS_LEDS, "Status LEDs"), "light amber blink scan", UI_SET_RADIO_LED_MODE, v_led_mode, n_led_mode),
+ 	TOGGLE(TRN(SET_LABEL_HOME_ZONE, "Zone name on Home"), "display current zone name", UI_SET_HOME_ZONE),
+@@ -10561,7 +10568,7 @@ static void set_value_text(const set_item_t *s, int32_t v, char *out, size_t len
+ 		sb_str(&b, v ? TR(VALUE_ON, "On") : TR(VALUE_OFF, "Off"));
+ 		break;
+ 	case ST_LIST:
+-#if CONFIG_UI_KAWAII
++#if CONFIG_UI_KAWAII && CONFIG_UI_STYLES_ALL
+ 		if (s->id == UI_SET_THEME && v == UI_THEME_DARK) {
+ 			int32_t style = ui_svc_setting_get(UI_SET_CLASSIC_STYLE);
+ 			bool pink = style == UI_STYLE_PINK;
+diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
+index 6cc2eb6d..657dd374 100644
+--- a/core/ui/ui_screens.c
++++ b/core/ui/ui_screens.c
+@@ -72,14 +72,16 @@ static color_t sty_panel, sty_strip;
+ static bool ui_strip_fill;
+ 
+ #if CONFIG_UI_KAWAII
++#if CONFIG_UI_STYLES_ALL
+ #include "kawaii_photo.h"
++#endif
+ #define ROSE_PAPER RGB565(255, 240, 245)
+ #define ROSE_CARD RGB565(255, 250, 252)
+ #define ROSE_SOFT RGB565(255, 213, 229)
+ #define ROSE_INK RGB565(82, 36, 62)
+ #define ROSE_ACCENT RGB565(165, 41, 100)
+ 
+-static uint8_t ui_style;
++static uint8_t ui_style = UI_STYLE_DEFAULT;
+ static bool home_name_first;
+ 
+ bool ui_style_available(void)
+@@ -89,8 +91,7 @@ bool ui_style_available(void)
+ 
+ void ui_visual_style_set(uint8_t style)
+ {
+-	if (style >= UI_STYLE_COUNT)
+-		style = UI_STYLE_DEFAULT;
++	style = ui_style_built(style);
+ 	if (ui_style != style) {
+ 		ui_style = style;
+ 		ui_layout_init();
+@@ -104,7 +105,7 @@ void ui_home_name_first_set(bool on)
+ 
+ static bool kawaii(void)
+ {
+-	return !ui_theme_is_night(ui_theme) && ui_theme != UI_THEME_BLACK_ORANGE &&
++	return CONFIG_UI_STYLES_ALL && !ui_theme_is_night(ui_theme) && ui_theme != UI_THEME_BLACK_ORANGE &&
+ 		ui_style == UI_STYLE_PINK && ui_style_available();
+ }
+ 
+@@ -134,7 +135,7 @@ static void cu_compact_palette(void);
+ 
+ static bool factory_centered(void)
+ {
+-	return ui_style == UI_STYLE_FACTORY_CENTERED && ui_style_available();
++	return CONFIG_UI_STYLES_ALL && ui_style == UI_STYLE_FACTORY_CENTERED && ui_style_available();
+ }
+ 
+ static bool centered_home(void)
+@@ -143,7 +144,7 @@ static bool centered_home(void)
+ 	if (cu_detail_rows)
+ 		return true;
+ #endif
+-	return (ui_style == UI_STYLE_CENTERED && ui_style_available()) || factory_centered();
++	return CONFIG_UI_STYLES_ALL && ((ui_style == UI_STYLE_CENTERED && ui_style_available()) || factory_centered());
+ }
+ 
+ // Classic Refined and Cards: the Factory Classic layout and everything it shows, drawn on panels with a badge in each
+@@ -205,6 +206,7 @@ static void kawaii_center(const font_t *f, int y, const char *text, color_t c)
+ 	gfx_text(f, (gfx_width() - gfx_text_width(f, fit)) / 2, y, fit, c);
+ }
+ 
++#if CONFIG_UI_STYLES_ALL
+ static void kawaii_boot(const char *board_name, const char *version, const char *line1, const char *line2)
+ {
+ 	int w = gfx_width(), h = gfx_height();
+@@ -241,6 +243,7 @@ static void kawaii_boot(const char *board_name, const char *version, const char
+ 	sb_str(&b, version);
+ 	kawaii_center(ui_layout.tiny, h - ui_layout.tiny->h - 2, foot, ROSE_INK);
+ }
++#endif
+ #else
+ #define kawaii() false
+ #define centered_home() false
+@@ -1639,7 +1642,7 @@ void ui_draw_user_splash(const char *board_name, const char *version, const char
+ 
+ void ui_draw_builtin_splash(const char *board_name, const char *version, const char *line1, const char *line2)
+ {
+-#if CONFIG_UI_KAWAII
++#if CONFIG_UI_KAWAII && CONFIG_UI_STYLES_ALL
+ 	// Use the same built-in photo at startup and on entry to the PC loader in every Home style.
+ 	if (ui_style_available()) {
+ 		kawaii_boot(board_name, version, line1, line2);
+diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
+index 4dc9de38..b8bdeb1b 100644
+--- a/core/ui/ui_svc.h
++++ b/core/ui/ui_svc.h
+@@ -541,12 +541,25 @@ enum {
+ 	UI_STYLE_BUBBLE_PURPLE, UI_STYLE_BUBBLE_BLUE, UI_STYLE_BUBBLE_GRAY, UI_STYLE_BUBBLE_GREEN, UI_STYLE_BUBBLE_SKY,
+ 	UI_STYLE_BUBBLE_LIGHT_PINK,
+ #endif
++#if CONFIG_UI_STYLES_ALL
+ 	UI_STYLE_FACTORY_CENTERED,
++#else
++	UI_STYLE_FACTORY_CENTERED = 15,	// as with the Bubble styles: a style stored by that build stays
++#endif
+ 	// Classic Refined and Cards (ui_screens.c): the Factory Classic layout on panels. Appended, so the styles above keep
+ 	// their stored numbers
+ 	UI_STYLE_REFINED, UI_STYLE_CARDS,
+ 	UI_STYLE_COUNT };
++#if CONFIG_UI_STYLES_ALL
+ #define UI_STYLE_DEFAULT 0
++#else
++#define UI_STYLE_DEFAULT UI_STYLE_REFINED
++#endif
++// A stored style as this build has it: one it doesn't have is the default
++static inline uint8_t ui_style_built(int32_t style)
++{
++	return style >= (CONFIG_UI_STYLES_ALL ? 0 : UI_STYLE_REFINED) && style < UI_STYLE_COUNT ? (uint8_t)style : UI_STYLE_DEFAULT;
++}
+ 
+ // UI_SET_ACCENT values: the theme's own highlight (blue), or one of seven. Color displays only
+ enum {
+diff --git a/core/ui/ui_svc_storage.c b/core/ui/ui_svc_storage.c
+index 787a71f7..49e2d224 100644
+--- a/core/ui/ui_svc_storage.c
++++ b/core/ui/ui_svc_storage.c
+@@ -335,7 +335,7 @@ int32_t ui_svc_setting_get(uint8_t id)
+ #if CONFIG_UI_KAWAII
+ 	case UI_SET_CLASSIC_STYLE:
+ 		settings_read(&st);
+-		return st.classic_style < UI_STYLE_COUNT ? st.classic_style : UI_STYLE_DEFAULT;
++		return ui_style_built(st.classic_style);
+ 	case UI_SET_HOME_NAME_FIRST:
+ 		settings_read(&st);
+ 		return st.home_name_first == 1;
+@@ -620,7 +620,7 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
+ #if CONFIG_UI_KAWAII
+ 	case UI_SET_CLASSIC_STYLE:
+ 		st = settings_begin();
+-		st->classic_style = value >= 0 && value < UI_STYLE_COUNT ? (uint8_t)value : UI_STYLE_DEFAULT;
++		st->classic_style = ui_style_built(value);
+ 		settings_end(hal_millis());
+ 		return true;
+ 	case UI_SET_HOME_NAME_FIRST:
+diff --git a/tests/host/Makefile b/tests/host/Makefile
+index b56be287..1fcb7014 100644
+--- a/tests/host/Makefile
++++ b/tests/host/Makefile
+@@ -926,7 +926,13 @@ uiFlowTestClassic uiFlowTestBubble uiFlowTestBubbleCompact: uiFlowTest.c $(UIDEP
+ # Use the real splash-enabled scratch configuration in the simulator, too.
+ uiFlowTestClassicRam: uiFlowTest.c $(UIDEPS) $(CORE)/ui/factory_hub_art.inc
+ 	$(CC) $(UIFLAGS) -DCONFIG_SPLASH_IMAGE=1 -DCONFIG_UI_KAWAII=1 -DCONFIG_FONT_AA=1 -DCONFIG_FONT_BIG=1 -DCONFIG_RSSI_GRAPH=1 -DCONFIG_M17=1 -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 $(CLASSIC_DSTAR_FLAGS) -o $@ uiFlowTest.c $(UIAPP) $(CLASSIC_DSTAR) $(if $(CLASSIC_DSTAR),$(CORE)/aprs/aprs_fmt.c,) -lz -lm
+-check-classic-ui: uiFlowTestClassic check-bubble-ui
++# The build with Classic Refined and Cards alone
++uiFlowTestTwoStyles: UIFLAGS += -DCONFIG_UI_STYLES_ALL=0 -DCONFIG_HOTSPOT_M17=1
++uiFlowTestTwoStyles: uiFlowTest.c $(UIDEPS) $(CORE)/ui/factory_hub_art.inc
++	$(CC) $(UIFLAGS) -DCONFIG_UI_KAWAII=1 -DCONFIG_FONT_AA=1 -DCONFIG_FONT_BIG=1 -DCONFIG_RSSI_GRAPH=1 -DCONFIG_M17=1 -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 $(CLASSIC_DSTAR_FLAGS) -o $@ uiFlowTest.c $(UIAPP) $(CLASSIC_DSTAR) $(if $(CLASSIC_DSTAR),$(CORE)/aprs/aprs_fmt.c,) -lz -lm
++
++check-classic-ui: uiFlowTestClassic uiFlowTestTwoStyles check-bubble-ui
++	./uiFlowTestTwoStyles
+ 	./uiFlowTestClassic --classic
+ 	./uiFlowTestClassic --factory-centered
+ 	./uiFlowTestClassic --scroll
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index b06fa3a7..aa8e804f 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -3046,7 +3046,7 @@ static void panel_style_checks(void)
+ 			sim_reset(sim_geom_find(sizes[g]), SIM_MAP_K);
+ 			// OK steps the Visual style list one entry: press it until ours (the list's length depends on the build:
+ 			// with the Bubble styles or without)
+-			snprintf(script, sizeof script, "ok 7 2 down down down down down down down down expect:shows=Visual_style");
++			snprintf(script, sizeof script, "ok 7 2 down down down down down down down down expect:screen=group");
+ 			if (sim_run(script, err, sizeof err))
+ 				for (unsigned n = 0; n < UI_STYLE_COUNT &&
+ 				     (unsigned)ui_svc_setting_get(UI_SET_CLASSIC_STYLE) != styles[k].style; n++)
+@@ -3660,6 +3660,36 @@ int main(int argc, char **argv)
+ {
+     (void)argc; (void)argv;
+ #if CONFIG_UI_KAWAII && CONFIG_UI_COLOR
++#if CONFIG_UI_KAWAII && !CONFIG_UI_STYLES_ALL
++	// Classic Refined and Cards alone: a style this build doesn't have is the default, then their screens
++	for (int v = -1; v < 40; v++) {
++		unsigned want = v == UI_STYLE_CARDS ? UI_STYLE_CARDS : UI_STYLE_REFINED;
++		if (ui_style_built(v) != want) {
++			printf("FAIL style %d taken as %u, not %u\n", v, ui_style_built(v), want);
++			fails++;
++		}
++	}
++	if (UI_STYLE_REFINED != 16 || UI_STYLE_CARDS != 17) {	// their numbers in the build with every style
++		printf("FAIL the stored numbers of the two styles have changed\n");
++		fails++;
++	}
++	// Without the photo the start and PC Loader have RadioFoundry's own screen, with the owner's lines
++	static const char *const starts[] = { "reboot splash expect:shows=Foundry expect:shows=Q0TEST expect:shows=Jamie_Thompson",
++		"splash:loader expect:shows=Foundry" };
++	for (unsigned i = 0; i < 4; i++) {
++		char err[240] = "";
++		sim_reset(sim_geom_find("240x320i10x5"), SIM_MAP_K);
++		ui_svc_setting_set(UI_SET_CLASSIC_STYLE, UI_STYLE_REFINED + i % 2u);
++		ui_apply_setting(UI_SET_CLASSIC_STYLE, UI_STYLE_REFINED + i % 2u);
++		if (!sim_run(starts[i / 2u], err, sizeof err)) {
++			printf("FAIL start screen %u: %s\n", i, err);
++			fails++;
++		}
++	}
++	panel_style_checks();
++	printf("two styles: %s\n", fails ? "FAILED" : "passed");
++	return fails != 0;
++#endif
+     if (argc > 1 && !strcmp(argv[1], "--factory-centered")) { factory_centered_checks(); return fails != 0; }
+ #endif
+ #if CONFIG_UI_KAWAII && CONFIG_UI_COLOR && CONFIG_UI_BUBBLES

@@ -61,6 +61,20 @@ python3 div64Sim.py "$ROOT/build/current/build/dm32/rfoundry_dm32.elf" > "$LOGS/
 	echo "FAIL div64Sim"; fail=1; }
 tail -1 "$LOGS/check-div64.log"
 make check-run > "$LOGS/check-run.log" 2>&1 || { echo "FAIL check-run: $(tail -1 "$LOGS/check-run.log")"; fail=1; }	# upstream's CI
+# The web codeplug editor's side: the CPS protocols with its clients, and the codeplug's formats
+CPS="cpsTest cpsFastTest codeplugTest codeplugEditTest codeplugKvTest codeplugTagTest nxdnCodeplugTest p25CodeplugTest
+	t3CodeplugTest ysfCodeplugTest"
+if make -j8 cpsSim $CPS > "$LOGS/check-cps.log" 2>&1; then
+	for t in $CPS; do
+		./"$t" >> "$LOGS/check-cps.log" 2>&1 || { echo "FAIL $t (see $LOGS/check-cps.log)"; fail=1; }
+	done
+	for t in cpsClientTest cpsFastClientTest; do
+		python3 -B $t.py >> "$LOGS/check-cps.log" 2>&1 || { echo "FAIL $t (see $LOGS/check-cps.log)"; fail=1; }
+	done
+else
+	echo "FAIL building the CPS tests (see $LOGS/check-cps.log)"
+	fail=1
+fi
 make check-classic-ui > "$LOGS/check-classic-ui.log" 2>&1 || { echo "FAIL check-classic-ui"; fail=1; }
 cd "$ROOT/build/current" || exit 1
 # Each check's own exit status (through a pipe, tail's would count)
