@@ -26,10 +26,29 @@ index 0daf2b3d..c4a83cf8 100644
  	if (session->scan.cfg.auto_digital && sm->t3_on)
  		auto_t3_poll(sm, now_ms);
 diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
-index c901dcf8..6fc23cfb 100644
+index c901dcf8..6b2629b1 100644
 --- a/core/ui/ui_screens.c
 +++ b/core/ui/ui_screens.c
-@@ -5215,6 +5215,14 @@ void ui_auto_live_begin(const radio_view_t *v, ui_auto_live_t *keep)
+@@ -3557,7 +3557,7 @@ static void draw_dmr_call(const radio_view_t *v, const ui_state_t *s)
+ 		draw_recent(v, s, y + 2);
+ 	}
+ 	ui_draw_hint(d->state == RDMR_RX_OTHER ? TR(CALL_HINT_MON_DMON, "MON: digital monitor") :
+-		TR(HINT_PTT_REPLIES, "PTT replies"), false);
++		v->ch.rx_only ? TR(WORD_RX_ONLY, "RX only") : TR(HINT_PTT_REPLIES, "PTT replies"), false);
+ }
+ #endif
+ 
+@@ -4893,7 +4893,8 @@ static void classic_air_fields(const radio_view_t *v, bool rx, bool tx, char *ta
+ #endif
+ #if CONFIG_YSF
+     case RADIO_MODE_YSF:
+-        sb_str(&b, rx ? v->ysf.dest : v->ysf.talk);
++        // Ten asterisks, what a Yaesu sends as the destination of a call to everyone
++        sb_str(&b, !rx ? v->ysf.talk : v->ysf.dest[0] == '*' ? "ALL" : v->ysf.dest);
+         sb_str(&d, "DG-ID "); sb_u32(&d, rx ? v->ysf.dgid : tx ? v->ysf.tx_dgid : v->ysf.rx_dgid, 2);
+         sb_chr(&d, ' '); sb_str(&d, ysf_dt_name(rx ? v->ysf.dt : v->ysf.tx_dt));
+         sb_str(&d, " 12.5k");
+@@ -5215,6 +5216,14 @@ void ui_auto_live_begin(const radio_view_t *v, ui_auto_live_t *keep)
  	if (!m->auto_digital || m->state != MC_HELD || m->control || !factory_ui_enabled())
  		return;
  	switch (m->mode) {
@@ -111,10 +130,10 @@ index 00fd6d55..63512603 100644
  	test_frequency_copy();
  #if CONFIG_DMR_TRUNK_TX
 diff --git a/tests/host/uiSignalToolsTest.c b/tests/host/uiSignalToolsTest.c
-index c50cbe2c..732a7822 100644
+index c50cbe2c..5262306b 100644
 --- a/tests/host/uiSignalToolsTest.c
 +++ b/tests/host/uiSignalToolsTest.c
-@@ -552,6 +552,16 @@ static void home_auto_call_test(void)
+@@ -552,6 +552,21 @@ static void home_auto_call_test(void)
  	sim_view_changed();
  	CHECK(run("wait:200 expect:screen=home expect:shows=2141234 expect:shows=1234567 expect:shows=CC_38 expect:shows=dPMR"));
  	CHECK(v->ch.mode == RADIO_MODE_AUTO && v->monitor_scan.state == MC_HELD && v->state == RS_IDLE);
@@ -125,6 +144,11 @@ index c50cbe2c..732a7822 100644
 +	v->monitor_scan.mode = MC_DMR;
 +	sim_view_changed();
 +	CHECK(run("wait:200 expect:screen=home expect:shows=9991234 expect:shows=201 expect:shows=DMR"));
++	v->ch.rx_only = true;	// as radio_task.c publishes AUTO
++	strcpy(v->dmr.alias, "EA1NK");	// with a talker alias, the DMR call screen: receive only there too
++	sim_view_changed();
++	CHECK(run("wait:200 expect:shows=EA1NK expect:shows=RX_only expect:hides=PTT_replies"));
++	v->dmr.alias[0] = '\0';
 +	v->monitor_scan.dmr_control = MONITOR_DMR_TSCC;
 +	sim_view_changed();
 +	CHECK(run("wait:200 expect:shows=DMR_T3 expect:hides=9991234"));

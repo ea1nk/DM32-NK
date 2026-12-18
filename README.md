@@ -55,8 +55,8 @@ Still different: the radio's chip transmits P25, NXDN and M17 with its own pulse
 the same.
 
 The NXDN48 filter was measured on the radio, with the same noisy test signal before and after: from 1344 to 1856 voice frames
-received, of about 2400. NXDN96, M17 (text and position), dPMR and the NXDN emergency are tested on the radio with generated
-signals. P25's and YSF's changes are tested only on a computer. **None yet with another maker's radio.**
+received, of about 2400. Every other change above is tested on the radio with generated signals, also with the VFO in
+AUTO for DMR, dPMR and YSF. **None yet with another maker's radio.**
 
 ## What was removed to free space
 

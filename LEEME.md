@@ -58,8 +58,8 @@ Sigue siendo distinto: el chip de la radio transmite P25, NXDN y M17 con su prop
 pero no igual.
 
 El filtro de NXDN48 se ha medido en la radio, con la misma señal de prueba con ruido antes y después: de 1344 a 1856 tramas de
-voz recibidas, de unas 2400. NXDN96, M17 (texto y posición), dPMR y la emergencia de NXDN están probados en la radio con señales
-generadas. Los cambios de P25 y YSF, solo en el ordenador. **Ninguno todavía con un equipo de otra marca.**
+voz recibidas, de unas 2400. Todos los demás cambios de la tabla están probados en la radio con señales generadas, y también con el
+VFO en AUTO en DMR, dPMR y YSF. **Ninguno todavía con un equipo de otra marca.**
 
 ## Qué se ha quitado para ganar espacio
 
