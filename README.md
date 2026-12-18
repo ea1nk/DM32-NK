@@ -27,7 +27,7 @@ Also:
 - **Faster display:** a full screen in about 18 ms instead of 133 ms (HenriVSL's work).
 - **P1 and P2 reach the VFO**, the GPS pages and the APRS stations heard, past the last zone.
 - **APRS symbol and comment** set on the radio, in **Tools > APRS**.
-- **AUTO shows the call it receives**: who calls, whom, and the rest of the mode's data, also in dPMR.
+- **AUTO shows the call it receives**: who calls, whom, and the rest of the mode's data, also in DMR and dPMR.
 - **AUTO fixed:** beeps, alerts and volume work while it listens, and it resumes by itself after a change of frequency.
 - **P25 trunking:** a call without voice ends properly and keeps the hold on the talkgroup.
 - **Monitor** in Frequency Scan.

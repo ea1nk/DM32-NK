@@ -1,0 +1,133 @@
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index 0daf2b3d..c4a83cf8 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -11359,8 +11359,21 @@ static void monitor_tick(radio_sm_t *sm, uint32_t now_ms)
+ 		return;
+ 	}
+ #if CONFIG_DMR
+-	if (sm->dmr_running)
++	if (sm->dmr_running) {
+ 		dmr_call_poll(now_ms);
++		// AUTO holding a DMR call: its fields for the screens and Recent, as on a DMR channel
++		bool site = false;	// a Tier III site's calls stay on AUTO's own screen
++#if CONFIG_DMR_TRUNK
++		site = sm->t3_on;
++#endif
++		if (scan->cfg.auto_digital && scan->state == MC_HELD && scan->mode == MC_DMR && !site) {
++			dmr_publish(sm, now_ms);
++			// Receive only: nothing offers a reply, not to a call to our ID either
++			sm->view.dmr.reply_active = false;
++			sm->view.dmr.reply_s = 0;
++			sm->view.dmr.call.to_us = sm->view.dmr.last.to_us = false;
++		}
++	}
+ #if CONFIG_DMR_TRUNK
+ 	if (session->scan.cfg.auto_digital && sm->t3_on)
+ 		auto_t3_poll(sm, now_ms);
+diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
+index c901dcf8..6fc23cfb 100644
+--- a/core/ui/ui_screens.c
++++ b/core/ui/ui_screens.c
+@@ -5215,6 +5215,14 @@ void ui_auto_live_begin(const radio_view_t *v, ui_auto_live_t *keep)
+ 	if (!m->auto_digital || m->state != MC_HELD || m->control || !factory_ui_enabled())
+ 		return;
+ 	switch (m->mode) {
++#if CONFIG_DMR
++	case MC_DMR:
++		if (m->dmr_control == MONITOR_DMR_TSCC)
++			return;		// a Tier III control channel: AUTO's own screen
++		mode = RADIO_MODE_DMR;
++		rx = v->dmr.active && (v->dmr.state == RDMR_RX || v->dmr.state == RDMR_RX_OTHER);
++		break;
++#endif
+ #if CONFIG_P25
+ 	case MC_P25: mode = RADIO_MODE_P25; rx = (v->p25.flags & RADIO_P25_RX) != 0; break;
+ #endif
+diff --git a/core/ui/ui_screens.h b/core/ui/ui_screens.h
+index 387563b4..57b511e6 100644
+--- a/core/ui/ui_screens.h
++++ b/core/ui/ui_screens.h
+@@ -312,7 +312,7 @@ void ui_factory_scroll_begin(void);
+ void ui_draw_home(const radio_view_t *v, const ui_state_t *s);
+ void ui_classic_recent_reset(void);
+ void ui_classic_recent_update(const radio_view_t *v, uint32_t now);
+-// AUTO holding a voice call of P25, NXDN, dPMR, YSF, M17 or D-STAR: the UI's view becomes, until ui_auto_live_end, that
++// AUTO holding a voice call of DMR, P25, NXDN, dPMR, YSF, M17 or D-STAR: the UI's view becomes, until ui_auto_live_end, that
+ // mode's own, so the call is drawn and remembered as on one of its channels. Only in the styles with call panels
+ typedef struct {
+ 	bool on;
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index 00fd6d55..63512603 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -14786,6 +14786,40 @@ static void test_auto_alerts_and_stop(void)
+ 	CHECK(!sm.monitor_session.owns_rx);
+ }
+ 
++// AUTO holding a DMR call gives the screens its fields, as a DMR channel does, and lets go of them after it
++static void test_auto_dmr_call(void)
++{
++	uint8_t lc[9];
++
++	setup_codeplug();
++	kv_t3_clear();
++	start();
++	req(RREQ_VFO, 1);
++	req(RREQ_VFO_SET, 438075000);
++	req(RREQ_MODE, RADIO_MODE_AUTO);
++	hw.st.rssi_dbm = -70;
++	run(100);
++	CHECK(sm.view.monitor_scan.state == MC_VERIFY);
++	mk_lc(lc, true, 214, 2141234);
++	burst_lc(lc, 7, false);
++	run(65);
++	CHECK(sm.view.monitor_scan.state == MC_HELD && sm.view.monitor_scan.mode == MC_DMR);
++	CHECK(sm.view.dmr.active && sm.view.dmr.state == RDMR_RX && sm.view.dmr.call.src == 2141234 &&
++	      sm.view.dmr.call.dst == 214 && sm.view.dmr.call.group && sm.view.dmr.rx_cc == 7);
++	burst_lc(lc, 7, true);
++	run(200);
++	CHECK(!sm.view.dmr.reply_active && !sm.view.dmr.last.to_us);	// receive only: no reply offered
++	CHECK(sm.view.dmr.state == RDMR_IDLE && sm.view.dmr.last.src == 2141234 && sm.view.dmr.last_ms != 0);
++	CHECK(hw.tx_calls == 0 && sim.tx_begins == 0);
++	mk_lc(lc, false, sm.view.dmr.own_id, 2141234);	// to our ID
++	burst_lc(lc, 7, false);
++	run(65);
++	CHECK(sm.view.dmr.state == RDMR_RX && !sm.view.dmr.call.group && !sm.view.dmr.call.to_us && !sm.view.dmr.reply_active);
++	req(RREQ_MODE, RADIO_MODE_FM);
++	run(100);
++	CHECK(!sm.monitor_session.owns_rx && sm.view.dmr.state == RDMR_IDLE);
++}
++
+ static void test_auto_leaves_unsynchronized_dmr(void)
+ {
+ 	setup_codeplug();
+@@ -15680,6 +15714,7 @@ int main(int argc, char **argv)
+ 	test_monitor_repeater_voice_without_lc(SCAN_OFF, true);
+ 	test_monitor_repeater_voice_without_lc(SCAN_VFO, true);
+ 	test_monitor_repeater_voice_without_lc(SCAN_ZONE, true);
++	test_auto_dmr_call();
+ 	test_auto_leaves_unsynchronized_dmr();
+ 	test_frequency_copy();
+ #if CONFIG_DMR_TRUNK_TX
+diff --git a/tests/host/uiSignalToolsTest.c b/tests/host/uiSignalToolsTest.c
+index c50cbe2c..732a7822 100644
+--- a/tests/host/uiSignalToolsTest.c
++++ b/tests/host/uiSignalToolsTest.c
+@@ -552,6 +552,16 @@ static void home_auto_call_test(void)
+ 	sim_view_changed();
+ 	CHECK(run("wait:200 expect:screen=home expect:shows=2141234 expect:shows=1234567 expect:shows=CC_38 expect:shows=dPMR"));
+ 	CHECK(v->ch.mode == RADIO_MODE_AUTO && v->monitor_scan.state == MC_HELD && v->state == RS_IDLE);
++	// A DMR call the same way; a Tier III control channel keeps AUTO's own screen
++	CHECK(run("rx:9991234,201,g"));
++	v->ch.mode = RADIO_MODE_AUTO;
++	v->state = RS_IDLE;
++	v->monitor_scan.mode = MC_DMR;
++	sim_view_changed();
++	CHECK(run("wait:200 expect:screen=home expect:shows=9991234 expect:shows=201 expect:shows=DMR"));
++	v->monitor_scan.dmr_control = MONITOR_DMR_TSCC;
++	sim_view_changed();
++	CHECK(run("wait:200 expect:shows=DMR_T3 expect:hides=9991234"));
+ #endif
+ }
+ 
