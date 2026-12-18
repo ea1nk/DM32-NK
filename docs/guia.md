@@ -1,7 +1,7 @@
 # Guía de uso
 
 Instrucciones de las funciones del firmware. Las novedades de esta línea, la instalación y la compilación están en el
-[README](../README.md).
+[LEEME](../LEEME.md).
 
 - [Motorola Capacity Plus · experimental](#motorola-capacity-plus--experimental)
 - [Fijar un grupo en P25T](#fijar-un-grupo-en-p25t)

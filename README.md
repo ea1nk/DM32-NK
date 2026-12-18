@@ -1,130 +1,110 @@
-# DM32-nxdn-p25 — NXDN-P25-DM32 multimodo para el Baofeng DM-32UV
+# DM32-nxdn-p25 — multimode firmware for the Baofeng DM-32UV
 
-Firmware abierto para el **Baofeng DM-32UV** con DMR, P25, NXDN, YSF, M17, D-STAR, FM y AM. Este repositorio mantiene la
-línea de **EA1NK**, con funciones propias y solo dos estilos de pantalla, para dejar sitio a lo demás.
+**English** · [Español](LEEME.md)
 
-> Firmware experimental. Úsalo bajo tu responsabilidad, en frecuencias en las que tengas licencia y con un respaldo de
-> tu radio. AES-256 es solo para sistemas autorizados a cifrar, no para bandas de radioaficionado.
+Open firmware for the **Baofeng DM-32UV** with DMR, P25, NXDN, YSF, M17, D-STAR, FM and AM. This repository is **EA1NK**'s
+line, with features of its own and only two visual styles, to make room for the rest.
 
-## Lo que añade esta línea
+> Experimental firmware. Use it at your own risk, on frequencies you are licensed for, and with a backup of your radio.
+> AES-256 is only for systems authorized to encrypt, not for the amateur bands.
+
+## What this line adds
 
 | | |
 |---|---|
-| <img src="docs/capturas/ais.png" width="200" alt="Lista de barcos recibidos por AIS"> | **Barcos por AIS.** Una línea por barco, con nombre o MMSI, distancia y rumbo. Al abrirlo, su posición, velocidad, destino e indicativo. Escucha 161,975 y 162,025 MHz, uno o los dos por turnos.<br><br>**Herramientas > AIS** · [Cómo se usa](docs/ais.md) · Probado con señal de prueba; faltan barcos reales. |
-| <img src="docs/capturas/acars.png" width="200" alt="Lista de mensajes ACARS"> | **Mensajes de aviones por ACARS.** Los ocho últimos, con matrícula, vuelo y tipo, y cada uno entero al abrirlo. Las teclas 1 a 4 sintonizan las frecuencias de uso en Europa.<br><br>**Herramientas > ACARS** · Probado con aviones reales. Con señales flojas se pierden mensajes. |
-| <img src="docs/capturas/fm-radio3.png" width="200" alt="Radio 3 con nombre, nivel, tipo de programa y texto"> | **FM comercial con RDS completo.** Nombre de la emisora en grande, nivel de señal, tipo de programa y RadioText con acentos y ñ. Los datos dañados ya no borran la pantalla.<br><br>Probado con emisoras reales. |
-| <img src="docs/capturas/fm-af.png" width="200" alt="La radio ha pasado sola a 88.500 MHz"> | **Sigue la emisora (AF).** Si la señal se debilita, la radio pasa sola a otra frecuencia del mismo programa.<br><br>**Ajustes > Hablar y escuchar > Seguir emisora (AF)** · Viene apagado. Probado en banco; falta probarlo en movimiento. |
-| <img src="docs/capturas/fm-trafico.png" width="200" alt="Aviso de tráfico en pantalla"> | **Avisos de tráfico y alarmas.** Cuando hay un aviso de tráfico, la radio lo muestra, y si lo da otra emisora del grupo, cambia a ella y vuelve después (TA, EON y alarma PTY 31).<br><br>**Ajustes > Hablar y escuchar > Avisos RDS** |
-| <img src="docs/capturas/menu.png" width="200" alt="Menú principal en cuadrícula"> | **Clásico refinado y Tarjetas.** Dos estilos sobre paneles: el modo en su color, verde al recibir y rojo al transmitir. Clásico refinado lleva el menú en cuadrícula.<br><br>**Ajustes > Pantalla > Estilo visual** · [Más capturas](docs/estilos/README.md) |
+| <img src="docs/capturas/ais.png" width="200" alt="List of ships received over AIS"> | **Ships over AIS.** One row for each ship, with its name or MMSI, distance and bearing. Open one for its position, speed, destination and callsign. It listens on 161.975 and 162.025 MHz, one or both in turn.<br><br>**Tools > AIS** · [How to use it](docs/ais.md) · Tested with a test signal, not yet with real ships. |
+| <img src="docs/capturas/acars.png" width="200" alt="List of ACARS messages"> | **Aircraft messages over ACARS.** The last eight, with the aircraft, flight and type, and each one whole when opened. Keys 1 to 4 tune the frequencies used in Europe.<br><br>**Tools > ACARS** · Tested with real aircraft. Some messages are lost when the signal is weak. |
+| <img src="docs/capturas/fm-radio3.png" width="200" alt="Radio 3 with its name, level, program type and text"> | **Broadcast FM with full RDS.** The station's name in large type, the signal level, the program type and RadioText with accented letters. Damaged data no longer clears the screen.<br><br>Tested with real stations. |
+| <img src="docs/capturas/fm-af.png" width="200" alt="The radio has moved to 88.500 MHz by itself"> | **Follows the station (AF).** When the signal fades, the radio moves by itself to another frequency of the same program.<br><br>**Settings > Talk & listen > Follow station (AF)** · Off by default. Tested on the bench, not yet on the move. |
+| <img src="docs/capturas/fm-trafico.png" width="200" alt="Traffic news on the screen"> | **Traffic news and alarms.** The radio shows when traffic news is on. If another station of the group has it, the radio goes there and comes back afterwards (TA, EON and the PTY 31 alarm).<br><br>**Settings > Talk & listen > RDS alerts** |
+| <img src="docs/capturas/menu.png" width="200" alt="Main menu as a grid"> | **Classic Refined and Cards.** Two styles drawn on panels: the mode in its color, green while receiving and red while transmitting. Classic Refined shows the main menu as a grid.<br><br>**Settings > Display > Visual style** · [More captures (in Spanish)](docs/estilos/README.md) |
 
-*Capturas tomadas de un DM-32UV. Las de ACARS, AIS, AF y tráfico son con señales de prueba y datos inventados.*
+*Captures taken from a DM-32UV. The ACARS, AIS, AF and traffic ones use test signals and invented data.*
 
-También:
+Also:
 
-- **Pantalla más rápida:** una pantalla completa en unos 18 ms en lugar de 133 ms (trabajo de HenriVSL).
-- **P1 y P2 llegan al VFO**, a las páginas GPS y a las estaciones APRS oídas, después de la última zona.
-- **Icono y comentario APRS** desde la radio, en **Herramientas > APRS**.
-- **AUTO corregido:** pitidos, avisos y volumen funcionan mientras escucha, y vuelve solo al cambiar de frecuencia.
-- **P25 troncal:** una llamada sin voz termina bien y conserva la espera en el grupo.
-- **Monitor** en el escaneo de frecuencias.
-- **10 KB de flash ahorrados en cálculos**, sin quitar funciones.
+- **Faster display:** a full screen in about 18 ms instead of 133 ms (HenriVSL's work).
+- **P1 and P2 reach the VFO**, the GPS pages and the APRS stations heard, past the last zone.
+- **APRS symbol and comment** set on the radio, in **Tools > APRS**.
+- **AUTO fixed:** beeps, alerts and volume work while it listens, and it resumes by itself after a change of frequency.
+- **P25 trunking:** a call without voice ends properly and keeps the hold on the talkgroup.
+- **Monitor** in Frequency Scan.
+- **10 KB of flash saved in calculations**, without removing features.
 
-## Qué se ha quitado para ganar espacio
+## What was removed to free space
 
-La memoria flash de la radio estaba al **99,6 %** y no cabía nada más. Se han retirado opciones de aspecto, y ahora está al
-**94,9 %**, con unos **45 KB libres** para funciones nuevas:
+The radio's flash was **99.6 %** full and nothing more would fit. Options about looks were removed. It is now at
+**94.9 %**, with about **45 KB free** for new features:
 
-| Retirado | Qué queda en su lugar |
+| Removed | What takes its place |
 |---|---|
-| Los diez estilos de **burbujas**, Rosa, RadioFoundry, Centrado, Clásico de fábrica y Clásico centrado | **Clásico refinado** y **Tarjetas** |
-| La **foto** de las pantallas de arranque y de PC Loader | La pantalla de RadioFoundry, con tus dos líneas de texto |
-| La opción **Nombre de canal XL**, que solo servía en el estilo Rosa | – |
+| The ten **Bubble** styles, Pink, RadioFoundry, Centered Home, Factory Classic and Factory Centered | **Classic Refined** and **Cards** |
+| The **photo** on the start and PC Loader screens | RadioFoundry's screen, with your two lines of text |
+| The **Large channel name** option, which only worked in the Pink style | – |
 
-No se ha quitado ningún modo, banda ni herramienta. Si vienes de un estilo retirado, la radio pasa a Clásico refinado; los
-canales y los demás ajustes no cambian.
+No mode, band or tool was removed. If you used one of the removed styles, the radio changes to Classic Refined. Channels and
+the other settings stay as they are.
 
-¿Prefieres todos los estilos? Están en la rama [`todos-los-temas`](../../tree/todos-los-temas).
+Do you prefer every style? They are in the [`todos-los-temas`](../../tree/todos-los-temas) branch.
 
-## Modos
+## Modes
 
-| Modo | Disponible |
+| Mode | Available |
 |---|---|
-| DMR | Tier II y Tier III troncal, RX y TX |
-| P25 | Fase 1 convencional y troncal, RX y TX |
-| NXDN48 y NXDN96 | Convencional y troncal Type-C |
-| YSF | V/D-1, DN y VW, con WIRES-X |
-| M17 | Voz con Codec 2. Experimental |
-| D-STAR | DV en el VFO y en memorias. Experimental |
-| dPMR | Solo recepción. Experimental |
-| FM, AM y FM comercial | AM y FM comercial, solo recepción |
+| DMR | Tier II and Tier III trunking, RX and TX |
+| P25 | Phase 1, conventional and trunked, RX and TX |
+| NXDN48 and NXDN96 | Conventional and Type-C trunking |
+| YSF | V/D-1, DN and VW, with WIRES-X |
+| M17 | Voice with Codec 2. Experimental |
+| D-STAR | DV in the VFO and in memories. Experimental |
+| dPMR | Receive only. Experimental |
+| FM, AM and broadcast FM | AM and broadcast FM are receive only |
 
-## Instalar
+## Install
 
-1. Compila la imagen (abajo). Este repositorio no publica binarios.
-2. Pon la radio en modo actualización: apagada, mantén **PTT + SK1** al encenderla (LED verde).
-3. Abre el [flasher web](https://donttellmeimcute.github.io/dm32-web-cps-flasher/) en Chrome o Edge y elige **Usar mi
-   propia compilación del firmware** (*Use my own firmware build*), con el `.bin` y su `.json`.
-4. Al terminar, apaga y enciende la radio.
+1. Build the image (below). This repository does not publish binaries.
+2. Put the radio in update mode: with it off, hold **PTT + SK1** while switching it on (green LED).
+3. Open the [web flasher](https://donttellmeimcute.github.io/dm32-web-cps-flasher/) in Chrome or Edge and choose **Use my own
+   firmware build**, with the `.bin` and its `.json`.
+4. When it finishes, switch the radio off and on.
 
-El flasher hace un respaldo y toma el códec AMBE+2 (voz DMR y NXDN) **de tu propia radio**. Ese códec es de DVSI y
-Baofeng, y **no se distribuye aquí**. Sin él funcionan FM, AM y P25.
+The flasher makes a backup and takes the AMBE+2 codec (DMR and NXDN voice) **from your own radio**. That codec belongs to DVSI
+and Baofeng and **is not distributed here**. FM, AM and P25 work without it.
 
-**Canales y contactos:** se programan con el
-[editor de codeplug web](https://donttellmeimcute.github.io/dm32-web-cps-flasher/codeplug/). Esta línea mantiene la
-compatibilidad con él, y las pruebas del protocolo forman parte de cada comprobación.
+**Channels and contacts** are programmed with the
+[web codeplug editor](https://donttellmeimcute.github.io/dm32-web-cps-flasher/en/codeplug/). This line stays compatible with
+it, and the tests of its protocol are part of every check.
 
-## Compilar
+## Build
 
-En Linux, macOS o WSL, con el toolchain C-SKY ([cómo prepararlo](docs/build.md)):
+On Linux, macOS or WSL, with the C-SKY toolchain ([how to set it up](docs/build.md)):
 
 ```sh
-sh tools/fork/check.sh      # compila desde cero y pasa todas las pruebas
-sh tools/fork/package.sh    # deja el .bin y su .json en build/release-local/
+sh tools/fork/check.sh      # builds from scratch and runs every test
+sh tools/fork/package.sh    # leaves the .bin and its .json in build/release-local/
 ```
 
-`python3 tools/build_current.py` compila sin empaquetar; `--help` muestra los módulos que se pueden quitar. Los idiomas
-incluidos son inglés y español.
+`python3 tools/build_current.py` builds without packaging; `--help` lists the modules that can be left out. The languages
+included are English and Spanish.
 
-La base es [RadioFoundry](https://github.com/RadioFoundry/RadioFoundry), en el commit fijado en `tools/build_current.py`,
-más los parches de `integration/current/`.
+The base is [RadioFoundry](https://github.com/RadioFoundry/RadioFoundry), at the commit pinned in `tools/build_current.py`,
+plus the patches in `integration/current/`.
 
-## Documentación
+## Documentation
 
-- [Guía de uso](docs/guia.md): P25 troncal, WIRES-X, escaneo, Morse, satélites, D-STAR, AES-256, PIN y más
-- [AIS](docs/ais.md) · [Estilos visuales](docs/estilos/README.md) · [La radio como hotspot](docs/radio-as-hotspot.md)
-- [Compilación](docs/build.md) · [Recuperación](docs/recovery.md) · [Licencias y procedencia](docs/licenses.md)
+- [User guide](docs/user-guide.md) · [Usage guide in Spanish](docs/guia.md)
+- [AIS](docs/ais.md) · [The radio as a hotspot](docs/radio-as-hotspot.md)
+- [Building](docs/build.md) · [Recovery](docs/recovery.md) · [Licenses and provenance](docs/licenses.md)
 
-## Créditos y licencia
+## Credits and license
 
-- **RadioFoundry**: The RadioFoundry Authors (MIT; avisos conservados).
+- **RadioFoundry**: The RadioFoundry Authors (MIT; notices kept).
 - **Open25-DM32**: tylerwatt12 (KD8ZMM).
-- **[DM32-nxdn-p25](https://github.com/donttellmeimcute/DM32-nxdn-p25)**: **lyra XE1POC**. Esta línea parte de su trabajo:
-  modos digitales en el DM-32UV, AM, recepción ampliada, AES-256, editor y flasher, y el decodificador del que parte ACARS.
-- **HenriVSL**: bus rápido de la pantalla.
-- **9V1BF**, **jeffgus**, **na7q**, **Arielfoever**, **Jim Ancona (N1ADJ)** y el **M17 Project**: D-STAR, M17 y otras
-  contribuciones.
+- **[DM32-nxdn-p25](https://github.com/donttellmeimcute/DM32-nxdn-p25)**: **lyra XE1POC**. This line starts from that work: the
+  digital modes on the DM-32UV, AM, extended receive, AES-256, the editor and flasher, and the decoder ACARS is based on.
+- **HenriVSL**: the fast display bus.
+- **9V1BF**, **jeffgus**, **na7q**, **Arielfoever**, **Jim Ancona (N1ADJ)** and the **M17 Project**: D-STAR, M17 and other
+  contributions.
 
-El proyecto se distribuye bajo [GPL-3.0-or-later](LICENSE) salvo que un archivo indique otra cosa (el código de
-RadioFoundry es MIT). Procedencia de cada fuente: [docs/licenses.md](docs/licenses.md).
-
-## English
-
-Open firmware for the **Baofeng DM-32UV**: DMR, P25 Phase 1, NXDN, YSF, M17, D-STAR, FM and AM. This is **EA1NK**'s line. It
-adds:
-
-- **AIS**: the ships heard, with distance and bearing. Tested with a test signal, not yet with real ships.
-- **ACARS**: aircraft messages, tested with real aircraft.
-- **Broadcast FM with full RDS**: a screen with the station's name, level, program type and text; following a weak station to
-  its other frequencies (AF); traffic news, EON and the PTY 31 alarm.
-- A faster display, P1 / P2 to the VFO, and the APRS symbol and comment on the radio.
-
-**Removed to free flash:** every visual style but Classic Refined and Cards, and the photo on the start and PC Loader screens.
-Flash went from 99.6 % to 94.9 % full, with about 45 KB free. No mode, band or tool was removed. The branch
-[`todos-los-temas`](../../tree/todos-los-temas) has every style.
-
-Build it with `sh tools/fork/package.sh` and install it with the
-[web flasher](https://donttellmeimcute.github.io/dm32-web-cps-flasher/), option *Use my own firmware build*. It takes the AMBE
-codec from your own radio; it is not distributed here. Channels are programmed with the
-[web codeplug editor](https://donttellmeimcute.github.io/dm32-web-cps-flasher/en/codeplug/).
-
-GPL-3.0-or-later; RadioFoundry code is MIT. Experimental: transmit only where you are licensed to.
+The project is distributed under [GPL-3.0-or-later](LICENSE) unless a file says otherwise (RadioFoundry's code is MIT). The
+origin of each source: [docs/licenses.md](docs/licenses.md).

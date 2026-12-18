@@ -10,8 +10,8 @@ before you install it:
 
 ## Display style
 
-Choose **Settings → Display → Visual style → Light Pink** for the pastel Bubbles palette.
-It uses blush cards, plum text and a darker pink selection. The Spanish menu calls it **Rosa claro**.
+Choose **Settings → Display → Visual style**: **Classic Refined**, with a navy palette and the main menu as a grid, or
+**Cards**, with rounded cards on black. They are the only styles in this build.
 
 ## Channel modes
 
