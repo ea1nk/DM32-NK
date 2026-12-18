@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 EA1NK
 // ACARS from the receiver's AM audio at 8 kHz: 2400 bit/s MSK, 2400 Hz for a bit like the one before, 1200 Hz for a change.
 // The blocks are read by the Phase 2 build's decoder (data_rx.h). Its tone detection, which takes a difference of samples
 // for the quadrature, doesn't stand the phase the radio's own audio filters turn the signal by (some 120 degrees, measured

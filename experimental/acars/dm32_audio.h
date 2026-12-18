@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 EA1NK
 // The FM receive ring of a DM-32UV in AM (434.000 MHz, into a dummy load): a test block repeated every 128 ms, so that
 // the 1024 samples hold it whole, starting anywhere. At two signal levels.
 static const int16_t dm32_audio[1024] = {

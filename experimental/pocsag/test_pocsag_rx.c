@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 EA1NK
 // Synthetic pages, through a modulator, a noisy channel and an FM discriminator written for this test alone.
 //   cc -O2 -Wall -Wextra -Werror -Iexperimental/data-rx experimental/pocsag/test_pocsag_rx.c -lm -o build/test_pocsag && build/test_pocsag [-v]
 #pragma GCC diagnostic ignored "-Wunused-function"

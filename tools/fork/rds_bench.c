@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 EA1NK
 // Bench signal for the radio's RDS alerts: two FM broadcast stations of one network as 8-bit IQ for hackrf_transfer.
 // Only into a dummy load or a shielded set-up: transmitting in the broadcast band needs a license.
 //

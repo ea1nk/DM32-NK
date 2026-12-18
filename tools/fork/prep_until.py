@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (c) 2026 EA1NK
 # Prepare a build tree with the whole patch stack of a checkout's tools/build_current.py, stopping before the build
 # or before one patch: the tree then holds everything before it, ready for a baseline commit and a rebase of that
 # patch. Prints the patch that failed to apply, if one does.

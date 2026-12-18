@@ -1,5 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (c) 2026 EA1NK
 # Full check of the fork: the official DM-32UV build from scratch (tools/build_current.py, stack check included),
 # then the host tests that cover the fork's patches and the release profile, the Classic UI check, the translation
 # catalogs and the doc links. Logs go to build/logs/check-*.log. Exits non-zero if anything fails.

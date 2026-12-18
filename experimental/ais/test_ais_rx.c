@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 EA1NK
 // Synthetic AIS bursts, through a modulator, a noisy channel and an FM discriminator written for this test alone.
 //   cc -O2 -Wall -Wextra -Werror experimental/ais/test_ais_rx.c -lm -o build/test_ais && build/test_ais [-v]
 #include "ais_rx.h"

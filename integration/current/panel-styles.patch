@@ -63,17 +63,10 @@ index 57e995a2..7da272d8 100644
  int gfx_bpp(void);
  const void *gfx_framebuffer(void);
 diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
-index c64fa1d1..ac4cc8c5 100644
+index c64fa1d1..991901c6 100644
 --- a/core/ui/lang/es.po
 +++ b/core/ui/lang/es.po
-@@ -1,6 +1,5 @@
- # SPDX-License-Identifier: MIT
- # Copyright (c) 2026 The RadioFoundry Authors
--# Copyright (c) 2026 lyra XE1POC (changes)
- #
- # The radio's strings in Español (es; docs/dev/translating.md). Kept in step with the source by
- # tools/i18n.py --sync: translate the empty msgstr lines; an empty one shows the English.
-@@ -13,23 +12,6 @@ msgstr ""
+@@ -13,23 +13,6 @@ msgstr ""
  "Content-Type: text/plain; charset=UTF-8\n"
  "Content-Transfer-Encoding: 8bit\n"
  
@@ -97,7 +90,7 @@ index c64fa1d1..ac4cc8c5 100644
  #: core/satellite/ui.c
  msgctxt "SATELLITE_ERR_TLE_SAVE"
  msgid "Couldn't save satellite TLE"
-@@ -375,6 +357,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
+@@ -375,6 +358,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
  msgid "Back to channels"
  msgstr "Volver a canales"
  
@@ -109,7 +102,7 @@ index c64fa1d1..ac4cc8c5 100644
  #: core/ui/ui_app.c
  msgctxt "SCAN_TOAST_PICK_ZONES"
  msgid "Select zones in Zone scan list"
-@@ -425,6 +412,16 @@ msgctxt "TALK_TOAST_DEFAULT"
+@@ -425,6 +413,16 @@ msgctxt "TALK_TOAST_DEFAULT"
  msgid "Default: "
  msgstr "Predet.: "
  
@@ -126,7 +119,7 @@ index c64fa1d1..ac4cc8c5 100644
  #: core/ui/ui_app.c
  msgctxt "DIAL_TOAST_SPEED_DIAL"
  msgid "Speed dial "
-@@ -1960,6 +1957,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
+@@ -1960,6 +1958,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
  msgid "1-7 open  Back"
  msgstr "1-7 abrir  Atrás"
  
@@ -138,7 +131,7 @@ index c64fa1d1..ac4cc8c5 100644
  #: core/ui/ui_menus.c
  msgctxt "ACT_ROW_TALK_TO"
  msgid "Talk to "
-@@ -2980,6 +2982,11 @@ msgctxt "CHAN_TOAST_DCS_DIGITS"
+@@ -2980,6 +2983,11 @@ msgctxt "CHAN_TOAST_DCS_DIGITS"
  msgid "DCS codes use digits 0-7"
  msgstr "Códigos DCS: dígitos 0-7"
  
@@ -150,7 +143,7 @@ index c64fa1d1..ac4cc8c5 100644
  #: core/ui/ui_menus.c
  msgctxt "CHAN_TOAST_NXDN_ID_MAX"
  msgid "NXDN IDs go up to 65519"
-@@ -4615,6 +4622,11 @@ msgctxt "VALUE_NEVER"
+@@ -4615,6 +4623,11 @@ msgctxt "VALUE_NEVER"
  msgid "Never"
  msgstr "Nunca"
  
@@ -162,7 +155,7 @@ index c64fa1d1..ac4cc8c5 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_ACCENT_PINK"
  msgid "Pink"
-@@ -4625,11 +4637,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
+@@ -4625,11 +4638,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
  msgid "Centered Home"
  msgstr "Inicio centrado"
  
@@ -174,7 +167,7 @@ index c64fa1d1..ac4cc8c5 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_TAN"
  msgid "Bubble Tan"
-@@ -4640,11 +4647,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
+@@ -4640,11 +4648,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
  msgid "Bubble Olive"
  msgstr "Burbujas oliva"
  
@@ -186,7 +179,7 @@ index c64fa1d1..ac4cc8c5 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_NAVY"
  msgid "Bubble Navy"
-@@ -4680,6 +4682,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
+@@ -4680,6 +4683,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
  msgid "Bubble Light Blue"
  msgstr "Burbujas celestes"
  
@@ -208,7 +201,7 @@ index c64fa1d1..ac4cc8c5 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_THEME_DARK"
  msgid "Dark"
-@@ -4845,6 +4862,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
+@@ -4845,6 +4863,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
  msgid "{Talkaround|TalkAr}"
  msgstr "{Modo directo|Direct}"
  
@@ -220,7 +213,7 @@ index c64fa1d1..ac4cc8c5 100644
  #: core/ui/ui_menus.c
  msgctxt "KEYFN_VALUE_DGID_UP"
  msgid "DG-ID up"
-@@ -5625,6 +5647,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
+@@ -5625,6 +5648,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
  msgid "Night theme: red only"
  msgstr "Tema noche: solo rojo"
  
@@ -232,7 +225,7 @@ index c64fa1d1..ac4cc8c5 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_WHY_NIGHT_GREEN_ONLY"
  msgid "Night theme uses green"
-@@ -5815,11 +5842,6 @@ msgctxt "SCAN_CHANNEL_LIST"
+@@ -5815,11 +5843,6 @@ msgctxt "SCAN_CHANNEL_LIST"
  msgid "Channel scan list"
  msgstr ""
  
@@ -244,7 +237,7 @@ index c64fa1d1..ac4cc8c5 100644
  #: core/ui/ui_menus.c
  msgctxt "SCAN_MENU_START"
  msgid "Start scan"
-@@ -5956,14 +5978,9 @@ msgid "No reply"
+@@ -5956,14 +5979,9 @@ msgid "No reply"
  msgstr "Sin respuesta"
  
  #: core/ui/ui_menus.c
@@ -262,7 +255,7 @@ index c64fa1d1..ac4cc8c5 100644
  
  #: core/ui/ui_pin.c
  msgctxt "PIN_FOUR_HINT"
-@@ -6285,11 +6302,6 @@ msgctxt "VALUE_RAN_ONLY"
+@@ -6285,11 +6303,6 @@ msgctxt "VALUE_RAN_ONLY"
  msgid "RAN only"
  msgstr "Solo RAN"
  
@@ -274,7 +267,7 @@ index c64fa1d1..ac4cc8c5 100644
  #: core/ui/ui_screens.c
  msgctxt "HOME_STATE_P25T_HUNT"
  msgid "Finding system"
-@@ -6340,11 +6352,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
+@@ -6340,11 +6353,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
  msgid "Air Band AM"
  msgstr "Banda aérea AM"
  
@@ -286,7 +279,7 @@ index c64fa1d1..ac4cc8c5 100644
  #: core/ui/ui_screens.c
  msgctxt "HOME_CHIP_CPU_SLOW"
  msgid "CPU slow"
-@@ -7075,6 +7082,11 @@ msgctxt "QUICK_HINT_OK_SETS"
+@@ -7075,6 +7083,11 @@ msgctxt "QUICK_HINT_OK_SETS"
  msgid "  OK sets"
  msgstr "  OK fija"
  
@@ -298,7 +291,7 @@ index c64fa1d1..ac4cc8c5 100644
  #: core/ui/ui_screens.c
  msgctxt "QUICK_TITLE"
  msgid "Quick"
-@@ -7085,6 +7097,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
+@@ -7085,6 +7098,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
  msgid "# Signal tools"
  msgstr "# Señales"
  
@@ -311,17 +304,10 @@ index c64fa1d1..ac4cc8c5 100644
  msgctxt "QUICK_HINT"
  msgid "1-9 change  Hold OK save"
 diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
-index d55bda7f..0aeeb013 100644
+index d55bda7f..82c7e6f8 100644
 --- a/core/ui/lang/fr.po
 +++ b/core/ui/lang/fr.po
-@@ -1,6 +1,5 @@
- # SPDX-License-Identifier: MIT
- # Copyright (c) 2026 The RadioFoundry Authors
--# Copyright (c) 2026 lyra XE1POC (changes)
- #
- # The radio's strings in Français (fr; docs/dev/translating.md). Kept in step with the source by
- # tools/i18n.py --sync: translate the empty msgstr lines; an empty one shows the English.
-@@ -13,23 +12,6 @@ msgstr ""
+@@ -13,23 +13,6 @@ msgstr ""
  "Content-Type: text/plain; charset=UTF-8\n"
  "Content-Transfer-Encoding: 8bit\n"
  
@@ -345,7 +331,7 @@ index d55bda7f..0aeeb013 100644
  #: core/satellite/ui.c
  msgctxt "SATELLITE_ERR_TLE_SAVE"
  msgid "Couldn't save satellite TLE"
-@@ -375,6 +357,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
+@@ -375,6 +358,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
  msgid "Back to channels"
  msgstr "Retour aux canaux"
  
@@ -357,7 +343,7 @@ index d55bda7f..0aeeb013 100644
  #: core/ui/ui_app.c
  msgctxt "SCAN_TOAST_PICK_ZONES"
  msgid "Select zones in Zone scan list"
-@@ -425,6 +412,16 @@ msgctxt "TALK_TOAST_DEFAULT"
+@@ -425,6 +413,16 @@ msgctxt "TALK_TOAST_DEFAULT"
  msgid "Default: "
  msgstr "Par défaut : "
  
@@ -374,7 +360,7 @@ index d55bda7f..0aeeb013 100644
  #: core/ui/ui_app.c
  msgctxt "DIAL_TOAST_SPEED_DIAL"
  msgid "Speed dial "
-@@ -1960,6 +1957,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
+@@ -1960,6 +1958,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
  msgid "1-7 open  Back"
  msgstr "1-7 ouvrir  Retour"
  
@@ -386,7 +372,7 @@ index d55bda7f..0aeeb013 100644
  #: core/ui/ui_menus.c
  msgctxt "ACT_ROW_TALK_TO"
  msgid "Talk to "
-@@ -2980,6 +2982,11 @@ msgctxt "CHAN_TOAST_DCS_DIGITS"
+@@ -2980,6 +2983,11 @@ msgctxt "CHAN_TOAST_DCS_DIGITS"
  msgid "DCS codes use digits 0-7"
  msgstr "Codes DCS: 0 à 7"
  
@@ -398,7 +384,7 @@ index d55bda7f..0aeeb013 100644
  #: core/ui/ui_menus.c
  msgctxt "CHAN_TOAST_NXDN_ID_MAX"
  msgid "NXDN IDs go up to 65519"
-@@ -4615,6 +4622,11 @@ msgctxt "VALUE_NEVER"
+@@ -4615,6 +4623,11 @@ msgctxt "VALUE_NEVER"
  msgid "Never"
  msgstr "Jamais"
  
@@ -410,7 +396,7 @@ index d55bda7f..0aeeb013 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_ACCENT_PINK"
  msgid "Pink"
-@@ -4625,11 +4637,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
+@@ -4625,11 +4638,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
  msgid "Centered Home"
  msgstr "Accueil centré"
  
@@ -422,7 +408,7 @@ index d55bda7f..0aeeb013 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_TAN"
  msgid "Bubble Tan"
-@@ -4640,11 +4647,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
+@@ -4640,11 +4648,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
  msgid "Bubble Olive"
  msgstr "Bulles olive"
  
@@ -434,7 +420,7 @@ index d55bda7f..0aeeb013 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_NAVY"
  msgid "Bubble Navy"
-@@ -4680,6 +4682,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
+@@ -4680,6 +4683,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
  msgid "Bubble Light Blue"
  msgstr "Bulles bleu clair"
  
@@ -456,7 +442,7 @@ index d55bda7f..0aeeb013 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_THEME_DARK"
  msgid "Dark"
-@@ -4845,6 +4862,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
+@@ -4845,6 +4863,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
  msgid "{Talkaround|TalkAr}"
  msgstr "{Mode direct|Direct}"
  
@@ -468,7 +454,7 @@ index d55bda7f..0aeeb013 100644
  #: core/ui/ui_menus.c
  msgctxt "KEYFN_VALUE_DGID_UP"
  msgid "DG-ID up"
-@@ -5625,6 +5647,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
+@@ -5625,6 +5648,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
  msgid "Night theme: red only"
  msgstr "Thème nuit : rouge seul"
  
@@ -480,7 +466,7 @@ index d55bda7f..0aeeb013 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_WHY_NIGHT_GREEN_ONLY"
  msgid "Night theme uses green"
-@@ -5815,11 +5842,6 @@ msgctxt "SCAN_CHANNEL_LIST"
+@@ -5815,11 +5843,6 @@ msgctxt "SCAN_CHANNEL_LIST"
  msgid "Channel scan list"
  msgstr ""
  
@@ -492,7 +478,7 @@ index d55bda7f..0aeeb013 100644
  #: core/ui/ui_menus.c
  msgctxt "SCAN_MENU_START"
  msgid "Start scan"
-@@ -5956,14 +5978,9 @@ msgid "No reply"
+@@ -5956,14 +5979,9 @@ msgid "No reply"
  msgstr ""
  
  #: core/ui/ui_menus.c
@@ -510,7 +496,7 @@ index d55bda7f..0aeeb013 100644
  
  #: core/ui/ui_pin.c
  msgctxt "PIN_FOUR_HINT"
-@@ -6285,11 +6302,6 @@ msgctxt "VALUE_RAN_ONLY"
+@@ -6285,11 +6303,6 @@ msgctxt "VALUE_RAN_ONLY"
  msgid "RAN only"
  msgstr "RAN seul"
  
@@ -522,7 +508,7 @@ index d55bda7f..0aeeb013 100644
  #: core/ui/ui_screens.c
  msgctxt "HOME_STATE_P25T_HUNT"
  msgid "Finding system"
-@@ -6340,11 +6352,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
+@@ -6340,11 +6353,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
  msgid "Air Band AM"
  msgstr "Bande Aviation AM"
  
@@ -534,7 +520,7 @@ index d55bda7f..0aeeb013 100644
  #: core/ui/ui_screens.c
  msgctxt "HOME_CHIP_CPU_SLOW"
  msgid "CPU slow"
-@@ -7075,6 +7082,11 @@ msgctxt "QUICK_HINT_OK_SETS"
+@@ -7075,6 +7083,11 @@ msgctxt "QUICK_HINT_OK_SETS"
  msgid "  OK sets"
  msgstr "  OK valide"
  
@@ -546,7 +532,7 @@ index d55bda7f..0aeeb013 100644
  #: core/ui/ui_screens.c
  msgctxt "QUICK_TITLE"
  msgid "Quick"
-@@ -7085,6 +7097,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
+@@ -7085,6 +7098,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
  msgid "# Signal tools"
  msgstr "# Signaux"
  
@@ -559,17 +545,10 @@ index d55bda7f..0aeeb013 100644
  msgctxt "QUICK_HINT"
  msgid "1-9 change  Hold OK save"
 diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
-index 97bb770d..1cf2f6be 100644
+index 97bb770d..ef2a6ab2 100644
 --- a/core/ui/lang/it.po
 +++ b/core/ui/lang/it.po
-@@ -1,6 +1,5 @@
- # SPDX-License-Identifier: MIT
- # Copyright (c) 2026 The RadioFoundry Authors
--# Copyright (c) 2026 lyra XE1POC (changes)
- #
- # The radio's strings in Italiano (it; docs/dev/translating.md). Kept in step with the source by
- # tools/i18n.py --sync: translate the empty msgstr lines; an empty one shows the English.
-@@ -13,23 +12,6 @@ msgstr ""
+@@ -13,23 +13,6 @@ msgstr ""
  "Content-Type: text/plain; charset=UTF-8\n"
  "Content-Transfer-Encoding: 8bit\n"
  
@@ -593,7 +572,7 @@ index 97bb770d..1cf2f6be 100644
  #: core/satellite/ui.c
  msgctxt "SATELLITE_ERR_TLE_SAVE"
  msgid "Couldn't save satellite TLE"
-@@ -375,6 +357,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
+@@ -375,6 +358,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
  msgid "Back to channels"
  msgstr "Torna ai canali"
  
@@ -605,7 +584,7 @@ index 97bb770d..1cf2f6be 100644
  #: core/ui/ui_app.c
  msgctxt "SCAN_TOAST_PICK_ZONES"
  msgid "Select zones in Zone scan list"
-@@ -425,6 +412,16 @@ msgctxt "TALK_TOAST_DEFAULT"
+@@ -425,6 +413,16 @@ msgctxt "TALK_TOAST_DEFAULT"
  msgid "Default: "
  msgstr "Predef.: "
  
@@ -622,7 +601,7 @@ index 97bb770d..1cf2f6be 100644
  #: core/ui/ui_app.c
  msgctxt "DIAL_TOAST_SPEED_DIAL"
  msgid "Speed dial "
-@@ -1960,6 +1957,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
+@@ -1960,6 +1958,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
  msgid "1-7 open  Back"
  msgstr "1-7 apri  Indietro"
  
@@ -634,7 +613,7 @@ index 97bb770d..1cf2f6be 100644
  #: core/ui/ui_menus.c
  msgctxt "ACT_ROW_TALK_TO"
  msgid "Talk to "
-@@ -2980,6 +2982,11 @@ msgctxt "CHAN_TOAST_DCS_DIGITS"
+@@ -2980,6 +2983,11 @@ msgctxt "CHAN_TOAST_DCS_DIGITS"
  msgid "DCS codes use digits 0-7"
  msgstr "Codici DCS: cifre 0-7"
  
@@ -646,7 +625,7 @@ index 97bb770d..1cf2f6be 100644
  #: core/ui/ui_menus.c
  msgctxt "CHAN_TOAST_NXDN_ID_MAX"
  msgid "NXDN IDs go up to 65519"
-@@ -4615,6 +4622,11 @@ msgctxt "VALUE_NEVER"
+@@ -4615,6 +4623,11 @@ msgctxt "VALUE_NEVER"
  msgid "Never"
  msgstr "Mai"
  
@@ -658,7 +637,7 @@ index 97bb770d..1cf2f6be 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_ACCENT_PINK"
  msgid "Pink"
-@@ -4625,11 +4637,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
+@@ -4625,11 +4638,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
  msgid "Centered Home"
  msgstr "Home centrata"
  
@@ -670,7 +649,7 @@ index 97bb770d..1cf2f6be 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_TAN"
  msgid "Bubble Tan"
-@@ -4640,11 +4647,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
+@@ -4640,11 +4648,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
  msgid "Bubble Olive"
  msgstr "Bolle oliva"
  
@@ -682,7 +661,7 @@ index 97bb770d..1cf2f6be 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_NAVY"
  msgid "Bubble Navy"
-@@ -4680,6 +4682,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
+@@ -4680,6 +4683,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
  msgid "Bubble Light Blue"
  msgstr "Bolle azzurre"
  
@@ -704,7 +683,7 @@ index 97bb770d..1cf2f6be 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_THEME_DARK"
  msgid "Dark"
-@@ -4845,6 +4862,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
+@@ -4845,6 +4863,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
  msgid "{Talkaround|TalkAr}"
  msgstr "{Modo diretto|Dir.}"
  
@@ -716,7 +695,7 @@ index 97bb770d..1cf2f6be 100644
  #: core/ui/ui_menus.c
  msgctxt "KEYFN_VALUE_DGID_UP"
  msgid "DG-ID up"
-@@ -5625,6 +5647,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
+@@ -5625,6 +5648,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
  msgid "Night theme: red only"
  msgstr "Tema notte: solo rosso"
  
@@ -728,7 +707,7 @@ index 97bb770d..1cf2f6be 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_WHY_NIGHT_GREEN_ONLY"
  msgid "Night theme uses green"
-@@ -5815,11 +5842,6 @@ msgctxt "SCAN_CHANNEL_LIST"
+@@ -5815,11 +5843,6 @@ msgctxt "SCAN_CHANNEL_LIST"
  msgid "Channel scan list"
  msgstr ""
  
@@ -740,7 +719,7 @@ index 97bb770d..1cf2f6be 100644
  #: core/ui/ui_menus.c
  msgctxt "SCAN_MENU_START"
  msgid "Start scan"
-@@ -5956,14 +5978,9 @@ msgid "No reply"
+@@ -5956,14 +5979,9 @@ msgid "No reply"
  msgstr ""
  
  #: core/ui/ui_menus.c
@@ -758,7 +737,7 @@ index 97bb770d..1cf2f6be 100644
  
  #: core/ui/ui_pin.c
  msgctxt "PIN_FOUR_HINT"
-@@ -6285,11 +6302,6 @@ msgctxt "VALUE_RAN_ONLY"
+@@ -6285,11 +6303,6 @@ msgctxt "VALUE_RAN_ONLY"
  msgid "RAN only"
  msgstr "Solo RAN"
  
@@ -770,7 +749,7 @@ index 97bb770d..1cf2f6be 100644
  #: core/ui/ui_screens.c
  msgctxt "HOME_STATE_P25T_HUNT"
  msgid "Finding system"
-@@ -6340,11 +6352,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
+@@ -6340,11 +6353,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
  msgid "Air Band AM"
  msgstr "Aereo AM"
  
@@ -782,7 +761,7 @@ index 97bb770d..1cf2f6be 100644
  #: core/ui/ui_screens.c
  msgctxt "HOME_CHIP_CPU_SLOW"
  msgid "CPU slow"
-@@ -7075,6 +7082,11 @@ msgctxt "QUICK_HINT_OK_SETS"
+@@ -7075,6 +7083,11 @@ msgctxt "QUICK_HINT_OK_SETS"
  msgid "  OK sets"
  msgstr "  OK imposta"
  
@@ -794,7 +773,7 @@ index 97bb770d..1cf2f6be 100644
  #: core/ui/ui_screens.c
  msgctxt "QUICK_TITLE"
  msgid "Quick"
-@@ -7085,6 +7097,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
+@@ -7085,6 +7098,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
  msgid "# Signal tools"
  msgstr "# Segnali"
  
@@ -807,17 +786,10 @@ index 97bb770d..1cf2f6be 100644
  msgctxt "QUICK_HINT"
  msgid "1-9 change  Hold OK save"
 diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
-index 30263975..9607e89b 100644
+index 30263975..08d9d703 100644
 --- a/core/ui/lang/zh.po
 +++ b/core/ui/lang/zh.po
-@@ -1,6 +1,5 @@
- # SPDX-License-Identifier: MIT
- # Copyright (c) 2026 The RadioFoundry Authors
--# Copyright (c) 2026 lyra XE1POC (changes)
- #
- # The radio's strings in 中文 (zh; docs/dev/translating.md). Kept in step with the source by
- # tools/i18n.py --sync: translate the empty msgstr lines; an empty one shows the English.
-@@ -15,23 +14,6 @@ msgstr ""
+@@ -15,23 +15,6 @@ msgstr ""
  "Content-Transfer-Encoding: 8bit\n"
  "X-Glyphs: utf8\n"
  
@@ -841,7 +813,7 @@ index 30263975..9607e89b 100644
  #: core/satellite/ui.c
  msgctxt "SATELLITE_ERR_TLE_SAVE"
  msgid "Couldn't save satellite TLE"
-@@ -377,6 +359,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
+@@ -377,6 +360,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
  msgid "Back to channels"
  msgstr "返回信道"
  
@@ -853,7 +825,7 @@ index 30263975..9607e89b 100644
  #: core/ui/ui_app.c
  msgctxt "SCAN_TOAST_PICK_ZONES"
  msgid "Select zones in Zone scan list"
-@@ -427,6 +414,16 @@ msgctxt "TALK_TOAST_DEFAULT"
+@@ -427,6 +415,16 @@ msgctxt "TALK_TOAST_DEFAULT"
  msgid "Default: "
  msgstr "默认： "
  
@@ -870,7 +842,7 @@ index 30263975..9607e89b 100644
  #: core/ui/ui_app.c
  msgctxt "DIAL_TOAST_SPEED_DIAL"
  msgid "Speed dial "
-@@ -1962,6 +1959,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
+@@ -1962,6 +1960,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
  msgid "1-7 open  Back"
  msgstr "1-7 打开  返回"
  
@@ -882,7 +854,7 @@ index 30263975..9607e89b 100644
  #: core/ui/ui_menus.c
  msgctxt "ACT_ROW_TALK_TO"
  msgid "Talk to "
-@@ -2982,6 +2984,11 @@ msgctxt "CHAN_TOAST_DCS_DIGITS"
+@@ -2982,6 +2985,11 @@ msgctxt "CHAN_TOAST_DCS_DIGITS"
  msgid "DCS codes use digits 0-7"
  msgstr "DCS 码仅用 0-7"
  
@@ -894,7 +866,7 @@ index 30263975..9607e89b 100644
  #: core/ui/ui_menus.c
  msgctxt "CHAN_TOAST_NXDN_ID_MAX"
  msgid "NXDN IDs go up to 65519"
-@@ -4617,6 +4624,11 @@ msgctxt "VALUE_NEVER"
+@@ -4617,6 +4625,11 @@ msgctxt "VALUE_NEVER"
  msgid "Never"
  msgstr "从不"
  
@@ -906,7 +878,7 @@ index 30263975..9607e89b 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_ACCENT_PINK"
  msgid "Pink"
-@@ -4627,11 +4639,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
+@@ -4627,11 +4640,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
  msgid "Centered Home"
  msgstr "主页中置"
  
@@ -918,7 +890,7 @@ index 30263975..9607e89b 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_TAN"
  msgid "Bubble Tan"
-@@ -4642,11 +4649,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
+@@ -4642,11 +4650,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
  msgid "Bubble Olive"
  msgstr "橄榄绿气泡"
  
@@ -930,7 +902,7 @@ index 30263975..9607e89b 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_NAVY"
  msgid "Bubble Navy"
-@@ -4682,6 +4684,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
+@@ -4682,6 +4685,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
  msgid "Bubble Light Blue"
  msgstr "浅蓝色气泡"
  
@@ -952,7 +924,7 @@ index 30263975..9607e89b 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_THEME_DARK"
  msgid "Dark"
-@@ -4847,6 +4864,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
+@@ -4847,6 +4865,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
  msgid "{Talkaround|TalkAr}"
  msgstr "{直通模式|直通}"
  
@@ -964,7 +936,7 @@ index 30263975..9607e89b 100644
  #: core/ui/ui_menus.c
  msgctxt "KEYFN_VALUE_DGID_UP"
  msgid "DG-ID up"
-@@ -5627,6 +5649,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
+@@ -5627,6 +5650,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
  msgid "Night theme: red only"
  msgstr "晚间主题：仅红色"
  
@@ -976,7 +948,7 @@ index 30263975..9607e89b 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_WHY_NIGHT_GREEN_ONLY"
  msgid "Night theme uses green"
-@@ -5817,11 +5844,6 @@ msgctxt "SCAN_CHANNEL_LIST"
+@@ -5817,11 +5845,6 @@ msgctxt "SCAN_CHANNEL_LIST"
  msgid "Channel scan list"
  msgstr ""
  
@@ -988,7 +960,7 @@ index 30263975..9607e89b 100644
  #: core/ui/ui_menus.c
  msgctxt "SCAN_MENU_START"
  msgid "Start scan"
-@@ -5958,14 +5980,9 @@ msgid "No reply"
+@@ -5958,14 +5981,9 @@ msgid "No reply"
  msgstr ""
  
  #: core/ui/ui_menus.c
@@ -1006,7 +978,7 @@ index 30263975..9607e89b 100644
  
  #: core/ui/ui_pin.c
  msgctxt "PIN_FOUR_HINT"
-@@ -6287,11 +6304,6 @@ msgctxt "VALUE_RAN_ONLY"
+@@ -6287,11 +6305,6 @@ msgctxt "VALUE_RAN_ONLY"
  msgid "RAN only"
  msgstr "仅 RAN"
  
@@ -1018,7 +990,7 @@ index 30263975..9607e89b 100644
  #: core/ui/ui_screens.c
  msgctxt "HOME_STATE_P25T_HUNT"
  msgid "Finding system"
-@@ -6342,11 +6354,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
+@@ -6342,11 +6355,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
  msgid "Air Band AM"
  msgstr "航空 AM"
  
@@ -1030,7 +1002,7 @@ index 30263975..9607e89b 100644
  #: core/ui/ui_screens.c
  msgctxt "HOME_CHIP_CPU_SLOW"
  msgid "CPU slow"
-@@ -7077,6 +7084,11 @@ msgctxt "QUICK_HINT_OK_SETS"
+@@ -7077,6 +7085,11 @@ msgctxt "QUICK_HINT_OK_SETS"
  msgid "  OK sets"
  msgstr "  OK 设定"
  
@@ -1042,7 +1014,7 @@ index 30263975..9607e89b 100644
  #: core/ui/ui_screens.c
  msgctxt "QUICK_TITLE"
  msgid "Quick"
-@@ -7087,6 +7099,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
+@@ -7087,6 +7100,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
  msgid "# Signal tools"
  msgstr "# 信号工具"
  
@@ -1885,3 +1857,29 @@ index e389b0ea..5136ab73 100644
  #if CONFIG_HOTSPOT_M17
  	hotspot_m17_style_checks();
  #endif
+diff --git a/tools/i18n.py b/tools/i18n.py
+index b10df1b5..99efaaf9 100755
+--- a/tools/i18n.py
++++ b/tools/i18n.py
+@@ -542,11 +542,20 @@ HEADER_ORDER = ["Project-Id-Version", "Language", "X-Language-Name", LATIN_NAME_
+         "Content-Type", "Content-Transfer-Encoding"]
+ 
+ 
++def other_notices(path):
++    """The catalog's copyright lines of others than the project: they stay when it is written again"""
++    if not os.path.exists(path):
++        return []
++    with open(path, encoding="utf-8", errors="replace") as f:
++        head = f.read(4000).split('msgid ""')[0]
++    return [x for x in head.splitlines() if re.match(r"# Copyright ", x) and "The RadioFoundry Authors" not in x]
++
++
+ def write_po(path, headers, entries, refs):
+     """entries: [(key, msgid, msgstr, fuzzy)] in source order; refs: {key: [files]}"""
+     code = headers.get("Language", "")
+     out = ["# SPDX-License-Identifier: MIT",
+-           "# Copyright (c) 2026 The RadioFoundry Authors",
++           "# Copyright (c) 2026 The RadioFoundry Authors"] + other_notices(path) + [
+            "#",
+            "# The radio's strings in %s (%s; docs/dev/translating.md). Kept in step with the source by"
+            % (headers.get("X-Language-Name", code), code),

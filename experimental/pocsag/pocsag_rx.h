@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 EA1NK
 // POCSAG (ITU-R M.584) at 512, 1200 and 2400 bit/s, either way up, from the FM discriminator at 32 kHz. The code words
 // are checked and repaired by the Phase 2 build's decoder (data_rx.h). Ahead of it, each rate has the average of one
 // bit's samples, so noise counts for less; and a word past repair costs its own characters ("?"), not the message.

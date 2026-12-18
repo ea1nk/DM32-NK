@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 EA1NK
 // AIS reception (ITU-R M.1371): 9600 bit/s GMSK from the FM discriminator at 32 kHz, NRZI, HDLC frames with their FCS,
 // and the fields of the messages that say who and where a station is. Integers only, no state outside ais_rx_t.
 #ifndef AIS_RX_H

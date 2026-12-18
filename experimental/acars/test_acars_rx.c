@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 EA1NK
 //   cc -O2 -Wall -Wextra -Werror -Iexperimental/data-rx experimental/acars/test_acars_rx.c -lm -o build/test_acars && build/test_acars [-v]
 #pragma GCC diagnostic ignored "-Wunused-function"
 #include "acars_rx.h"

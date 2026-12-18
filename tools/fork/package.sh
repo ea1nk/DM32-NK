@@ -1,5 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (c) 2026 EA1NK
 # Build the DM-32UV firmware from the committed HEAD and package it for the web flasher ("Use my own firmware build"):
 # build/release-local/rfoundry-dm32-<date>-<sha8>-estilos-vfo.bin, its .json manifest and SHA256SUMS. The previous
 # pair is removed (build/release-local/capturas stays). The checksums and the digital modes in the manifest are checked.
