@@ -56,6 +56,7 @@ cambiado:
 | dPMR | Muestra quién llama, el número o grupo al que llama, el código de canal y las emergencias, y guarda la llamada en Recientes | ETSI TS 102 658 5.2, 6.1.5 y anexo A |
 | M17 | Muestra el texto y la posición que van con la voz | Especificación M17 3.2 |
 | P25 y NXDN | Se avisa de las llamadas de emergencia. En P25 ya no se ignoran las llamadas con código de fabricante 01, que también es el estándar | TIA-102.AABF-A, NXDN TS 1-A 6.4 |
+| YSF, WIRES-X | También se entienden los nodos que mandan su posición en la respuesta (la forma larga); antes la radio actuaba como si no hubieran contestado. Aún sin probar con uno real | [Notas de RadioFoundry sobre YSF](https://radiofoundry.org/docs/spec/ysf-app) 5.2 |
 | YSF | Muestra el repetidor o hotspot por el que llega la llamada y, en DN, la distancia o la posición de quien llama | Especificación de Yaesu; la posición, de las [notas de RadioFoundry](https://radiofoundry.org/docs/spec/ysf-app) |
 
 Ya cumplían la norma: la desviación de todos los modos revisados, el filtro de recepción de P25 y su tratamiento de la voz
@@ -92,7 +93,7 @@ canales y los demás ajustes no cambian.
 | DMR | Tier II y Tier III troncal, RX y TX |
 | P25 | Fase 1 convencional y troncal, RX y TX |
 | NXDN48 y NXDN96 | Convencional y troncal Type-C |
-| YSF | V/D-1, DN y VW, con WIRES-X |
+| YSF | V/D-1, DN y VW, con WIRES-X y su lista y búsqueda de salas |
 | M17 | Voz con Codec 2. Experimental |
 | D-STAR | DV en el VFO y en memorias. Experimental |
 | dPMR | Voz en Modo 1, solo recepción. Experimental |

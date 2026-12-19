@@ -52,6 +52,7 @@ The digital modes were compared with their published standards (ETSI, TIA, NXDN 
 | dPMR | Shows who calls, the number or group called, the channel code and emergency calls, and keeps the call in Recent | ETSI TS 102 658 5.2, 6.1.5 and annex A |
 | M17 | Shows the text and the position sent with the voice | M17 specification 3.2 |
 | P25 and NXDN | Emergency calls are shown. In P25, calls with manufacturer code 01, which is also the standard one, are no longer ignored | TIA-102.AABF-A, NXDN TS 1-A 6.4 |
+| YSF, WIRES-X | Nodes that send their position with the reply (the long form) are understood too; before, the radio acted as if they had not answered. Not yet tried with a real one | [RadioFoundry's YSF notes](https://radiofoundry.org/docs/spec/ysf-app) 5.2 |
 | YSF | Shows the repeater or hotspot a call comes through and, in DN, the caller's distance or position | Yaesu's specification; the position, from [RadioFoundry's notes](https://radiofoundry.org/docs/spec/ysf-app) |
 
 Already as the standards say: the deviation of every mode checked, P25's receive filter and how P25 handles damaged voice.
@@ -87,7 +88,7 @@ Do you prefer every style? They are in the [`todos-los-temas`](../../tree/todos-
 | DMR | Tier II and Tier III trunking, RX and TX |
 | P25 | Phase 1, conventional and trunked, RX and TX |
 | NXDN48 and NXDN96 | Conventional and Type-C trunking |
-| YSF | V/D-1, DN and VW, with WIRES-X |
+| YSF | V/D-1, DN and VW, with WIRES-X and its room list and search |
 | M17 | Voice with Codec 2. Experimental |
 | D-STAR | DV in the VFO and in memories. Experimental |
 | dPMR | Mode 1 voice, receive only. Experimental |

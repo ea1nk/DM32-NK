@@ -1,17 +1,16 @@
 diff --git a/boards/dm32/freertos_board.h b/boards/dm32/freertos_board.h
-index 1805681..3bc69eb 100644
+index 30ab0d6..e36da64 100644
 --- a/boards/dm32/freertos_board.h
 +++ b/boards/dm32/freertos_board.h
-@@ -12,7 +12,11 @@
- // 1 KB from 34, the talk permit before keying 0.5 KB from 33). The debug link's tasks view reports the least free since
- // start (tasks.heap_min_free)
+@@ -14,7 +14,10 @@
  #if CONFIG_P25 && CONFIG_NXDN && CONFIG_YSF
--#define configTOTAL_HEAP_SIZE	(32 * 1024 + 512)
-+// Fork: the start-up and modem tasks get 16 words more each (make stack-check): its patches deepen the APRS identity
-+// load at start-up and the P25 receive path by a few bytes; the heap grows by the same 128 bytes
-+#define START_TASK_STACK	656
-+#define DMR_TASK_STACK		528
-+#define configTOTAL_HEAP_SIZE	(32 * 1024 + 512 + 128)
+ // Keep the full YSF image's LTO startup path inside the static stack margin.
+ #define START_TASK_STACK        704
+-#define configTOTAL_HEAP_SIZE   (32 * 1024 + 512 + 4 * (START_TASK_STACK - 640))
++// Fork: the modem task gets 16 words more (make stack-check): its patches deepen the P25 receive path by a few bytes;
++// the heap grows by the same 64 bytes
++#define DMR_TASK_STACK          528
++#define configTOTAL_HEAP_SIZE   (32 * 1024 + 512 + 4 * (START_TASK_STACK - 640) + 4 * (DMR_TASK_STACK - 512))
  #else
  // Smaller digital-mode sets can use larger task frames after LTO.
  // Add space for those stacks while keeping the same heap headroom.

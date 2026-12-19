@@ -1,5 +1,5 @@
 diff --git a/core/settings/settings.h b/core/settings/settings.h
-index d74a2aa7..af3cabaa 100644
+index d74a2aa..af3caba 100644
 --- a/core/settings/settings.h
 +++ b/core/settings/settings.h
 @@ -251,7 +251,7 @@ typedef struct {
@@ -12,7 +12,7 @@ index d74a2aa7..af3cabaa 100644
  	uint8_t zone_scan_dwell_25ms;	// was reserved_vfo
  	uint8_t home_name_first;	// 1: emphasize the memory channel name in Pink Home
 diff --git a/core/ui/gfx.c b/core/ui/gfx.c
-index 1362d348..b2e7738b 100644
+index 1362d34..b2e7738 100644
 --- a/core/ui/gfx.c
 +++ b/core/ui/gfx.c
 @@ -11,6 +11,7 @@ static int width, height, bpp, stride;	// stride in bytes
@@ -49,7 +49,7 @@ index 1362d348..b2e7738b 100644
  int gfx_bpp(void) { return bpp; }
  const void *gfx_framebuffer(void) { return fb_words; }
 diff --git a/core/ui/gfx.h b/core/ui/gfx.h
-index 57e995a2..7da272d8 100644
+index 57e995a..7da272d 100644
 --- a/core/ui/gfx.h
 +++ b/core/ui/gfx.h
 @@ -35,6 +35,9 @@ typedef uint16_t color_t;
@@ -63,13 +63,98 @@ index 57e995a2..7da272d8 100644
  int gfx_bpp(void);
  const void *gfx_framebuffer(void);
 diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
-index c64fa1d1..991901c6 100644
+index 38295a2..1f52e99 100644
 --- a/core/ui/lang/es.po
 +++ b/core/ui/lang/es.po
-@@ -13,23 +13,6 @@ msgstr ""
+@@ -13,108 +13,6 @@ msgstr ""
  "Content-Type: text/plain; charset=UTF-8\n"
  "Content-Transfer-Encoding: 8bit\n"
  
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REPLY_ISSUE"
+-msgid "Reply issue"
+-msgstr "Motivo"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REPLY_BYTES"
+-msgid "Reply bytes"
+-msgstr "Bytes de resp."
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REPLY_FIELDS"
+-msgid "Seq/St/ETX"
+-msgstr "Sec/Est/ETX"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_LAYOUT"
+-msgid "Layout"
+-msgstr "Formato"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_STATE"
+-msgid "Bad state"
+-msgstr "Estado inválido"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_NODE_ID"
+-msgid "Bad node ID"
+-msgstr "ID nodo inválido"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_CALL"
+-msgid "Bad call"
+-msgstr "Indicativo inválido"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_ROOM"
+-msgid "Bad room ID"
+-msgstr "ID sala inválido"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_OTHER_ROOM"
+-msgid "Wrong room"
+-msgstr "Sala incorrecta"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_STILL_LINKED"
+-msgid "Still linked"
+-msgstr "Sigue conectado"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_UNSUPPORTED"
+-msgid "Unsupported reply format"
+-msgstr "Formato de respuesta no compatible"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_ROOMS"
+-msgid "Rooms"
+-msgstr "Salas"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_SEARCH"
+-msgid "Search rooms"
+-msgstr "Buscar salas"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_EMPTY"
+-msgid "No rooms found"
+-msgstr "No se encontraron salas"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_PREV"
+-msgid "Previous page"
+-msgstr "Página anterior"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_NEXT"
+-msgid "Next page"
+-msgstr "Página siguiente"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_HINT"
+-msgid "OK connect  Back"
+-msgstr "OK conectar  Atrás"
+-
 -#: core/ui/ui_menus.c
 -msgctxt "YSF_WX_UNCONFIRMED"
 -msgid "Unconfirmed"
@@ -90,7 +175,7 @@ index c64fa1d1..991901c6 100644
  #: core/satellite/ui.c
  msgctxt "SATELLITE_ERR_TLE_SAVE"
  msgid "Couldn't save satellite TLE"
-@@ -375,6 +358,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
+@@ -460,6 +358,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
  msgid "Back to channels"
  msgstr "Volver a canales"
  
@@ -102,7 +187,7 @@ index c64fa1d1..991901c6 100644
  #: core/ui/ui_app.c
  msgctxt "SCAN_TOAST_PICK_ZONES"
  msgid "Select zones in Zone scan list"
-@@ -425,6 +413,16 @@ msgctxt "TALK_TOAST_DEFAULT"
+@@ -510,6 +413,16 @@ msgctxt "TALK_TOAST_DEFAULT"
  msgid "Default: "
  msgstr "Predet.: "
  
@@ -119,7 +204,7 @@ index c64fa1d1..991901c6 100644
  #: core/ui/ui_app.c
  msgctxt "DIAL_TOAST_SPEED_DIAL"
  msgid "Speed dial "
-@@ -1960,6 +1958,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
+@@ -2045,6 +1958,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
  msgid "1-7 open  Back"
  msgstr "1-7 abrir  Atrás"
  
@@ -131,7 +216,7 @@ index c64fa1d1..991901c6 100644
  #: core/ui/ui_menus.c
  msgctxt "ACT_ROW_TALK_TO"
  msgid "Talk to "
-@@ -2980,6 +2983,11 @@ msgctxt "CHAN_TOAST_DCS_DIGITS"
+@@ -3065,6 +2983,11 @@ msgctxt "CHAN_TOAST_DCS_DIGITS"
  msgid "DCS codes use digits 0-7"
  msgstr "Códigos DCS: dígitos 0-7"
  
@@ -143,7 +228,7 @@ index c64fa1d1..991901c6 100644
  #: core/ui/ui_menus.c
  msgctxt "CHAN_TOAST_NXDN_ID_MAX"
  msgid "NXDN IDs go up to 65519"
-@@ -4615,6 +4623,11 @@ msgctxt "VALUE_NEVER"
+@@ -4700,6 +4623,11 @@ msgctxt "VALUE_NEVER"
  msgid "Never"
  msgstr "Nunca"
  
@@ -155,7 +240,7 @@ index c64fa1d1..991901c6 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_ACCENT_PINK"
  msgid "Pink"
-@@ -4625,11 +4638,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
+@@ -4710,11 +4638,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
  msgid "Centered Home"
  msgstr "Inicio centrado"
  
@@ -167,7 +252,7 @@ index c64fa1d1..991901c6 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_TAN"
  msgid "Bubble Tan"
-@@ -4640,11 +4648,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
+@@ -4725,11 +4648,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
  msgid "Bubble Olive"
  msgstr "Burbujas oliva"
  
@@ -179,7 +264,7 @@ index c64fa1d1..991901c6 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_NAVY"
  msgid "Bubble Navy"
-@@ -4680,6 +4683,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
+@@ -4765,6 +4683,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
  msgid "Bubble Light Blue"
  msgstr "Burbujas celestes"
  
@@ -201,7 +286,7 @@ index c64fa1d1..991901c6 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_THEME_DARK"
  msgid "Dark"
-@@ -4845,6 +4863,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
+@@ -4930,6 +4863,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
  msgid "{Talkaround|TalkAr}"
  msgstr "{Modo directo|Direct}"
  
@@ -213,7 +298,7 @@ index c64fa1d1..991901c6 100644
  #: core/ui/ui_menus.c
  msgctxt "KEYFN_VALUE_DGID_UP"
  msgid "DG-ID up"
-@@ -5625,6 +5648,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
+@@ -5710,6 +5648,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
  msgid "Night theme: red only"
  msgstr "Tema noche: solo rojo"
  
@@ -225,7 +310,7 @@ index c64fa1d1..991901c6 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_WHY_NIGHT_GREEN_ONLY"
  msgid "Night theme uses green"
-@@ -5815,11 +5843,6 @@ msgctxt "SCAN_CHANNEL_LIST"
+@@ -5900,11 +5843,6 @@ msgctxt "SCAN_CHANNEL_LIST"
  msgid "Channel scan list"
  msgstr ""
  
@@ -237,25 +322,147 @@ index c64fa1d1..991901c6 100644
  #: core/ui/ui_menus.c
  msgctxt "SCAN_MENU_START"
  msgid "Start scan"
-@@ -5956,14 +5979,9 @@ msgid "No reply"
- msgstr "Sin respuesta"
+@@ -5975,6 +5913,91 @@ msgctxt "CPLUG_TITLE_OLD"
+ msgid "Old codeplug"
+ msgstr "Codeplug anterior"
+ 
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_EMPTY"
++msgid "No rooms found"
++msgstr "No se encontraron salas"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_NO_REPLY"
++msgid "No reply"
++msgstr "Sin respuesta"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_WAITING"
++msgid "Waiting for node"
++msgstr "Esperando al nodo"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_PREV"
++msgid "Previous page"
++msgstr "Página anterior"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_NEXT"
++msgid "Next page"
++msgstr "Página siguiente"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_ROOMS"
++msgid "Rooms"
++msgstr "Salas"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_HINT"
++msgid "OK connect  Back"
++msgstr "OK conectar  Atrás"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REPLY_ISSUE"
++msgid "Reply issue"
++msgstr "Motivo"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REPLY_BYTES"
++msgid "Reply bytes"
++msgstr "Bytes de resp."
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REPLY_FIELDS"
++msgid "Seq/St/ETX"
++msgstr "Sec/Est/ETX"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_LAYOUT"
++msgid "Layout"
++msgstr "Formato"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_STATE"
++msgid "Bad state"
++msgstr "Estado inválido"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_NODE_ID"
++msgid "Bad node ID"
++msgstr "ID nodo inválido"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_CALL"
++msgid "Bad call"
++msgstr "Indicativo inválido"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_ROOM"
++msgid "Bad room ID"
++msgstr "ID sala inválido"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_OTHER_ROOM"
++msgid "Wrong room"
++msgstr "Sala incorrecta"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_STILL_LINKED"
++msgid "Still linked"
++msgstr "Sigue conectado"
++
+ #: core/ui/ui_menus.c
+ msgctxt "YSF_WX_FIND"
+ msgid "Find node"
+@@ -6005,16 +6028,16 @@ msgctxt "YSF_WX_ROOM"
+ msgid "Room"
+ msgstr "Sala"
+ 
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_SEARCH"
++msgid "Search rooms"
++msgstr "Buscar salas"
++
+ #: core/ui/ui_menus.c
+ msgctxt "YSF_WX_READY"
+ msgid "Ready"
+ msgstr "Listo"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_WAITING"
+-msgid "Waiting for node"
+-msgstr "Esperando al nodo"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "YSF_WX_LINKED"
+ msgid "Connected"
+@@ -6036,19 +6059,14 @@ msgid "Unavailable"
+ msgstr "No disponible"
  
  #: core/ui/ui_menus.c
+-msgctxt "YSF_WX_NO_REPLY"
+-msgid "No reply"
+-msgstr "Sin respuesta"
+-
+-#: core/ui/ui_menus.c
 -msgctxt "YSF_WX_REFUSED"
 -msgid "TX refused"
 -msgstr "TX rechazado"
--
--#: core/ui/ui_menus.c
--msgctxt "YSF_WX_ENTER_ID"
--msgid "Enter a 5-digit ID"
--msgstr "Escribe un ID de 5 dígitos"
 +msgctxt "YSF_WX_UNCONFIRMED"
 +msgid "Unconfirmed"
 +msgstr "Sin confirmar"
  
+ #: core/ui/ui_menus.c
+-msgctxt "YSF_WX_ENTER_ID"
+-msgid "Enter a 5-digit ID"
+-msgstr "Escribe un ID de 5 dígitos"
++msgctxt "YSF_WX_UNSUPPORTED"
++msgid "Unsupported reply format"
++msgstr "Formato de respuesta no compatible"
+ 
  #: core/ui/ui_pin.c
  msgctxt "PIN_FOUR_HINT"
-@@ -6285,11 +6303,6 @@ msgctxt "VALUE_RAN_ONLY"
+@@ -6370,11 +6388,6 @@ msgctxt "VALUE_RAN_ONLY"
  msgid "RAN only"
  msgstr "Solo RAN"
  
@@ -267,7 +474,7 @@ index c64fa1d1..991901c6 100644
  #: core/ui/ui_screens.c
  msgctxt "HOME_STATE_P25T_HUNT"
  msgid "Finding system"
-@@ -6340,11 +6353,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
+@@ -6425,11 +6438,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
  msgid "Air Band AM"
  msgstr "Banda aérea AM"
  
@@ -279,7 +486,7 @@ index c64fa1d1..991901c6 100644
  #: core/ui/ui_screens.c
  msgctxt "HOME_CHIP_CPU_SLOW"
  msgid "CPU slow"
-@@ -7075,6 +7083,11 @@ msgctxt "QUICK_HINT_OK_SETS"
+@@ -7160,6 +7168,11 @@ msgctxt "QUICK_HINT_OK_SETS"
  msgid "  OK sets"
  msgstr "  OK fija"
  
@@ -291,7 +498,7 @@ index c64fa1d1..991901c6 100644
  #: core/ui/ui_screens.c
  msgctxt "QUICK_TITLE"
  msgid "Quick"
-@@ -7085,6 +7098,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
+@@ -7170,6 +7183,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
  msgid "# Signal tools"
  msgstr "# Señales"
  
@@ -304,13 +511,98 @@ index c64fa1d1..991901c6 100644
  msgctxt "QUICK_HINT"
  msgid "1-9 change  Hold OK save"
 diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
-index d55bda7f..82c7e6f8 100644
+index 89080a0..b6340d7 100644
 --- a/core/ui/lang/fr.po
 +++ b/core/ui/lang/fr.po
-@@ -13,23 +13,6 @@ msgstr ""
+@@ -13,108 +13,6 @@ msgstr ""
  "Content-Type: text/plain; charset=UTF-8\n"
  "Content-Transfer-Encoding: 8bit\n"
  
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REPLY_ISSUE"
+-msgid "Reply issue"
+-msgstr "Motif"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REPLY_BYTES"
+-msgid "Reply bytes"
+-msgstr "Octets reçus"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REPLY_FIELDS"
+-msgid "Seq/St/ETX"
+-msgstr "Séq/État/ETX"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_LAYOUT"
+-msgid "Layout"
+-msgstr "Format"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_STATE"
+-msgid "Bad state"
+-msgstr "État invalide"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_NODE_ID"
+-msgid "Bad node ID"
+-msgstr "ID noeud invalide"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_CALL"
+-msgid "Bad call"
+-msgstr "Indicatif erroné"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_ROOM"
+-msgid "Bad room ID"
+-msgstr "ID salle invalide"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_OTHER_ROOM"
+-msgid "Wrong room"
+-msgstr "Autre salle"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_STILL_LINKED"
+-msgid "Still linked"
+-msgstr "Toujours lié"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_UNSUPPORTED"
+-msgid "Unsupported reply format"
+-msgstr "Format de réponse non pris en charge"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_ROOMS"
+-msgid "Rooms"
+-msgstr "Salons"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_SEARCH"
+-msgid "Search rooms"
+-msgstr "Chercher un salon"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_EMPTY"
+-msgid "No rooms found"
+-msgstr "Aucun salon trouvé"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_PREV"
+-msgid "Previous page"
+-msgstr "Page précédente"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_NEXT"
+-msgid "Next page"
+-msgstr "Page suivante"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_HINT"
+-msgid "OK connect  Back"
+-msgstr "OK connexion  Retour"
+-
 -#: core/ui/ui_menus.c
 -msgctxt "YSF_WX_UNCONFIRMED"
 -msgid "Unconfirmed"
@@ -331,7 +623,7 @@ index d55bda7f..82c7e6f8 100644
  #: core/satellite/ui.c
  msgctxt "SATELLITE_ERR_TLE_SAVE"
  msgid "Couldn't save satellite TLE"
-@@ -375,6 +358,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
+@@ -460,6 +358,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
  msgid "Back to channels"
  msgstr "Retour aux canaux"
  
@@ -343,7 +635,7 @@ index d55bda7f..82c7e6f8 100644
  #: core/ui/ui_app.c
  msgctxt "SCAN_TOAST_PICK_ZONES"
  msgid "Select zones in Zone scan list"
-@@ -425,6 +413,16 @@ msgctxt "TALK_TOAST_DEFAULT"
+@@ -510,6 +413,16 @@ msgctxt "TALK_TOAST_DEFAULT"
  msgid "Default: "
  msgstr "Par défaut : "
  
@@ -360,7 +652,7 @@ index d55bda7f..82c7e6f8 100644
  #: core/ui/ui_app.c
  msgctxt "DIAL_TOAST_SPEED_DIAL"
  msgid "Speed dial "
-@@ -1960,6 +1958,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
+@@ -2045,6 +1958,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
  msgid "1-7 open  Back"
  msgstr "1-7 ouvrir  Retour"
  
@@ -372,7 +664,7 @@ index d55bda7f..82c7e6f8 100644
  #: core/ui/ui_menus.c
  msgctxt "ACT_ROW_TALK_TO"
  msgid "Talk to "
-@@ -2980,6 +2983,11 @@ msgctxt "CHAN_TOAST_DCS_DIGITS"
+@@ -3065,6 +2983,11 @@ msgctxt "CHAN_TOAST_DCS_DIGITS"
  msgid "DCS codes use digits 0-7"
  msgstr "Codes DCS: 0 à 7"
  
@@ -384,7 +676,7 @@ index d55bda7f..82c7e6f8 100644
  #: core/ui/ui_menus.c
  msgctxt "CHAN_TOAST_NXDN_ID_MAX"
  msgid "NXDN IDs go up to 65519"
-@@ -4615,6 +4623,11 @@ msgctxt "VALUE_NEVER"
+@@ -4700,6 +4623,11 @@ msgctxt "VALUE_NEVER"
  msgid "Never"
  msgstr "Jamais"
  
@@ -396,7 +688,7 @@ index d55bda7f..82c7e6f8 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_ACCENT_PINK"
  msgid "Pink"
-@@ -4625,11 +4638,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
+@@ -4710,11 +4638,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
  msgid "Centered Home"
  msgstr "Accueil centré"
  
@@ -408,7 +700,7 @@ index d55bda7f..82c7e6f8 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_TAN"
  msgid "Bubble Tan"
-@@ -4640,11 +4648,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
+@@ -4725,11 +4648,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
  msgid "Bubble Olive"
  msgstr "Bulles olive"
  
@@ -420,7 +712,7 @@ index d55bda7f..82c7e6f8 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_NAVY"
  msgid "Bubble Navy"
-@@ -4680,6 +4683,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
+@@ -4765,6 +4683,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
  msgid "Bubble Light Blue"
  msgstr "Bulles bleu clair"
  
@@ -442,7 +734,7 @@ index d55bda7f..82c7e6f8 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_THEME_DARK"
  msgid "Dark"
-@@ -4845,6 +4863,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
+@@ -4930,6 +4863,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
  msgid "{Talkaround|TalkAr}"
  msgstr "{Mode direct|Direct}"
  
@@ -454,7 +746,7 @@ index d55bda7f..82c7e6f8 100644
  #: core/ui/ui_menus.c
  msgctxt "KEYFN_VALUE_DGID_UP"
  msgid "DG-ID up"
-@@ -5625,6 +5648,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
+@@ -5710,6 +5648,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
  msgid "Night theme: red only"
  msgstr "Thème nuit : rouge seul"
  
@@ -466,7 +758,7 @@ index d55bda7f..82c7e6f8 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_WHY_NIGHT_GREEN_ONLY"
  msgid "Night theme uses green"
-@@ -5815,11 +5843,6 @@ msgctxt "SCAN_CHANNEL_LIST"
+@@ -5900,11 +5843,6 @@ msgctxt "SCAN_CHANNEL_LIST"
  msgid "Channel scan list"
  msgstr ""
  
@@ -478,25 +770,144 @@ index d55bda7f..82c7e6f8 100644
  #: core/ui/ui_menus.c
  msgctxt "SCAN_MENU_START"
  msgid "Start scan"
-@@ -5956,14 +5979,9 @@ msgid "No reply"
+@@ -5975,6 +5913,91 @@ msgctxt "CPLUG_TITLE_OLD"
+ msgid "Old codeplug"
+ msgstr "Ancien codeplug"
+ 
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_EMPTY"
++msgid "No rooms found"
++msgstr "Aucun salon trouvé"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_NO_REPLY"
++msgid "No reply"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_WAITING"
++msgid "Waiting for node"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_PREV"
++msgid "Previous page"
++msgstr "Page précédente"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_NEXT"
++msgid "Next page"
++msgstr "Page suivante"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_ROOMS"
++msgid "Rooms"
++msgstr "Salons"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_HINT"
++msgid "OK connect  Back"
++msgstr "OK connexion  Retour"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REPLY_ISSUE"
++msgid "Reply issue"
++msgstr "Motif"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REPLY_BYTES"
++msgid "Reply bytes"
++msgstr "Octets reçus"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REPLY_FIELDS"
++msgid "Seq/St/ETX"
++msgstr "Séq/État/ETX"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_LAYOUT"
++msgid "Layout"
++msgstr "Format"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_STATE"
++msgid "Bad state"
++msgstr "État invalide"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_NODE_ID"
++msgid "Bad node ID"
++msgstr "ID noeud invalide"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_CALL"
++msgid "Bad call"
++msgstr "Indicatif erroné"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_ROOM"
++msgid "Bad room ID"
++msgstr "ID salle invalide"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_OTHER_ROOM"
++msgid "Wrong room"
++msgstr "Autre salle"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_STILL_LINKED"
++msgid "Still linked"
++msgstr "Toujours lié"
++
+ #: core/ui/ui_menus.c
+ msgctxt "YSF_WX_FIND"
+ msgid "Find node"
+@@ -6006,13 +6029,13 @@ msgid "Room"
  msgstr ""
  
  #: core/ui/ui_menus.c
--msgctxt "YSF_WX_REFUSED"
--msgid "TX refused"
+-msgctxt "YSF_WX_READY"
+-msgid "Ready"
+-msgstr ""
++msgctxt "YSF_WX_SEARCH"
++msgid "Search rooms"
++msgstr "Chercher un salon"
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "YSF_WX_WAITING"
+-msgid "Waiting for node"
++msgctxt "YSF_WX_READY"
++msgid "Ready"
+ msgstr ""
+ 
+ #: core/ui/ui_menus.c
+@@ -6036,19 +6059,14 @@ msgid "Unavailable"
+ msgstr ""
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "YSF_WX_NO_REPLY"
+-msgid "No reply"
 -msgstr ""
 -
 -#: core/ui/ui_menus.c
--msgctxt "YSF_WX_ENTER_ID"
--msgid "Enter a 5-digit ID"
+-msgctxt "YSF_WX_REFUSED"
+-msgid "TX refused"
 -msgstr ""
 +msgctxt "YSF_WX_UNCONFIRMED"
 +msgid "Unconfirmed"
 +msgstr "Non confirmé"
  
+ #: core/ui/ui_menus.c
+-msgctxt "YSF_WX_ENTER_ID"
+-msgid "Enter a 5-digit ID"
+-msgstr ""
++msgctxt "YSF_WX_UNSUPPORTED"
++msgid "Unsupported reply format"
++msgstr "Format de réponse non pris en charge"
+ 
  #: core/ui/ui_pin.c
  msgctxt "PIN_FOUR_HINT"
-@@ -6285,11 +6303,6 @@ msgctxt "VALUE_RAN_ONLY"
+@@ -6370,11 +6388,6 @@ msgctxt "VALUE_RAN_ONLY"
  msgid "RAN only"
  msgstr "RAN seul"
  
@@ -508,7 +919,7 @@ index d55bda7f..82c7e6f8 100644
  #: core/ui/ui_screens.c
  msgctxt "HOME_STATE_P25T_HUNT"
  msgid "Finding system"
-@@ -6340,11 +6353,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
+@@ -6425,11 +6438,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
  msgid "Air Band AM"
  msgstr "Bande Aviation AM"
  
@@ -520,7 +931,7 @@ index d55bda7f..82c7e6f8 100644
  #: core/ui/ui_screens.c
  msgctxt "HOME_CHIP_CPU_SLOW"
  msgid "CPU slow"
-@@ -7075,6 +7083,11 @@ msgctxt "QUICK_HINT_OK_SETS"
+@@ -7160,6 +7168,11 @@ msgctxt "QUICK_HINT_OK_SETS"
  msgid "  OK sets"
  msgstr "  OK valide"
  
@@ -532,7 +943,7 @@ index d55bda7f..82c7e6f8 100644
  #: core/ui/ui_screens.c
  msgctxt "QUICK_TITLE"
  msgid "Quick"
-@@ -7085,6 +7098,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
+@@ -7170,6 +7183,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
  msgid "# Signal tools"
  msgstr "# Signaux"
  
@@ -545,13 +956,98 @@ index d55bda7f..82c7e6f8 100644
  msgctxt "QUICK_HINT"
  msgid "1-9 change  Hold OK save"
 diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
-index 97bb770d..ef2a6ab2 100644
+index e4552d0..f480670 100644
 --- a/core/ui/lang/it.po
 +++ b/core/ui/lang/it.po
-@@ -13,23 +13,6 @@ msgstr ""
+@@ -13,108 +13,6 @@ msgstr ""
  "Content-Type: text/plain; charset=UTF-8\n"
  "Content-Transfer-Encoding: 8bit\n"
  
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REPLY_ISSUE"
+-msgid "Reply issue"
+-msgstr "Motivo"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REPLY_BYTES"
+-msgid "Reply bytes"
+-msgstr "Byte risposta"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REPLY_FIELDS"
+-msgid "Seq/St/ETX"
+-msgstr "Seq/St/ETX"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_LAYOUT"
+-msgid "Layout"
+-msgstr "Formato"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_STATE"
+-msgid "Bad state"
+-msgstr "Stato errato"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_NODE_ID"
+-msgid "Bad node ID"
+-msgstr "ID nodo errato"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_CALL"
+-msgid "Bad call"
+-msgstr "Nominativo errato"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_ROOM"
+-msgid "Bad room ID"
+-msgstr "ID sala errato"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_OTHER_ROOM"
+-msgid "Wrong room"
+-msgstr "Altra sala"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_STILL_LINKED"
+-msgid "Still linked"
+-msgstr "Ancora connesso"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_UNSUPPORTED"
+-msgid "Unsupported reply format"
+-msgstr "Formato risposta non supportato"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_ROOMS"
+-msgid "Rooms"
+-msgstr "Stanze"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_SEARCH"
+-msgid "Search rooms"
+-msgstr "Cerca stanze"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_EMPTY"
+-msgid "No rooms found"
+-msgstr "Nessuna stanza trovata"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_PREV"
+-msgid "Previous page"
+-msgstr "Pagina precedente"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_NEXT"
+-msgid "Next page"
+-msgstr "Pagina successiva"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_HINT"
+-msgid "OK connect  Back"
+-msgstr "OK collega  Indietro"
+-
 -#: core/ui/ui_menus.c
 -msgctxt "YSF_WX_UNCONFIRMED"
 -msgid "Unconfirmed"
@@ -572,7 +1068,7 @@ index 97bb770d..ef2a6ab2 100644
  #: core/satellite/ui.c
  msgctxt "SATELLITE_ERR_TLE_SAVE"
  msgid "Couldn't save satellite TLE"
-@@ -375,6 +358,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
+@@ -460,6 +358,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
  msgid "Back to channels"
  msgstr "Torna ai canali"
  
@@ -584,7 +1080,7 @@ index 97bb770d..ef2a6ab2 100644
  #: core/ui/ui_app.c
  msgctxt "SCAN_TOAST_PICK_ZONES"
  msgid "Select zones in Zone scan list"
-@@ -425,6 +413,16 @@ msgctxt "TALK_TOAST_DEFAULT"
+@@ -510,6 +413,16 @@ msgctxt "TALK_TOAST_DEFAULT"
  msgid "Default: "
  msgstr "Predef.: "
  
@@ -601,7 +1097,7 @@ index 97bb770d..ef2a6ab2 100644
  #: core/ui/ui_app.c
  msgctxt "DIAL_TOAST_SPEED_DIAL"
  msgid "Speed dial "
-@@ -1960,6 +1958,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
+@@ -2045,6 +1958,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
  msgid "1-7 open  Back"
  msgstr "1-7 apri  Indietro"
  
@@ -613,7 +1109,7 @@ index 97bb770d..ef2a6ab2 100644
  #: core/ui/ui_menus.c
  msgctxt "ACT_ROW_TALK_TO"
  msgid "Talk to "
-@@ -2980,6 +2983,11 @@ msgctxt "CHAN_TOAST_DCS_DIGITS"
+@@ -3065,6 +2983,11 @@ msgctxt "CHAN_TOAST_DCS_DIGITS"
  msgid "DCS codes use digits 0-7"
  msgstr "Codici DCS: cifre 0-7"
  
@@ -625,7 +1121,7 @@ index 97bb770d..ef2a6ab2 100644
  #: core/ui/ui_menus.c
  msgctxt "CHAN_TOAST_NXDN_ID_MAX"
  msgid "NXDN IDs go up to 65519"
-@@ -4615,6 +4623,11 @@ msgctxt "VALUE_NEVER"
+@@ -4700,6 +4623,11 @@ msgctxt "VALUE_NEVER"
  msgid "Never"
  msgstr "Mai"
  
@@ -637,7 +1133,7 @@ index 97bb770d..ef2a6ab2 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_ACCENT_PINK"
  msgid "Pink"
-@@ -4625,11 +4638,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
+@@ -4710,11 +4638,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
  msgid "Centered Home"
  msgstr "Home centrata"
  
@@ -649,7 +1145,7 @@ index 97bb770d..ef2a6ab2 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_TAN"
  msgid "Bubble Tan"
-@@ -4640,11 +4648,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
+@@ -4725,11 +4648,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
  msgid "Bubble Olive"
  msgstr "Bolle oliva"
  
@@ -661,7 +1157,7 @@ index 97bb770d..ef2a6ab2 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_NAVY"
  msgid "Bubble Navy"
-@@ -4680,6 +4683,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
+@@ -4765,6 +4683,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
  msgid "Bubble Light Blue"
  msgstr "Bolle azzurre"
  
@@ -683,7 +1179,7 @@ index 97bb770d..ef2a6ab2 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_THEME_DARK"
  msgid "Dark"
-@@ -4845,6 +4863,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
+@@ -4930,6 +4863,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
  msgid "{Talkaround|TalkAr}"
  msgstr "{Modo diretto|Dir.}"
  
@@ -695,7 +1191,7 @@ index 97bb770d..ef2a6ab2 100644
  #: core/ui/ui_menus.c
  msgctxt "KEYFN_VALUE_DGID_UP"
  msgid "DG-ID up"
-@@ -5625,6 +5648,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
+@@ -5710,6 +5648,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
  msgid "Night theme: red only"
  msgstr "Tema notte: solo rosso"
  
@@ -707,7 +1203,7 @@ index 97bb770d..ef2a6ab2 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_WHY_NIGHT_GREEN_ONLY"
  msgid "Night theme uses green"
-@@ -5815,11 +5843,6 @@ msgctxt "SCAN_CHANNEL_LIST"
+@@ -5900,11 +5843,6 @@ msgctxt "SCAN_CHANNEL_LIST"
  msgid "Channel scan list"
  msgstr ""
  
@@ -719,25 +1215,144 @@ index 97bb770d..ef2a6ab2 100644
  #: core/ui/ui_menus.c
  msgctxt "SCAN_MENU_START"
  msgid "Start scan"
-@@ -5956,14 +5979,9 @@ msgid "No reply"
+@@ -5975,6 +5913,91 @@ msgctxt "CPLUG_TITLE_OLD"
+ msgid "Old codeplug"
+ msgstr "Codeplug precedente"
+ 
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_EMPTY"
++msgid "No rooms found"
++msgstr "Nessuna stanza trovata"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_NO_REPLY"
++msgid "No reply"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_WAITING"
++msgid "Waiting for node"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_PREV"
++msgid "Previous page"
++msgstr "Pagina precedente"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_NEXT"
++msgid "Next page"
++msgstr "Pagina successiva"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_ROOMS"
++msgid "Rooms"
++msgstr "Stanze"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_HINT"
++msgid "OK connect  Back"
++msgstr "OK collega  Indietro"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REPLY_ISSUE"
++msgid "Reply issue"
++msgstr "Motivo"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REPLY_BYTES"
++msgid "Reply bytes"
++msgstr "Byte risposta"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REPLY_FIELDS"
++msgid "Seq/St/ETX"
++msgstr "Seq/St/ETX"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_LAYOUT"
++msgid "Layout"
++msgstr "Formato"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_STATE"
++msgid "Bad state"
++msgstr "Stato errato"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_NODE_ID"
++msgid "Bad node ID"
++msgstr "ID nodo errato"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_CALL"
++msgid "Bad call"
++msgstr "Nominativo errato"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_ROOM"
++msgid "Bad room ID"
++msgstr "ID sala errato"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_OTHER_ROOM"
++msgid "Wrong room"
++msgstr "Altra sala"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_STILL_LINKED"
++msgid "Still linked"
++msgstr "Ancora connesso"
++
+ #: core/ui/ui_menus.c
+ msgctxt "YSF_WX_FIND"
+ msgid "Find node"
+@@ -6006,13 +6029,13 @@ msgid "Room"
  msgstr ""
  
  #: core/ui/ui_menus.c
--msgctxt "YSF_WX_REFUSED"
--msgid "TX refused"
+-msgctxt "YSF_WX_READY"
+-msgid "Ready"
+-msgstr ""
++msgctxt "YSF_WX_SEARCH"
++msgid "Search rooms"
++msgstr "Cerca stanze"
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "YSF_WX_WAITING"
+-msgid "Waiting for node"
++msgctxt "YSF_WX_READY"
++msgid "Ready"
+ msgstr ""
+ 
+ #: core/ui/ui_menus.c
+@@ -6036,19 +6059,14 @@ msgid "Unavailable"
+ msgstr ""
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "YSF_WX_NO_REPLY"
+-msgid "No reply"
 -msgstr ""
 -
 -#: core/ui/ui_menus.c
--msgctxt "YSF_WX_ENTER_ID"
--msgid "Enter a 5-digit ID"
+-msgctxt "YSF_WX_REFUSED"
+-msgid "TX refused"
 -msgstr ""
 +msgctxt "YSF_WX_UNCONFIRMED"
 +msgid "Unconfirmed"
 +msgstr "Non confermato"
  
+ #: core/ui/ui_menus.c
+-msgctxt "YSF_WX_ENTER_ID"
+-msgid "Enter a 5-digit ID"
+-msgstr ""
++msgctxt "YSF_WX_UNSUPPORTED"
++msgid "Unsupported reply format"
++msgstr "Formato risposta non supportato"
+ 
  #: core/ui/ui_pin.c
  msgctxt "PIN_FOUR_HINT"
-@@ -6285,11 +6303,6 @@ msgctxt "VALUE_RAN_ONLY"
+@@ -6370,11 +6388,6 @@ msgctxt "VALUE_RAN_ONLY"
  msgid "RAN only"
  msgstr "Solo RAN"
  
@@ -749,7 +1364,7 @@ index 97bb770d..ef2a6ab2 100644
  #: core/ui/ui_screens.c
  msgctxt "HOME_STATE_P25T_HUNT"
  msgid "Finding system"
-@@ -6340,11 +6353,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
+@@ -6425,11 +6438,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
  msgid "Air Band AM"
  msgstr "Aereo AM"
  
@@ -761,7 +1376,7 @@ index 97bb770d..ef2a6ab2 100644
  #: core/ui/ui_screens.c
  msgctxt "HOME_CHIP_CPU_SLOW"
  msgid "CPU slow"
-@@ -7075,6 +7083,11 @@ msgctxt "QUICK_HINT_OK_SETS"
+@@ -7160,6 +7168,11 @@ msgctxt "QUICK_HINT_OK_SETS"
  msgid "  OK sets"
  msgstr "  OK imposta"
  
@@ -773,7 +1388,7 @@ index 97bb770d..ef2a6ab2 100644
  #: core/ui/ui_screens.c
  msgctxt "QUICK_TITLE"
  msgid "Quick"
-@@ -7085,6 +7098,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
+@@ -7170,6 +7183,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
  msgid "# Signal tools"
  msgstr "# Segnali"
  
@@ -786,13 +1401,98 @@ index 97bb770d..ef2a6ab2 100644
  msgctxt "QUICK_HINT"
  msgid "1-9 change  Hold OK save"
 diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
-index 30263975..08d9d703 100644
+index 43d06ff..827193a 100644
 --- a/core/ui/lang/zh.po
 +++ b/core/ui/lang/zh.po
-@@ -15,23 +15,6 @@ msgstr ""
+@@ -15,108 +15,6 @@ msgstr ""
  "Content-Transfer-Encoding: 8bit\n"
  "X-Glyphs: utf8\n"
  
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REPLY_ISSUE"
+-msgid "Reply issue"
+-msgstr "应答错误"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REPLY_BYTES"
+-msgid "Reply bytes"
+-msgstr "应答数据"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REPLY_FIELDS"
+-msgid "Seq/St/ETX"
+-msgstr "编号/状态/ETX"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_LAYOUT"
+-msgid "Layout"
+-msgstr "格式"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_STATE"
+-msgid "Bad state"
+-msgstr "状态错误"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_NODE_ID"
+-msgid "Bad node ID"
+-msgstr "电台ID错误"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_CALL"
+-msgid "Bad call"
+-msgstr "呼号错误"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_ROOM"
+-msgid "Bad room ID"
+-msgstr "通话室ID错误"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_OTHER_ROOM"
+-msgid "Wrong room"
+-msgstr "其他通话室"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_STILL_LINKED"
+-msgid "Still linked"
+-msgstr "未断开连接"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_UNSUPPORTED"
+-msgid "Unsupported reply format"
+-msgstr "不支持的应答格式"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_ROOMS"
+-msgid "Rooms"
+-msgstr "通话室"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_SEARCH"
+-msgid "Search rooms"
+-msgstr "搜索通话室"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_EMPTY"
+-msgid "No rooms found"
+-msgstr "未找到通话室"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_PREV"
+-msgid "Previous page"
+-msgstr "上一页"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_NEXT"
+-msgid "Next page"
+-msgstr "下一页"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_HINT"
+-msgid "OK connect  Back"
+-msgstr "确定连接  返回"
+-
 -#: core/ui/ui_menus.c
 -msgctxt "YSF_WX_UNCONFIRMED"
 -msgid "Unconfirmed"
@@ -813,7 +1513,7 @@ index 30263975..08d9d703 100644
  #: core/satellite/ui.c
  msgctxt "SATELLITE_ERR_TLE_SAVE"
  msgid "Couldn't save satellite TLE"
-@@ -377,6 +360,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
+@@ -462,6 +360,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
  msgid "Back to channels"
  msgstr "返回信道"
  
@@ -825,7 +1525,7 @@ index 30263975..08d9d703 100644
  #: core/ui/ui_app.c
  msgctxt "SCAN_TOAST_PICK_ZONES"
  msgid "Select zones in Zone scan list"
-@@ -427,6 +415,16 @@ msgctxt "TALK_TOAST_DEFAULT"
+@@ -512,6 +415,16 @@ msgctxt "TALK_TOAST_DEFAULT"
  msgid "Default: "
  msgstr "默认： "
  
@@ -842,7 +1542,7 @@ index 30263975..08d9d703 100644
  #: core/ui/ui_app.c
  msgctxt "DIAL_TOAST_SPEED_DIAL"
  msgid "Speed dial "
-@@ -1962,6 +1960,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
+@@ -2047,6 +1960,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
  msgid "1-7 open  Back"
  msgstr "1-7 打开  返回"
  
@@ -854,7 +1554,7 @@ index 30263975..08d9d703 100644
  #: core/ui/ui_menus.c
  msgctxt "ACT_ROW_TALK_TO"
  msgid "Talk to "
-@@ -2982,6 +2985,11 @@ msgctxt "CHAN_TOAST_DCS_DIGITS"
+@@ -3067,6 +2985,11 @@ msgctxt "CHAN_TOAST_DCS_DIGITS"
  msgid "DCS codes use digits 0-7"
  msgstr "DCS 码仅用 0-7"
  
@@ -866,7 +1566,7 @@ index 30263975..08d9d703 100644
  #: core/ui/ui_menus.c
  msgctxt "CHAN_TOAST_NXDN_ID_MAX"
  msgid "NXDN IDs go up to 65519"
-@@ -4617,6 +4625,11 @@ msgctxt "VALUE_NEVER"
+@@ -4702,6 +4625,11 @@ msgctxt "VALUE_NEVER"
  msgid "Never"
  msgstr "从不"
  
@@ -878,7 +1578,7 @@ index 30263975..08d9d703 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_ACCENT_PINK"
  msgid "Pink"
-@@ -4627,11 +4640,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
+@@ -4712,11 +4640,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
  msgid "Centered Home"
  msgstr "主页中置"
  
@@ -890,7 +1590,7 @@ index 30263975..08d9d703 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_TAN"
  msgid "Bubble Tan"
-@@ -4642,11 +4650,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
+@@ -4727,11 +4650,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
  msgid "Bubble Olive"
  msgstr "橄榄绿气泡"
  
@@ -902,7 +1602,7 @@ index 30263975..08d9d703 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_STYLE_BUBBLE_NAVY"
  msgid "Bubble Navy"
-@@ -4682,6 +4685,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
+@@ -4767,6 +4685,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
  msgid "Bubble Light Blue"
  msgstr "浅蓝色气泡"
  
@@ -924,7 +1624,7 @@ index 30263975..08d9d703 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_VALUE_THEME_DARK"
  msgid "Dark"
-@@ -4847,6 +4865,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
+@@ -4932,6 +4865,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
  msgid "{Talkaround|TalkAr}"
  msgstr "{直通模式|直通}"
  
@@ -936,7 +1636,7 @@ index 30263975..08d9d703 100644
  #: core/ui/ui_menus.c
  msgctxt "KEYFN_VALUE_DGID_UP"
  msgid "DG-ID up"
-@@ -5627,6 +5650,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
+@@ -5712,6 +5650,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
  msgid "Night theme: red only"
  msgstr "晚间主题：仅红色"
  
@@ -948,7 +1648,7 @@ index 30263975..08d9d703 100644
  #: core/ui/ui_menus.c
  msgctxt "SET_WHY_NIGHT_GREEN_ONLY"
  msgid "Night theme uses green"
-@@ -5817,11 +5845,6 @@ msgctxt "SCAN_CHANNEL_LIST"
+@@ -5902,11 +5845,6 @@ msgctxt "SCAN_CHANNEL_LIST"
  msgid "Channel scan list"
  msgstr ""
  
@@ -960,25 +1660,144 @@ index 30263975..08d9d703 100644
  #: core/ui/ui_menus.c
  msgctxt "SCAN_MENU_START"
  msgid "Start scan"
-@@ -5958,14 +5981,9 @@ msgid "No reply"
+@@ -5977,6 +5915,91 @@ msgctxt "CPLUG_TITLE_OLD"
+ msgid "Old codeplug"
+ msgstr "旧电台频率"
+ 
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_EMPTY"
++msgid "No rooms found"
++msgstr "未找到通话室"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_NO_REPLY"
++msgid "No reply"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_WAITING"
++msgid "Waiting for node"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_PREV"
++msgid "Previous page"
++msgstr "上一页"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_NEXT"
++msgid "Next page"
++msgstr "下一页"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_ROOMS"
++msgid "Rooms"
++msgstr "通话室"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_HINT"
++msgid "OK connect  Back"
++msgstr "确定连接  返回"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REPLY_ISSUE"
++msgid "Reply issue"
++msgstr "应答错误"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REPLY_BYTES"
++msgid "Reply bytes"
++msgstr "应答数据"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REPLY_FIELDS"
++msgid "Seq/St/ETX"
++msgstr "编号/状态/ETX"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_LAYOUT"
++msgid "Layout"
++msgstr "格式"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_STATE"
++msgid "Bad state"
++msgstr "状态错误"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_NODE_ID"
++msgid "Bad node ID"
++msgstr "电台ID错误"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_CALL"
++msgid "Bad call"
++msgstr "呼号错误"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_ROOM"
++msgid "Bad room ID"
++msgstr "通话室ID错误"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_OTHER_ROOM"
++msgid "Wrong room"
++msgstr "其他通话室"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_STILL_LINKED"
++msgid "Still linked"
++msgstr "未断开连接"
++
+ #: core/ui/ui_menus.c
+ msgctxt "YSF_WX_FIND"
+ msgid "Find node"
+@@ -6008,13 +6031,13 @@ msgid "Room"
  msgstr ""
  
  #: core/ui/ui_menus.c
--msgctxt "YSF_WX_REFUSED"
--msgid "TX refused"
+-msgctxt "YSF_WX_READY"
+-msgid "Ready"
+-msgstr ""
++msgctxt "YSF_WX_SEARCH"
++msgid "Search rooms"
++msgstr "搜索通话室"
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "YSF_WX_WAITING"
+-msgid "Waiting for node"
++msgctxt "YSF_WX_READY"
++msgid "Ready"
+ msgstr ""
+ 
+ #: core/ui/ui_menus.c
+@@ -6038,19 +6061,14 @@ msgid "Unavailable"
+ msgstr ""
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "YSF_WX_NO_REPLY"
+-msgid "No reply"
 -msgstr ""
 -
 -#: core/ui/ui_menus.c
--msgctxt "YSF_WX_ENTER_ID"
--msgid "Enter a 5-digit ID"
+-msgctxt "YSF_WX_REFUSED"
+-msgid "TX refused"
 -msgstr ""
 +msgctxt "YSF_WX_UNCONFIRMED"
 +msgid "Unconfirmed"
 +msgstr "未确认"
  
+ #: core/ui/ui_menus.c
+-msgctxt "YSF_WX_ENTER_ID"
+-msgid "Enter a 5-digit ID"
+-msgstr ""
++msgctxt "YSF_WX_UNSUPPORTED"
++msgid "Unsupported reply format"
++msgstr "不支持的应答格式"
+ 
  #: core/ui/ui_pin.c
  msgctxt "PIN_FOUR_HINT"
-@@ -6287,11 +6305,6 @@ msgctxt "VALUE_RAN_ONLY"
+@@ -6372,11 +6390,6 @@ msgctxt "VALUE_RAN_ONLY"
  msgid "RAN only"
  msgstr "仅 RAN"
  
@@ -990,7 +1809,7 @@ index 30263975..08d9d703 100644
  #: core/ui/ui_screens.c
  msgctxt "HOME_STATE_P25T_HUNT"
  msgid "Finding system"
-@@ -6342,11 +6355,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
+@@ -6427,11 +6440,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
  msgid "Air Band AM"
  msgstr "航空 AM"
  
@@ -1002,7 +1821,7 @@ index 30263975..08d9d703 100644
  #: core/ui/ui_screens.c
  msgctxt "HOME_CHIP_CPU_SLOW"
  msgid "CPU slow"
-@@ -7077,6 +7085,11 @@ msgctxt "QUICK_HINT_OK_SETS"
+@@ -7162,6 +7170,11 @@ msgctxt "QUICK_HINT_OK_SETS"
  msgid "  OK sets"
  msgstr "  OK 设定"
  
@@ -1014,7 +1833,7 @@ index 30263975..08d9d703 100644
  #: core/ui/ui_screens.c
  msgctxt "QUICK_TITLE"
  msgid "Quick"
-@@ -7087,6 +7100,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
+@@ -7172,6 +7185,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
  msgid "# Signal tools"
  msgstr "# 信号工具"
  
@@ -1027,7 +1846,7 @@ index 30263975..08d9d703 100644
  msgctxt "QUICK_HINT"
  msgid "1-9 change  Hold OK save"
 diff --git a/core/ui/ui_dual.c b/core/ui/ui_dual.c
-index 46c667c5..5543a5e9 100644
+index 46c667c..5543a5e 100644
 --- a/core/ui/ui_dual.c
 +++ b/core/ui/ui_dual.c
 @@ -341,7 +341,7 @@ static void pane_fill(uint8_t i)
@@ -1040,7 +1859,7 @@ index 46c667c5..5543a5e9 100644
          sb_str(&b, "T");
          if (ch.tx_tone.type == TONE_NONE) sb_chr(&b, '-'); else sb_tone(&b, &ch.tx_tone);
 diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
-index dfa36b85..9ee393f2 100644
+index 9a3112b..3e70751 100644
 --- a/core/ui/ui_menus.c
 +++ b/core/ui/ui_menus.c
 @@ -9261,7 +9261,7 @@ static const int16_t v_style[] = { UI_STYLE_DEFAULT, UI_STYLE_RADIOFOUNDRY, UI_S
@@ -1083,7 +1902,7 @@ index dfa36b85..9ee393f2 100644
  				return TR(SET_WHY_NIGHT_GREEN_ONLY, "Night theme uses green");
  		}
 diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
-index bd9516b6..2699a6ab 100644
+index bd9516b..2699a6a 100644
 --- a/core/ui/ui_screens.c
 +++ b/core/ui/ui_screens.c
 @@ -67,6 +67,8 @@ ui_colors_t ui_col;
@@ -1648,10 +2467,10 @@ index bd9516b6..2699a6ab 100644
  		if (gfx_bpp() == 1 && !focus)
  			x = gfx_text(f, 0, ry + pad, " ", fg);
 diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
-index ebdd5c05..8e008e25 100644
+index efb230e..14a698f 100644
 --- a/core/ui/ui_svc.h
 +++ b/core/ui/ui_svc.h
-@@ -539,6 +539,9 @@ enum {
+@@ -541,6 +541,9 @@ enum {
  	UI_STYLE_BUBBLE_LIGHT_PINK,
  #endif
  	UI_STYLE_FACTORY_CENTERED,
@@ -1662,7 +2481,7 @@ index ebdd5c05..8e008e25 100644
  #define UI_STYLE_DEFAULT 0
  
 diff --git a/docs/spec/ui.md b/docs/spec/ui.md
-index 316ef1c3..cacbd540 100644
+index 316ef1c..cacbd54 100644
 --- a/docs/spec/ui.md
 +++ b/docs/spec/ui.md
 @@ -104,6 +104,16 @@ bar; those settings are dimmed without changing their saved values. Pink artwork
@@ -1683,7 +2502,7 @@ index 316ef1c3..cacbd540 100644
  talk target where they fit, gives the status strip more height, and draws a thicker highlight divider. Its larger
  battery and signal icons give way when unread or lock indicators need space. The Zone name on Home setting applies
 diff --git a/docs/user/06-home-screen.md b/docs/user/06-home-screen.md
-index 96e686a9..f8976651 100644
+index 96e686a..f897665 100644
 --- a/docs/user/06-home-screen.md
 +++ b/docs/user/06-home-screen.md
 @@ -42,6 +42,11 @@ channel and talk target on single-channel Home, a highlighted divider, and large
@@ -1699,7 +2518,7 @@ index 96e686a9..f8976651 100644
  
  The hint row changes with the situation. What the **Back** key does is always at the right end of the row, above the
 diff --git a/docs/user/17-settings.md b/docs/user/17-settings.md
-index e22956da..1958c7cd 100644
+index e22956d..1958c7c 100644
 --- a/docs/user/17-settings.md
 +++ b/docs/user/17-settings.md
 @@ -64,7 +64,7 @@ Some settings are on the menu before the feature behind them exists, or don't ap
@@ -1712,7 +2531,7 @@ index e22956da..1958c7cd 100644
  | Large channel name | On, Off | Off | On Pink Home, emphasizes a stored channel’s name and keeps the frequency visible | Works |
  | Zone name on Home | On, Off | On | Shows the active zone when there is room. The VFO still shows its frequency information. | Works |
 diff --git a/tests/host/Makefile b/tests/host/Makefile
-index 31ed66d0..3abe656c 100644
+index 31ed66d..3abe656 100644
 --- a/tests/host/Makefile
 +++ b/tests/host/Makefile
 @@ -929,6 +929,11 @@ check-bubble-ui: uiFlowTestBubble uiFlowTestBubbleCompact
@@ -1728,10 +2547,10 @@ index 31ed66d0..3abe656c 100644
  	$(CC) $(UIFLAGS) -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 -o $@ uiFlowTest.c $(UIAPP) -lz -lm
  
 diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
-index 3a4a09b1..8bd4f390 100644
+index af429a7..debab01 100644
 --- a/tests/host/sim/ui_sim.c
 +++ b/tests/host/sim/ui_sim.c
-@@ -4502,6 +4502,15 @@ static bool run_token(char *t, char *err, size_t len)
+@@ -4535,6 +4535,15 @@ static bool run_token(char *t, char *err, size_t len)
  		ui_svc_setting_set(UI_SET_GPS, strcmp(arg, "on") == 0);
  		return true;
  	}
@@ -1748,10 +2567,10 @@ index 3a4a09b1..8bd4f390 100644
  		view.battery_pct = (uint8_t)atoi(arg);
  		advance(1100);
 diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
-index e389b0ea..5136ab73 100644
+index ea7db03..639be13 100644
 --- a/tests/host/uiFlowTest.c
 +++ b/tests/host/uiFlowTest.c
-@@ -3005,6 +3005,69 @@ static void factory_wiresx_checks(void)
+@@ -3021,6 +3021,69 @@ static void factory_wiresx_checks(void)
  #endif
  }
  
@@ -1821,7 +2640,7 @@ index e389b0ea..5136ab73 100644
  static void factory_dual_zone_checks(void)
  {
  #if CONFIG_DUAL_WATCH
-@@ -3183,7 +3246,8 @@ static void m17_metadata_checks(void)
+@@ -3199,7 +3262,8 @@ static void m17_metadata_checks(void)
  #endif
  			const char *end = "expect:hides=N0CALL";
  #if CONFIG_UI_KAWAII
@@ -1831,7 +2650,7 @@ index e389b0ea..5136ab73 100644
  #endif
              if (!sim_run("dlmode:m17 m17rx:N0CALL,M17TEST,5 expect:shows=N0CALL expect:shows=M17TEST expect:shows=CAN_5 m17rxend", err, sizeof err) ||
                  !sim_run(end, err, sizeof err)) {
-@@ -3282,7 +3346,8 @@ static void scan_and_dv_checks(void)
+@@ -3298,7 +3362,8 @@ static void scan_and_dv_checks(void)
  // call's CAN and call signs, nothing of DMR's (Factory Classic changes only the strip's icons)
  static void hotspot_m17_style_checks(void)
  {
@@ -1841,7 +2660,7 @@ index e389b0ea..5136ab73 100644
  	for (size_t i = 0; i < sizeof styles / sizeof styles[0]; i++) {
  		char err[256] = "";
  		sim_reset(sim_geom_find("240x320i10x5"), SIM_MAP_K);
-@@ -3614,6 +3679,7 @@ int main(int argc, char **argv)
+@@ -3630,6 +3695,7 @@ int main(int argc, char **argv)
  	factory_digital_checks();
  	factory_wiresx_checks();
  	factory_dual_zone_checks();
@@ -1849,7 +2668,7 @@ index e389b0ea..5136ab73 100644
  #if CONFIG_HOTSPOT_M17
  	hotspot_m17_style_checks();
  #endif
-@@ -3643,6 +3709,7 @@ int main(int argc, char **argv)
+@@ -3659,6 +3725,7 @@ int main(int argc, char **argv)
  	centered_home_checks();
  	factory_classic_checks();
  	factory_menu_icon_checks();
@@ -1858,7 +2677,7 @@ index e389b0ea..5136ab73 100644
  	hotspot_m17_style_checks();
  #endif
 diff --git a/tools/i18n.py b/tools/i18n.py
-index b10df1b5..99efaaf9 100755
+index b10df1b..99efaaf 100755
 --- a/tools/i18n.py
 +++ b/tools/i18n.py
 @@ -542,11 +542,20 @@ HEADER_ORDER = ["Project-Id-Version", "Language", "X-Language-Name", LATIN_NAME_

@@ -754,6 +754,8 @@ def main():
 	run('git', 'apply', '--binary', PATCH_DIR / 'auto-dmr-call.patch', cwd=tree)
 	# YSF: text messages from Yaesu radios (Group Monitor) in Messages, beside DMR's and APRS's
 	run('git', 'apply', '--binary', PATCH_DIR / 'ysf-messages.patch', cwd=tree)
+	# WIRES-X status and link replies in the long form (0x52, 0x42), from nodes that send their position
+	run('git', 'apply', '--binary', PATCH_DIR / 'ysf-wiresx-long-reply.patch', cwd=tree)
 	run('python3', tree / 'tools/i18n.py', '--sync', cwd=tree)
 	# Pack the final generated UI assets, without dropping languages or visual styles.
 	run('python3', ROOT / 'tools/pack_ui_assets.py', tree, cwd=tree)
