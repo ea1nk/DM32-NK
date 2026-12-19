@@ -32,6 +32,8 @@ También:
 - **Pantalla más rápida:** una pantalla completa en unos 18 ms en lugar de 133 ms (trabajo de HenriVSL).
 - **P1 y P2 llegan al VFO**, a las páginas GPS y a las estaciones APRS oídas, después de la última zona.
 - **Icono y comentario APRS** desde la radio, en **Herramientas > APRS**.
+- **Los mensajes de texto de los equipos Yaesu** (Group Monitor) se avisan al llegar y se guardan en **Mensajes**. Solo
+  recepción.
 - **AUTO muestra la llamada que recibe**: quién llama, a quién y los demás datos del modo, también en DMR y dPMR.
 - **AUTO corregido:** pitidos, avisos y volumen funcionan mientras escucha, y vuelve solo al cambiar de frecuencia.
 - **P25 troncal:** una llamada sin voz termina bien y conserva la espera en el grupo.

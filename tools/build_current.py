@@ -746,6 +746,8 @@ def main():
 	run('git', 'apply', '--binary', PATCH_DIR / 'auto-live-call.patch', cwd=tree)
 	# AUTO on DMR: who calls, whom, color code and slot
 	run('git', 'apply', '--binary', PATCH_DIR / 'auto-dmr-call.patch', cwd=tree)
+	# YSF: text messages from Yaesu radios (Group Monitor) in Messages, beside DMR's and APRS's
+	run('git', 'apply', '--binary', PATCH_DIR / 'ysf-messages.patch', cwd=tree)
 	run('python3', tree / 'tools/i18n.py', '--sync', cwd=tree)
 	# Pack the final generated UI assets, without dropping languages or visual styles.
 	run('python3', ROOT / 'tools/pack_ui_assets.py', tree, cwd=tree)
