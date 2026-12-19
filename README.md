@@ -32,7 +32,8 @@ Also:
 - **P1 and P2 reach the VFO**, the GPS pages and the APRS stations heard, past the last zone.
 - **APRS symbol and comment** set on the radio, in **Tools > APRS**.
 - **Text messages from Yaesu radios** (Group Monitor) are announced and kept in **Messages**. Quick replies
-  ("OK", "On my way") go back over YSF, and the radio says when they arrive. Tried with an FT1D.
+  ("OK", "On my way") go back over YSF, and the radio says when they arrive. New
+  messages can be written too, and those for this radio are acknowledged. Tried with an FT1D.
 - **AUTO shows the call it receives**: who calls, whom, and the rest of the mode's data, also in DMR and dPMR.
 - **AUTO fixed:** beeps, alerts and volume work while it listens, and it resumes by itself after a change of frequency.
 - **P25 trunking:** a call without voice ends properly and keeps the hold on the talkgroup.
