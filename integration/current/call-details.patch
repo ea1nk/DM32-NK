@@ -320,12 +320,15 @@ index acc8984a..e9cd763e 100644
  	uint32_t dst;		// the talk group or the unit called
  	uint32_t talk;		// what PTT calls (the settings' tx_dst): a talk group, or a unit with RADIO_P25_TALK_UNIT
 diff --git a/core/radio/radio_ysf.c b/core/radio/radio_ysf.c
-index fcc0d3f4..4e875ffe 100644
+index fcc0d3f4..b3732382 100644
 --- a/core/radio/radio_ysf.c
 +++ b/core/radio/radio_ysf.c
-@@ -819,6 +819,11 @@ bool radio_ysf_poll(radio_ysf_view_t *v)
+@@ -817,8 +817,13 @@ bool radio_ysf_poll(radio_ysf_view_t *v)
+ 		n.tx = ev.tx;
+ 		n.dgid = ev.rx.fich.sc;
  		n.dt = ev.rx.fich.dt;
- 		strcpy(n.dest, ev.rx.dest);
+-		strcpy(n.dest, ev.rx.dest);
++		ysf_call_to(&ev.rx, n.dest);
  		strcpy(n.src, ev.rx.src);
 +		if (strcmp(ev.rx.down, ev.rx.src))
 +			strcpy(n.via, ev.rx.down);
@@ -563,13 +566,24 @@ index 3a74dce0..12bf9375 100644
  #if CONFIG_YSF
  	if (portrait_calls() && v->ch.mode == RADIO_MODE_YSF && !v->hotspot && !v->tx_auto && !v->aprs_tx &&
 diff --git a/core/ysf/ysf_engine.c b/core/ysf/ysf_engine.c
-index 6dbfaeee..b527c919 100644
+index 6dbfaeee..ab1fc359 100644
 --- a/core/ysf/ysf_engine.c
 +++ b/core/ysf/ysf_engine.c
-@@ -125,6 +125,63 @@ static void merge_dch(ysf_engine_t *e, const ysf_rx_frame_t *f)
+@@ -125,6 +125,74 @@ static void merge_dch(ysf_engine_t *e, const ysf_rx_frame_t *f)
  	}
  }
  
++void ysf_call_to(const ysf_call_t *c, char out[YSF_CALLSIGN_LEN + 1])
++{
++	if (strncmp(c->dest, "*****", 5) == 0) {
++		strcpy(out, "ALL");
++		return;
++	}
++	strcpy(out, c->dest);
++	if (c->fich.cm == YSF_CM_RADIO_ID)
++		out[5] = '\0';
++}
++
 +bool ysf_position(const uint8_t m[20], int32_t *lat_e7, int32_t *lon_e7)
 +{
 +	uint8_t sum = 0, flags = 0;
@@ -630,7 +644,7 @@ index 6dbfaeee..b527c919 100644
  // One DCH data unit per frame, indexed as the TX data callback counts them
  // (ysf_tx.h): V/D-1 FN3..7 -> 0..4, DN FN6/7 -> 0..1, Data FR FN1 DCH-2 -> 0,
  // FN2..7 DCH-1/DCH-2 -> 2*FN-3 / 2*FN-2.
-@@ -238,6 +295,7 @@ static void start_call(ysf_engine_t *e, const ysf_rx_frame_t *f, bool late)
+@@ -238,6 +306,7 @@ static void start_call(ysf_engine_t *e, const ysf_rx_frame_t *f, bool late)
  	e->call.late = late;
  	e->call.frames = 1;
  	e->played = false;
@@ -638,7 +652,7 @@ index 6dbfaeee..b527c919 100644
  	merge_dch(e, f);
  }
  
-@@ -302,6 +360,7 @@ static void on_frame(const ysf_rx_frame_t *f, void *ctx)
+@@ -302,6 +371,7 @@ static void on_frame(const ysf_rx_frame_t *f, void *ctx)
  			e->call.frames++;
  			merge_dch(e, f);
  		}
@@ -647,7 +661,7 @@ index 6dbfaeee..b527c919 100644
  		voice_blocks(e, f);
  		if (!start)
 diff --git a/core/ysf/ysf_engine.h b/core/ysf/ysf_engine.h
-index 486632ac..bd2ab3ae 100644
+index 486632ac..833773f9 100644
 --- a/core/ysf/ysf_engine.h
 +++ b/core/ysf/ysf_engine.h
 @@ -42,6 +42,8 @@ typedef struct {
@@ -659,7 +673,7 @@ index 486632ac..bd2ab3ae 100644
  	uint32_t frames;	// frames of this call
  	uint32_t voice_frames;	// voice blocks played
  } ysf_call_t;
-@@ -139,9 +141,14 @@ typedef struct {
+@@ -139,9 +141,17 @@ typedef struct {
  	uint8_t sq_n;		// blocks held in sq
  	uint8_t stop_frames;	// communication frames built since tx_stop: the terminator is forced past the bound
  	ysf_engine_view_t view;
@@ -671,6 +685,9 @@ index 486632ac..bd2ab3ae 100644
 +// The position in a DN call's data message of 20 bytes (RadioFoundry's docs/spec/ysf-app.md 2 and 3): false for another
 +// message, a wrong sum or fields out of range
 +bool ysf_position(const uint8_t m[20], int32_t *lat_e7, int32_t *lon_e7);
++// Who a call is to, as a person reads it. A Yaesu writes the called radio's ID and its own (5 characters each) in the
++// destination field, asterisks for everyone: "*****E0pxR" as an FT1D sends it, "**********" in other calls. "ALL" for those
++void ysf_call_to(const ysf_call_t *c, char out[YSF_CALLSIGN_LEN + 1]);
  const air_mode_t *ysf_engine_mode(bool narrow);
  // What the board's provider gives YSF: AIR_FIT_xxx, 0 = this board can't
  uint32_t ysf_engine_fit(const hal_air_t *air, bool narrow);
@@ -826,10 +843,10 @@ index 4071b878..31d467f5 100644
  	{ "K dPMR call to a group by wildcards", "nxdn dpmrrx", "dpmrrx:2141234,21456**,38",
  	  "shows=ID_2141234 shows=TG_21456** hides=RAN", 0, false },
 diff --git a/tests/host/ysfEngineTest.c b/tests/host/ysfEngineTest.c
-index 8692feb6..2d369819 100644
+index 8692feb6..14aa5ff1 100644
 --- a/tests/host/ysfEngineTest.c
 +++ b/tests/host/ysfEngineTest.c
-@@ -466,6 +466,43 @@ static void testVoiceOnlyCall(uint8_t dt)
+@@ -466,6 +466,61 @@ static void testVoiceOnlyCall(uint8_t dt)
  	ysf_engine_end(&r[1].e);
  }
  
@@ -840,6 +857,24 @@ index 8692feb6..2d369819 100644
 +{
 +	(void)ctx;
 +	memcpy(out, here + 10 * (index & 1u), 10);
++}
++
++static void testCalledStation(void)
++{
++	static const struct { const char *dest; uint8_t cm; const char *to; } t[] = {
++		{ "*****E0pxR", YSF_CM_GROUP, "ALL" },		// an FT1D, heard on a DM-32UV
++		{ "*****E0pxR", YSF_CM_RADIO_ID, "ALL" }, { "**********", YSF_CM_GROUP, "ALL" },
++		{ "G0abcE0pxR", YSF_CM_RADIO_ID, "G0abc" }, { "EA1ABC", YSF_CM_INDIVIDUAL, "EA1ABC" }, { "", YSF_CM_GROUP, "" },
++	};
++	for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) {
++		ysf_call_t c = { 0 };
++		char to[YSF_CALLSIGN_LEN + 1];
++
++		strcpy(c.dest, t[i].dest);
++		c.fich.cm = t[i].cm;
++		ysf_call_to(&c, to);
++		CHECK(!strcmp(to, t[i].to), "'%s' reads '%s'", t[i].dest, to);
++	}
 +}
 +
 +static void testPosition(void)
@@ -873,11 +908,12 @@ index 8692feb6..2d369819 100644
  static void testSquelch(void)
  {
  	ysf_engine_cfg_t cfg = base_cfg(YSF_DT_VD_MODE1, false);
-@@ -785,6 +822,7 @@ int main(int argc, char **argv)
+@@ -785,6 +840,8 @@ int main(int argc, char **argv)
  	testCall(YSF_DT_VD_MODE1, true);
  	testVoiceOnlyCall(YSF_DT_VD_MODE1);
  	testVoiceOnlyCall(YSF_DT_VD_MODE2);
 +	testPosition();
++	testCalledStation();
  	testSquelch();
  	testBadData(YSF_DT_VD_MODE1);
  	testBadData(YSF_DT_VD_MODE2);

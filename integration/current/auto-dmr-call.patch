@@ -1,5 +1,5 @@
 diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
-index 0daf2b3d..c4a83cf8 100644
+index 0daf2b3d..b1b0582c 100644
 --- a/core/radio/radio_sm.c
 +++ b/core/radio/radio_sm.c
 @@ -11359,8 +11359,21 @@ static void monitor_tick(radio_sm_t *sm, uint32_t now_ms)
@@ -25,8 +25,18 @@ index 0daf2b3d..c4a83cf8 100644
  #if CONFIG_DMR_TRUNK
  	if (session->scan.cfg.auto_digital && sm->t3_on)
  		auto_t3_poll(sm, now_ms);
+@@ -11429,6 +11442,9 @@ static void monitor_tick(radio_sm_t *sm, uint32_t now_ms)
+ 		} else
+ #endif
+ 		if (ended) {
++			// The screen's "Last activity", as a call's end sets it on a channel of its own
++			if (scan->cfg.auto_digital)
++				sm->view.last_rx_ms = sm->auto_evidence_ms ? sm->auto_evidence_ms : 1;
+ 			monitor_command(sm, RADIO_MONITOR_RESUME, now_ms);
+ 			return;
+ 		}
 diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
-index c901dcf8..6b2629b1 100644
+index c901dcf8..2041bdd5 100644
 --- a/core/ui/ui_screens.c
 +++ b/core/ui/ui_screens.c
 @@ -3557,7 +3557,7 @@ static void draw_dmr_call(const radio_view_t *v, const ui_state_t *s)
@@ -48,7 +58,20 @@ index c901dcf8..6b2629b1 100644
          sb_str(&d, "DG-ID "); sb_u32(&d, rx ? v->ysf.dgid : tx ? v->ysf.tx_dgid : v->ysf.rx_dgid, 2);
          sb_chr(&d, ' '); sb_str(&d, ysf_dt_name(rx ? v->ysf.dt : v->ysf.tx_dt));
          sb_str(&d, " 12.5k");
-@@ -5215,6 +5216,14 @@ void ui_auto_live_begin(const radio_view_t *v, ui_auto_live_t *keep)
+@@ -5186,6 +5187,12 @@ static bool classic_air_portrait(const radio_view_t *v, const ui_state_t *s)
+                 if (v->ch.mode == RADIO_MODE_DMR) { sb_str(&b, "ID "); sb_u32(&b, v->dmr.last.src, 1); sb_chr(&b, ' '); }
+ #endif
+                 sb_age(&b, age); y = call_line(sm, y, buf, ui_col.dim);
++#if CONFIG_YSF
++                if (v->ch.mode == RADIO_MODE_YSF && strncmp(last, v->ysf.src, YSF_CALLSIGN_LEN + 1) == 0) {
++                    classic_extra_y = (int16_t)y;	// where it came from stays after the call
++                    classic_extra_pan = pan;
++                }
++#endif
+ #if CONFIG_M17
+                 if (v->ch.mode == RADIO_MODE_M17 && strncmp(last, v->m17.src, M17_CALLSIGN_LEN + 1) == 0) {
+                     classic_extra_y = (int16_t)y;
+@@ -5215,6 +5222,14 @@ void ui_auto_live_begin(const radio_view_t *v, ui_auto_live_t *keep)
  	if (!m->auto_digital || m->state != MC_HELD || m->control || !factory_ui_enabled())
  		return;
  	switch (m->mode) {
@@ -77,10 +100,10 @@ index 387563b4..57b511e6 100644
  typedef struct {
  	bool on;
 diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
-index 00fd6d55..63512603 100644
+index 00fd6d55..a4b61211 100644
 --- a/tests/host/radioCoreTest.c
 +++ b/tests/host/radioCoreTest.c
-@@ -14786,6 +14786,40 @@ static void test_auto_alerts_and_stop(void)
+@@ -14786,6 +14786,46 @@ static void test_auto_alerts_and_stop(void)
  	CHECK(!sm.monitor_session.owns_rx);
  }
  
@@ -109,6 +132,12 @@ index 00fd6d55..63512603 100644
 +	CHECK(!sm.view.dmr.reply_active && !sm.view.dmr.last.to_us);	// receive only: no reply offered
 +	CHECK(sm.view.dmr.state == RDMR_IDLE && sm.view.dmr.last.src == 2141234 && sm.view.dmr.last_ms != 0);
 +	CHECK(hw.tx_calls == 0 && sim.tx_begins == 0);
++	uint32_t before = now - 1000u;
++	hw.st.rssi_dbm = -125;
++	run(5000);	// let go of: the call is the last activity
++	CHECK(sm.view.monitor_scan.state != MC_HELD && sm.view.last_rx_ms - before < 6000u);
++	hw.st.rssi_dbm = -70;
++	run(150);
 +	mk_lc(lc, false, sm.view.dmr.own_id, 2141234);	// to our ID
 +	burst_lc(lc, 7, false);
 +	run(65);
@@ -121,7 +150,7 @@ index 00fd6d55..63512603 100644
  static void test_auto_leaves_unsynchronized_dmr(void)
  {
  	setup_codeplug();
-@@ -15680,6 +15714,7 @@ int main(int argc, char **argv)
+@@ -15680,6 +15720,7 @@ int main(int argc, char **argv)
  	test_monitor_repeater_voice_without_lc(SCAN_OFF, true);
  	test_monitor_repeater_voice_without_lc(SCAN_VFO, true);
  	test_monitor_repeater_voice_without_lc(SCAN_ZONE, true);

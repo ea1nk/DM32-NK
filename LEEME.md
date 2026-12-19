@@ -64,7 +64,8 @@ pero no igual.
 
 El filtro de NXDN48 se ha medido en la radio, con la misma señal de prueba con ruido antes y después: de 1344 a 1856 tramas de
 voz recibidas, de unas 2400. Todos los demás cambios de la tabla están probados en la radio con señales generadas, y también con el
-VFO en AUTO en DMR, dPMR y YSF. **Ninguno todavía con un equipo de otra marca.**
+VFO en AUTO en DMR, dPMR y YSF. Con equipos de otras marcas: YSF desde un Yaesu FT1D, con su posición GPS, y DMR símplex
+desde un Radtel RT4D, los dos también en AUTO.
 
 ## Qué se ha quitado para ganar espacio
 
