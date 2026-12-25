@@ -156,8 +156,8 @@ static unsigned decoded, right;
 
 static void run(void)
 {
-	vdl2_frame_t fr;
-	char text[VDL2_TEXT];
+	vdl2_frame_t fr = { 0 };	// printed below also when vdl2_read refused the frame
+	char text[VDL2_TEXT] = "";
 	for (unsigned i = 0; i < npcm; i++) {
 		if (!vdl2_sample(&rx, pcm[i]))
 			continue;
