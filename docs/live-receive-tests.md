@@ -135,7 +135,7 @@ protect the first 48 KiB boot region and separate data chip, verify every writte
 sector, and compare the whole new application before restart. Exact image and
 application hashes distinguish revisions; their displayed version is unchanged.
 The initial installation record remains historical. See
-[current receive results](../results/live-receive-tests.json) for subsequent
+`current receive results` for subsequent
 installation and hardware checkpoints.
 
 ## Validation and remaining gates

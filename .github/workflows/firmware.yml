@@ -78,7 +78,9 @@ jobs:
           mkdir -p dist
           cp build/release-local/*.bin build/release-local/*.json dist/
           cp build/release-local/eu/*.bin build/release-local/eu/*.json dist/
-          (cd dist && sha256sum *.bin *.json > SHA256SUMS)
+          # The TETRA voice tools: ETSI's tables go into the EU image on the user's own computer
+          cp build/eu/tools/tetra_tables.py tools/fork/tetra_voice.py dist/
+          (cd dist && sha256sum *.bin *.json *.py > SHA256SUMS)
           {
             git log -1 --format='%B' "$GITHUB_SHA"
             echo
@@ -86,7 +88,7 @@ jobs:
             echo "Two images for the Baofeng DM-32UV, built from ${GITHUB_SHA::8}, without the AMBE codec:"
             echo "- normal (P25): the one without -eu in its name;"
             echo "- EU (TETRA receive in place of P25): without ETSI's TETRA voice tables, which can't be distributed."
-            echo "  The web flasher adds them from ETSI's ZIP on your own computer. See the README."
+            echo "  tetra_voice.py adds them on your own computer, from ETSI's ZIP: see \"TETRA voice\" in the README."
             echo
             echo "Read the legal notice in the README before transmitting."
             echo

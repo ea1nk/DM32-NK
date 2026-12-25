@@ -1,0 +1,826 @@
+diff --git a/core/dmr/call/dmr_call.c b/core/dmr/call/dmr_call.c
+index 5f1d3bb79..ea14854d2 100644
+--- a/core/dmr/call/dmr_call.c
++++ b/core/dmr/call/dmr_call.c
+@@ -178,7 +178,7 @@ static struct {
+ 	uint8_t tx_ta[DMR_TA_LC_MAX + 1][DMR_LC_BYTES];	// the alias LCs, then our GPS Info
+ 	uint8_t tx_ta_n;	// LCs in the rotation (alias and GPS)
+ 	uint8_t tx_gps_at;	// tx_ta index of the GPS Info, 0xFF none
+-	uint8_t tx_sf;		// superframes started in this transmission
++	uint32_t tx_sf;		// superframes started in this transmission (never saturates: tx_superframe_lc)
+ 	uint8_t tx_emb_cur;	// what the modem spreads now: 0 the voice LC, 1 + n rotation LC n
+ 	bool tx_gps_set;	// dmr_call_set_tx_gps
+ 	dmr_gps_t tx_gps;
+@@ -1572,8 +1572,11 @@ static void tx_superframe_lc(void)
+ {
+ 	uint8_t want = 0;
+ 
+-	if (s.tx_ta_n && (s.tx_sf & 1))
+-		want = (uint8_t)(1 + (s.tx_sf / 2) % s.tx_ta_n);
++	// The first DMR_CALL_TX_ALIAS_LEAD_SF superframes carry the voice LC alone: a receiver that lost the headers and
++	// superframe 1 late-enters on the first embedded LC it decodes, which must be the voice LC, not an alias header
++	// (RadioFoundry #904). tx_sf no longer saturates at 255, which from 92 s into an over left the voice LC unsent
++	if (s.tx_ta_n && s.tx_sf >= DMR_CALL_TX_ALIAS_LEAD_SF && ((s.tx_sf - DMR_CALL_TX_ALIAS_LEAD_SF) & 1) == 0)
++		want = (uint8_t)(1 + ((s.tx_sf - DMR_CALL_TX_ALIAS_LEAD_SF) / 2) % s.tx_ta_n);
+ 	if (want == s.tx_emb_cur)
+ 		return;
+ 	s.modem->set_embedded_lc(want ? s.tx_ta[want - 1] : s.tx_lc);
+@@ -1670,7 +1673,7 @@ static void tx_fill(uint32_t now)
+ #if DMR_AES_ON
+ 		s.stage_enc = false;
+ #endif
+-		if (s.voice_index == 0 && s.tx_sf < 255)
++		if (s.voice_index == 0)
+ 			s.tx_sf++;
+ 		if (s.voice_index == 0 && s.stop_req)
+ 			s.tail_holds++;		// a superframe sent for the source's tail (tx_tail_hold)
+@@ -1903,7 +1906,7 @@ static void data_end(uint8_t err)
+ 	if (d.done)
+ 		d.done(err, d.ctx);
+ 	if (s.ptt)
+-		s.ptt_seen = false;	// PTT pressed during the list: handled at this poll's PTT check
++		s.ptt_seen = false;	// PTT pressed during the list: handled at the poll's PTT check
+ }
+ 
+ static void tx_data_fill(uint32_t now)
+@@ -2556,6 +2559,17 @@ static void view_update(uint32_t now)
+ 	}
+ }
+ 
++static void ptt_check(uint32_t now_ms)
++{
++	if (s.ptt != s.ptt_seen) {
++		s.ptt_seen = s.ptt;
++		if (s.ptt)
++			tx_ptt_pressed(now_ms);
++		else
++			tx_ptt_released();
++	}
++}
++
+ void dmr_call_poll(uint32_t now_ms)
+ {
+ 	s.now = now_ms;
+@@ -2601,15 +2615,13 @@ void dmr_call_poll(uint32_t now_ms)
+ 	if (s.le_active && elapsed(now_ms, s.le_last_ms, true, fade_ms()))
+ 		le_reset();
+ 
+-	if (s.ptt != s.ptt_seen) {
+-		s.ptt_seen = s.ptt;
+-		if (s.ptt)
+-			tx_ptt_pressed(now_ms);
+-		else
+-			tx_ptt_released();
+-	}
+-	if (s.running)
++	ptt_check(now_ms);
++	if (s.running) {
+ 		tx_poll(now_ms);
++		// A burst list that ended under a held PTT (data_end): its over starts in this poll. Off the air for a poll,
++		// the stack lets the radio task release the board's keying, and that over went out unkeyed (RadioFoundry #2259)
++		ptt_check(now_ms);
++	}
+ 	view_update(now_ms);
+ }
+ 
+diff --git a/core/dmr/call/dmr_call.h b/core/dmr/call/dmr_call.h
+index fb88fc220..3cecf18b4 100644
+--- a/core/dmr/call/dmr_call.h
++++ b/core/dmr/call/dmr_call.h
+@@ -41,6 +41,9 @@
+ #define DMR_CALL_TX_DROP_MS		240	// listening, no repeater burst this long during our over: it dropped
+ #define DMR_CALL_TX_START_DROP_MS	540	// the same before our first burst: the modem's search for the slot gets two tries
+ #define DMR_CALL_TX_HEADERS		3	// voice LC headers before burst A
++// Superframes at the start of an over whose embedded LC is the voice LC whatever the talker alias / GPS rotation: a
++// receiver that missed the headers and the first superframe late-enters on the voice LC, not on an alias
++#define DMR_CALL_TX_ALIAS_LEAD_SF	3
+ #define DMR_CALL_TX_TERMINATORS		1
+ #define DMR_CALL_FADE_MS		390	// no voice burst on the call for this long ends it (13 slots)
+ #define DMR_CALL_RESUME_MS		1500	// the same LC this soon after a call faded is that call, not a new one
+diff --git a/core/radio/radio_task.c b/core/radio/radio_task.c
+index 678084f6d..032b7aee0 100644
+--- a/core/radio/radio_task.c
++++ b/core/radio/radio_task.c
+@@ -71,8 +71,10 @@ static bool monitor_start_pending;	// both under view_lock
+ static radio_settings_t shared_settings;	// the published copy, under view_lock
+ // Settings generations, under view_lock: radio_set_settings counts sent, the radio task notes the one it copied
+ // (taken) and publish() the one shared_settings now holds (published). While published lags sent, the last sent
+-// settings are the ones in force soon, so radio_get_settings answers with them
++// settings are the ones in force soon, so radio_get_settings answers with them. While taken lags sent, the radio task
++// has settings to take in: it looks on every pass, so a full request queue can't lose them (RadioFoundry #2166)
+ static uint32_t settings_sent, settings_taken, settings_published;
++static volatile bool settings_unqueued;	// the last change found no room: taken in before the next request
+ #if CONFIG_DMR
+ static char shared_dmr_text[DMR_IDDB_TEXT_MAX + 1];
+ #endif
+@@ -257,6 +259,9 @@ static void publish(void)
+ }
+ static void apply_pending_settings(void)
+ {
++	if (settings_taken == settings_sent) {
++		return;	// none, or taken in already
++	}
+ 	radio_settings_t set;
+ 	xSemaphoreTake(view_lock, portMAX_DELAY);
+ 	set = pending_settings;
+@@ -335,6 +340,10 @@ static void radio_task(void *arg)
+ 		if (xQueueReceive(requests, &req, left > 0 ? (TickType_t)left : 0) == pdTRUE) {
+ 			do {
+ 				req_handled++;
++				if (settings_unqueued) {
++					settings_unqueued = false;
++					apply_pending_settings();	// sent before this request, which may be a PTT
++				}
+ 				if (req.type == RREQ_WAKE) {
+ #if CONFIG_DMR
+ 					wake_posted = false;
+@@ -421,6 +430,7 @@ static void radio_task(void *arg)
+ 				}
+ 			} while (xQueueReceive(requests, &req, 0) == pdTRUE);
+ 		}
++		apply_pending_settings();	// sent while the queue had no room for the request
+ 		TickType_t now = xTaskGetTickCount();
+ 		if (woken || (int32_t)(now - next_tick) >= 0) {
+ 			radio_sm_tick(&sm, hal_millis());
+@@ -1214,7 +1224,14 @@ void radio_set_settings(const radio_settings_t *s)
+ 	pending_settings = *s;
+ 	settings_sent++;
+ 	xSemaphoreGive(view_lock);
+-	post(RREQ_SETTINGS, 0, pdMS_TO_TICKS(50));
++	if (requests != NULL) {
++		// Keeps their place among the requests. With no room nothing is lost: the task takes them in before the next
++		// request (transmit inhibit, then PTT, must stay in that order)
++		radio_req_t req = { .type = RREQ_SETTINGS };
++		if (xQueueSend(requests, &req, pdMS_TO_TICKS(50)) != pdTRUE) {
++			settings_unqueued = true;
++		}
++	}
+ }
+ 
+ void radio_get_settings(radio_settings_t *s)
+diff --git a/drivers/flash/spi_nor/spi_nor.c b/drivers/flash/spi_nor/spi_nor.c
+index 7cc6f4b79..0abbcdf74 100644
+--- a/drivers/flash/spi_nor/spi_nor.c
++++ b/drivers/flash/spi_nor/spi_nor.c
+@@ -128,6 +128,18 @@ bool spi_nor_probe(spi_nor_t *nor)
+ 	if (!command(nor, &cmd, 1, NULL, id, 3)) {
+ 		return false;
+ 	}
++	if (id[0] == 0xFF && id[1] == 0xFF) {
++		// A reset in the middle of a program or erase: until it ends the chip answers only its status (0xFF there
++		// is nothing driving MISO, so no wait)
++		uint8_t st;
++		for (uint32_t i = 0; i <= ERASE_POLLS && spi_nor_status(nor, 1, &st) && st != 0xFF && (st & STATUS1_BUSY) != 0;
++		     i++) {
++			hal_delay_ms(1);
++		}
++		if (!command(nor, &cmd, 1, NULL, id, 3)) {
++			return false;
++		}
++	}
+ 	if ((id[0] == 0x00 && id[1] == 0x00) || (id[0] == 0xFF && id[1] == 0xFF)) {
+ 		return false;	// bus stuck low or nothing driving MISO
+ 	}
+diff --git a/drivers/modem/hrc7000/hrc7000_air.c b/drivers/modem/hrc7000/hrc7000_air.c
+index 5e4c2ab28..788505b95 100644
+--- a/drivers/modem/hrc7000/hrc7000_air.c
++++ b/drivers/modem/hrc7000/hrc7000_air.c
+@@ -329,7 +329,6 @@ static AIR_ISR void tx_stop(hrc7000_air_t *a, uint32_t t, bool chip)
+ 	}
+ 	if (a->pa) {
+ 		a->ops->rf(a->ops->ctx, false);
+-		a->pa = false;
+ 	}
+ #if CONFIG_DSTAR_TX_GMSK
+ 	if (a->gmsk.on) {
+@@ -351,7 +350,11 @@ static AIR_ISR void tx_stop(hrc7000_air_t *a, uint32_t t, bool chip)
+ 		}
+ 	}
+ 	a->mod_saved = false;
++	// Receiving before the PA flag clears: lock() masks only the modem interrupts, and a modem task poll in between
++	// would take a keyed transmission with no PA for a stall and end it again (RadioFoundry #2252)
+ 	a->tx = HRC7000_AIR_RX;
++	__atomic_thread_fence(__ATOMIC_RELEASE);
++	a->pa = false;
+ 	a->st.tx_done++;
+ 	ev_push(a, AIR_EV_TX_DONE, t);
+ }
+diff --git a/tests/host/Makefile b/tests/host/Makefile
+index dea24d550..7ad20a5c0 100644
+--- a/tests/host/Makefile
++++ b/tests/host/Makefile
+@@ -399,6 +399,11 @@ radioCoreTest: $(RCORE) $(wildcard $(CORE)/radio/*.h) $(wildcard $(CORE)/dmr/cal
+                $(CORE)/ui/ui_svc.h
+ 	$(CC) $(CFLAGS) $(CORE_HAL) -I. -DDMR_RX_TRACE=0 -DCONFIG_DMR_IP_GATEWAY=0 -DCONFIG_SFR=1 -DCONFIG_APRS=0 -o $@ $(RCORE) -lm
+ 
++# The radio task itself with the RTOS stubbed: settings and requests from other tasks, also with a full queue
++TESTS   += radioTaskTest
++radioTaskTest: radioTaskTest.c $(CORE)/radio/radio_task.c $(wildcard $(CORE)/radio/*.h) $(wildcard stubs/radio_task/*.h)
++	$(CC) $(CFLAGS) $(CORE_HAL) -Istubs/radio_task -DCONFIG_HOTSPOT=0 -DCONFIG_APRS=0 -DCONFIG_SATELLITE_TLE=0 -o $@ radioTaskTest.c
++
+ # ... with the satellite tracker, whose passes run over any channel
+ TESTS   += radioCoreTestSat
+ radioCoreTestSat: CFLAGS += -DCODEPLUG_DM32_ZONE_SCAN=1
+@@ -688,12 +693,13 @@ boardBandTest: boardBandTest.c $(ROOT)/hal/board.h
+ 	$(CC) $(CFLAGS) -I$(ROOT)/hal -Wshadow -o $@ boardBandTest.c
+ 
+ run: run-core
+-run-core: cwAudioTest radioCoreTest radioCoreTestNoVfoDmr radioCoreTestP25 radioCoreTestP25T radioCoreTestNxdn radioCoreTestNxdnScrambler radioCoreTestP25Nxdn radioCoreTestYsf radioCoreTestM17 radioCoreTestM17Up radioCoreTestAprs radioCoreTestAprsDmr radioFeaturesTest radioFeaturesTestNoDual roamTest radioListenBandsTest radioListenBandsTestMonitor inputTest switchFollowTest aprsRadioTest aprsRadioMdcTest quadratureTest serialmicTest miclevelTest resampleTest \
++run-core: cwAudioTest radioCoreTest radioTaskTest radioCoreTestNoVfoDmr radioCoreTestP25 radioCoreTestP25T radioCoreTestNxdn radioCoreTestNxdnScrambler radioCoreTestP25Nxdn radioCoreTestYsf radioCoreTestM17 radioCoreTestM17Up radioCoreTestAprs radioCoreTestAprsDmr radioFeaturesTest radioFeaturesTestNoDual roamTest radioListenBandsTest radioListenBandsTestMonitor inputTest switchFollowTest aprsRadioTest aprsRadioMdcTest quadratureTest serialmicTest miclevelTest resampleTest \
+           rx2LinkTest keyassignTest powerSwitchTest powerKeyTest boardBandTest batteryTest aesTest voiceCipherTest
+ 	./cwAudioTest
+ 	./aprsRadioTest
+ 	./aprsRadioMdcTest
+ 	./radioCoreTest
++	./radioTaskTest
+ 	./radioCoreTestNoVfoDmr
+ 	./radioCoreTestP25
+ 	./radioCoreTestNxdn
+diff --git a/tests/host/dmrCallTest.c b/tests/host/dmrCallTest.c
+index 49776c66b..24753fb13 100644
+--- a/tests/host/dmrCallTest.c
++++ b/tests/host/dmrCallTest.c
+@@ -2874,6 +2874,14 @@ static int air_superframe_lcs(uint8_t out[][9], int max)
+ 	return n;
+ }
+ 
++// Superframe k of an over: -1 the voice LC, else the rotation LC it carries (talker alias LCs, then GPS Info)
++static int tx_rot_at(int k, int rot_n)
++{
++	int r = k - DMR_CALL_TX_ALIAS_LEAD_SF;
++
++	return r >= 0 && (r & 1) == 0 ? (r / 2) % rot_n : -1;
++}
++
+ static void test_tx_alias(void)
+ {
+ 	dmr_call_config_t c = base_cfg();
+@@ -2886,26 +2894,30 @@ static void test_tx_alias(void)
+ 	int n = dmr_ta_encode(c.tx_alias, DMR_TA_ISO8, ta);
+ 	CHECK(n == 3);
+ 	dmr_call_ptt(true);
+-	run_ms(360 * 9);
++	run_ms(360 * 12);
+ 	dmr_call_ptt(false);
+ 	run_ms(1200);
+ 	mk_lc(lc, 0, TG_TALK, OWN_ID);
+ 	int sfs = air_superframe_lcs(got, 16);
+-	CHECK(sfs >= 9);
+-	// LC, header, LC, block 1, LC, block 2, LC, header, LC ...
++	CHECK(sfs >= 12);
++	// The lead (LC, LC, LC), then header, LC, block 1, LC, block 2, LC, header ...
++	int alias_sfs = 0;
+ 	for (int k = 0; k < sfs; k++) {
+-		const uint8_t *want = (k & 1) ? ta[(k / 2) % n] : lc;
++		int r = tx_rot_at(k, n);
++		const uint8_t *want = r >= 0 ? ta[r] : lc;
+ 
++		alias_sfs += want != lc;
+ 		CHECK(memcmp(got[k], want, 9) == 0);
+ 	}
+ 	// An independent receiver (the stack's own decoder) gets the text back
+ 	dmr_ta_t rx;
+ 	dmr_ta_reset(&rx);
+-	for (int k = 1; k < sfs; k += 2)
+-		dmr_ta_push(&rx, got[k]);
++	for (int k = 0; k < sfs; k++)
++		if ((got[k][0] & 0x3F) != DMR_FLCO_GROUP_VOICE)
++			dmr_ta_push(&rx, got[k]);
+ 	CHECK(rx.complete && strcmp(rx.text, "Q0TEST Charlie") == 0);
+ 	dmr_call_get_stats(&st);
+-	CHECK(st.tx_alias_lcs == (uint32_t)(sfs / 2));
++	CHECK(st.tx_alias_lcs == (uint32_t)alias_sfs);
+ 
+ 	// 7-bit, the longest alias: header and three blocks
+ 	n = dmr_ta_encode("ABCDEFGHIJKLMNOPQRSTUVWXYZ01234567", DMR_TA_7BIT, ta);
+@@ -2942,6 +2954,80 @@ static void test_tx_alias(void)
+ 		CHECK(memcmp(got[k], lc, 9) == 0);
+ }
+ 
++// Issue 898: a network logged one of our calls under a source and talkgroup made of our alias header's text bytes,
++// its GPS Info before the alias: a receiver that lost the headers and the first superframe took superframe 2's alias
++// header for the call's LC. Every embedded LC we send is either the voice LC as configured or a rotation LC (FLCO 4-8),
++// the first superframes carry the voice LC alone, and a long over keeps sending it (the counter once stopped at 255)
++static void tx_embedded_check(const uint8_t lc[9], const uint8_t (*rot)[9], int rot_n, int from, int sfs,
++			      uint8_t got[][9])
++{
++	for (int k = 0; k < sfs; k++) {
++		uint8_t flco = got[k][0] & 0x3F;
++		bool in_rot = false;
++
++		for (int i = 0; i < rot_n; i++)
++			in_rot |= memcmp(got[k], rot[i], 9) == 0;
++		if (flco == DMR_FLCO_GROUP_VOICE)
++			CHECK(memcmp(got[k], lc, 9) == 0);	// our ID and the talkgroup, never alias bytes
++		else
++			CHECK(flco >= DMR_FLCO_TA_HEADER && flco <= DMR_FLCO_GPS && in_rot);
++		// Whoever joins at any superframe finds the voice LC in it or the next one
++		if (k + 1 < sfs)
++			CHECK(memcmp(got[k], lc, 9) == 0 || memcmp(got[k + 1], lc, 9) == 0);
++		if (from + k < DMR_CALL_TX_ALIAS_LEAD_SF)
++			CHECK(memcmp(got[k], lc, 9) == 0);
++	}
++}
++
++static void test_tx_alias_late_entry(void)
++{
++	dmr_call_config_t c = base_cfg();
++	uint8_t lc[9], rot[5][9], got[64][9];
++	const dmr_gps_t gps = { .err = 1, .lat = 491640000, .lon = -1231356000 };
++
++	strcpy(c.tx_alias, "Q0TEST");	// one alias LC: header only, as in the report
++	c.tx_alias_format = DMR_TA_ISO8;
++	setup(&c);
++	dmr_call_set_tx_gps(&gps);
++	int n = dmr_ta_encode(c.tx_alias, DMR_TA_ISO8, rot);
++	CHECK(n == 1);
++	dmr_gps_encode(&gps, rot[n++]);
++	mk_lc(lc, 0, TG_TALK, OWN_ID);
++
++	// Every over length from one superframe to a dozen: the first superframes are the voice LC whatever the rotation
++	for (int len = 1; len <= 12; len++) {
++		sim.air_count = 0;
++		dmr_call_ptt(true);
++		run_ms(360u * (unsigned)len);
++		dmr_call_ptt(false);
++		run_ms(1200);
++		int sfs = air_superframe_lcs(got, 64);
++		CHECK(sfs >= len);
++		tx_embedded_check(lc, (const uint8_t (*)[9])rot, n, 0, sfs, got);
++		if (len >= 2)
++			CHECK(memcmp(got[0], lc, 9) == 0 && memcmp(got[1], lc, 9) == 0);
++	}
++
++	// A long over (TOT off): the air log is cleared past 255 superframes (92 s), and the rotation still alternates
++	// with the voice LC there
++	c.tot_s = 0;
++	setup(&c);
++	dmr_call_set_tx_gps(&gps);
++	dmr_call_ptt(true);
++	run_ms(100000);
++	sim.air_count = 0;
++	run_ms(360 * 12);
++	int sfs = air_superframe_lcs(got, 64);
++	dmr_call_ptt(false);
++	run_ms(1200);
++	CHECK(sfs >= 10);
++	tx_embedded_check(lc, (const uint8_t (*)[9])rot, n, 1000, sfs, got);
++	int voice_lcs = 0;
++	for (int k = 0; k < sfs; k++)
++		voice_lcs += memcmp(got[k], lc, 9) == 0;
++	CHECK(voice_lcs >= sfs / 2 && voice_lcs < sfs);	// alternating, the rotation still going
++}
++
+ // Talker alias formats a receiver must take (TS 102 361-2 7.2.18)
+ static void ta_build(uint8_t format, uint8_t length, const uint8_t *data, int bits, uint8_t lcs[4][9])
+ {
+@@ -3640,12 +3726,15 @@ static void test_gps_call(void)
+ 	mk_lc(lc, 0, TG_TALK, OWN_ID);
+ 	int sfs = air_superframe_lcs(got, 20);
+ 	CHECK(sfs >= 6);
+-	for (int k = 0; k < sfs; k++)
+-		CHECK(memcmp(got[k], (k & 1) ? gps : lc, 9) == 0);
++	int rot_sfs = 0;
++	for (int k = 0; k < sfs; k++) {
++		rot_sfs += tx_rot_at(k, 1) >= 0;
++		CHECK(memcmp(got[k], tx_rot_at(k, 1) >= 0 ? gps : lc, 9) == 0);
++	}
+ 	dmr_call_get_stats(&st);
+-	CHECK(st.tx_gps_lcs == (uint32_t)(sfs / 2) && st.tx_alias_lcs == 0);
++	CHECK(st.tx_gps_lcs == (uint32_t)rot_sfs && st.tx_alias_lcs == 0);
+ 
+-	// With a talker alias: header, block 1, block 2, GPS in the odd superframes
++	// With a talker alias: header, block 1, block 2, GPS in every other superframe after the lead
+ 	strcpy(c.tx_alias, "Q0TEST Charlie");
+ 	c.tx_alias_format = DMR_TA_ISO8;
+ 	setup(&c);
+@@ -3653,13 +3742,13 @@ static void test_gps_call(void)
+ 	int n = dmr_ta_encode(c.tx_alias, DMR_TA_ISO8, ta);
+ 	memcpy(ta[n], gps, 9);
+ 	dmr_call_ptt(true);
+-	run_ms(360 * 10);
++	run_ms(360 * 12);
+ 	dmr_call_ptt(false);
+ 	run_ms(1200);
+ 	sfs = air_superframe_lcs(got, 20);
+-	CHECK(sfs >= 10);
++	CHECK(sfs >= 12);
+ 	for (int k = 0; k < sfs; k++)
+-		CHECK(memcmp(got[k], (k & 1) ? ta[(k / 2) % (n + 1)] : lc, 9) == 0);
++		CHECK(memcmp(got[k], tx_rot_at(k, n + 1) >= 0 ? ta[tx_rot_at(k, n + 1)] : lc, 9) == 0);
+ 	dmr_call_get_stats(&st);
+ 	CHECK(st.tx_gps_lcs >= 1 && st.tx_alias_lcs >= 3);
+ 
+@@ -4093,6 +4182,7 @@ int main(void)
+ 	test_reconfigure();
+ 	test_monitor_both_slots();
+ 	test_tx_alias();
++	test_tx_alias_late_entry();
+ 	test_alias_formats();
+ 	test_pi_header_and_emergency();
+ 	test_private_calls();
+diff --git a/tests/host/hrc7000AirTest.c b/tests/host/hrc7000AirTest.c
+index 89a3409dd..5b4e73422 100644
+--- a/tests/host/hrc7000AirTest.c
++++ b/tests/host/hrc7000AirTest.c
+@@ -581,6 +581,48 @@ static void test_underrun_and_end(void)
+ 	hrc7000_air_close(A, true);
+ }
+ 
++// The modem task preempts an abort from another task: lock() masks only the modem interrupts. The poll inside the
++// abort's chip writes must not take the half-stopped transmission for a stall (TX_DONE twice, the first as failed)
++static bool crit_poll;
++static uint32_t crit_enter(void)
++{
++	if (crit_poll) {
++		int depth = lock_depth;	// the modem task's own context: it holds no lock
++		crit_poll = false;
++		lock_depth = 0;
++		hrc7000_air_poll(A);
++		lock_depth = depth;
++	}
++	return 0;
++}
++static void crit_exit(uint32_t s) { (void)s; }
++
++static void test_abort_preempted(void)
++{
++	setup();
++	CHECK(hrc7000_air_open(A, &prof, AIR_FIT_RX | AIR_FIT_TX, on_event, NULL));
++	air_tx_chunk_t c0 = chunk(0, 144, 0);
++	CHECK(hrc7000_air_tx_queue(A, &c0) && hrc7000_air_tx_begin(A));
++	hrc7000_air_isr_rftx(A);
++	for (int i = 0; i < 8; i++) {	// keyed past the no-key limit, the slot clock running
++		CHECK(hrc7000_air_tx_queue(A, &c0));
++		slot();
++		hrc7000_air_poll(A);
++	}
++	CHECK(rf_state && hrc7000_air_tx_active(A));
++	int done = count_ev(AIR_EV_TX_DONE);
++	uint32_t stalls = A->st.stalls;
++	hrc7000_set_crit(&dev, crit_enter, crit_exit);
++	crit_poll = true;
++	hrc7000_air_tx_abort(A);
++	CHECK(!crit_poll);	// the poll ran inside the abort
++	hrc7000_set_crit(&dev, NULL, NULL);
++	hrc7000_air_poll(A);
++	CHECK(!rf_state && !hrc7000_air_tx_active(A) && A->st.stalls == stalls);
++	CHECK(count_ev(AIR_EV_TX_DONE) == done + 1 && evs[nevs - 1].kind == AIR_EV_TX_DONE && evs[nevs - 1].arg == 0);
++	hrc7000_air_close(A, true);
++}
++
+ static void test_abort_watchdog_suspend(void)
+ {
+ 	setup();
+@@ -1110,6 +1152,7 @@ int main(void)
+ 	test_tx();
+ 	test_tx_dev_ref();
+ 	test_underrun_and_end();
++	test_abort_preempted();
+ 	test_abort_watchdog_suspend();
+ 	test_copy_watchdog();
+ 	test_open_close_dmr();
+diff --git a/tests/host/radioTaskTest.c b/tests/host/radioTaskTest.c
+new file mode 100644
+index 000000000..2a694afdc
+--- /dev/null
++++ b/tests/host/radioTaskTest.c
+@@ -0,0 +1,228 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 The RadioFoundry Authors
++// The radio core's task (core/radio/radio_task.c) with the RTOS stubbed and a recorder in place of the state machine:
++// how settings and requests from other tasks reach it, also when the request queue is full
++#include <setjmp.h>
++#include <stdio.h>
++#include <string.h>
++#include "../../core/radio/radio_task.c"
++
++static int fails;
++#define CHECK(c)	do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
++
++static const hal_radio_t no_radio;
++const board_t board = { .name = "test", .radio = &no_radio };
++radio_t3_view_t radio_t3v;
++
++// The clock and the scheduler: the radio task runs from run() until its wait would pass run_until
++static uint32_t now, run_until;
++static jmp_buf done;
++static void (*task_fn)(void *);
++
++uint32_t hal_millis(void) { return now; }
++TickType_t xTaskGetTickCount(void) { return now; }
++void vTaskSuspendAll(void) {}
++BaseType_t xTaskResumeAll(void) { return pdTRUE; }
++BaseType_t xTaskCreate(void (*task)(void *), const char *name, uint32_t stack, void *arg, UBaseType_t priority, void *handle)
++{
++	task_fn = task;
++	return pdPASS;
++}
++
++static void run(uint32_t ms)
++{
++	run_until = now + ms;
++	if (setjmp(done) == 0) {
++		task_fn(NULL);
++	}
++}
++
++// The locks: never taken twice, never given back unheld
++static int held;
++SemaphoreHandle_t xSemaphoreCreateMutex(void) { return &held; }
++BaseType_t xSemaphoreTake(SemaphoreHandle_t s, TickType_t wait)
++{
++	CHECK(held == 0);
++	held++;
++	return pdTRUE;
++}
++BaseType_t xSemaphoreGive(SemaphoreHandle_t s)
++{
++	CHECK(held == 1);
++	held--;
++	return pdTRUE;
++}
++
++// The request queue. A sender that finds it full waits in vain: the radio task doesn't run meanwhile
++static radio_req_t q[RADIO_QUEUE_LEN];
++static unsigned q_len;
++static uint32_t waited;
++QueueHandle_t xQueueCreate(UBaseType_t len, UBaseType_t size)
++{
++	CHECK(len == RADIO_QUEUE_LEN && size == sizeof(q[0]));
++	return q;
++}
++BaseType_t xQueueSend(QueueHandle_t h, const void *item, TickType_t wait)
++{
++	if (q_len == RADIO_QUEUE_LEN) {
++		now += wait;
++		waited += wait;
++		return 0;
++	}
++	q[q_len++] = *(const radio_req_t *)item;
++	return pdTRUE;
++}
++BaseType_t xQueueReceive(QueueHandle_t h, void *item, TickType_t wait)
++{
++	if (q_len > 0) {
++		*(radio_req_t *)item = q[0];
++		memmove(&q[0], &q[1], --q_len * sizeof(q[0]));
++		return pdTRUE;
++	}
++	if (wait > 0 && (int32_t)(now + wait - run_until) > 0) {
++		longjmp(done, 1);
++	}
++	now += wait;
++	return 0;
++}
++UBaseType_t uxQueueSpacesAvailable(QueueHandle_t h) { return RADIO_QUEUE_LEN - q_len; }
++
++// The state machine: what reached it, in order ('S' settings, 'P' a power request). It holds one
++// field (backlight_dim_s) to 100 at most, so the settings in force can be told from the ones sent
++static char order[64];
++static unsigned applied;
++static uint16_t applied_dim;
++static void note(char c)
++{
++	size_t n = strlen(order);
++	if (n + 1 < sizeof(order)) {
++		order[n] = c;
++		order[n + 1] = 0;
++	}
++}
++void radio_settings_default(radio_settings_t *s) { memset(s, 0, sizeof(*s)); }
++void radio_sm_init(radio_sm_t *m, uint32_t now_ms) { memset(m, 0, sizeof(*m)); }
++void radio_sm_request(radio_sm_t *m, const radio_req_t *req, uint32_t now_ms)
++{
++	if (req->type == RREQ_POWER) {
++		note('P');
++	} else if (req->type == RREQ_PTT) {
++		note('T');
++	}
++}
++void radio_sm_set_settings(radio_sm_t *m, const radio_settings_t *s, uint32_t now_ms)
++{
++	applied++;
++	applied_dim = s->backlight_dim_s;
++	m->set = *s;
++	if (m->set.backlight_dim_s > 100) {
++		m->set.backlight_dim_s = 100;
++	}
++	note('S');
++}
++void radio_sm_poll(radio_sm_t *m, uint32_t now_ms) {}
++void radio_sm_tick(radio_sm_t *m, uint32_t now_ms) {}
++void radio_sm_shown_view(const radio_sm_t *m, radio_view_t *v) { *v = m->view; }
++void radio_sm_t3_brief(radio_sm_t *m) {}
++void radio_t3_dial_args(const char *digits, uint32_t w[2]) { w[0] = w[1] = 0; }
++radio_vfo_copy_t radio_vfo_copy_check(const channel_t *ch, bool in_vfo) { return (radio_vfo_copy_t)0; }
++uint8_t batt_backlight_pct(uint8_t brightness, uint16_t dim_s, uint16_t off_s, uint32_t idle_ms, uint8_t level) { return 0; }
++void beep_tone_run(uint32_t now_ms) {}
++int32_t beep_tone_wait(uint32_t now_ms) { return -1; }
++void dmr_call_set_wake(void (*fn)(void)) {}
++void dmr_call_set_wake_listen(void (*fn)(bool listen)) {}
++void dmrDataServiceSetLock(void (*lock)(void), void (*unlock)(void)) {}
++void dmr_emergency_set_lock(void (*lock)(void), void (*unlock)(void)) {}
++void position_set_lock(void (*lock)(void), void (*unlock)(void)) {}
++void zone_edit_settle(void) {}
++
++static void start(void)
++{
++	order[0] = 0;
++	applied = 0;
++	waited = 0;
++}
++
++static void send_dim(uint16_t dim_s)
++{
++	radio_settings_t s;
++	radio_get_settings(&s);
++	s.backlight_dim_s = dim_s;
++	radio_set_settings(&s);
++}
++
++static uint16_t dim(void)
++{
++	radio_settings_t s;
++	radio_get_settings(&s);
++	return s.backlight_dim_s;
++}
++
++static uint32_t dropped(void)
++{
++	uint32_t h, d;
++	radio_req_stats(&h, &d);
++	return d;
++}
++
++int main(void)
++{
++	radio_core_start();
++	CHECK(task_fn != NULL);
++
++	// With room in the queue: applied once, in its place among the requests; read back as sent, then as in force
++	start();
++	radio_req_power(1);
++	send_dim(200);
++	radio_req_power(1);
++	CHECK(dim() == 200);
++	run(RADIO_POLL_MS);
++	CHECK(applied == 1 && strcmp(order, "PSP") == 0);
++	CHECK(dim() == 100);
++
++	// A full queue doesn't lose them: applied within one poll period, and what a read returns is what is in force
++	start();
++	while (q_len < RADIO_QUEUE_LEN) {
++		radio_req_power(1);
++	}
++	uint32_t lost = dropped();
++	send_dim(300);
++	CHECK(dim() == 300);
++	run(RADIO_POLL_MS);
++	CHECK(applied == 1 && applied_dim == 300);
++	CHECK(dim() == 100);
++	CHECK(waited == pdMS_TO_TICKS(50) && dropped() == lost);	// nothing was lost, so nothing is counted
++
++	// A change that found no room, then a PTT once there is: the change is in force first (transmit inhibit)
++	start();
++	while (q_len < RADIO_QUEUE_LEN) {
++		radio_req_power(1);
++	}
++	send_dim(50);
++	q_len--;			// the radio task took one in
++	radio_req_ptt(true);
++	run(RADIO_POLL_MS);
++	CHECK(applied == 1 && applied_dim == 50 && strchr(order, 'S') != NULL && strchr(order, 'S') < strchr(order, 'T'));
++
++	// Two changes behind a full queue: both callers' fields, applied together
++	start();
++	while (q_len < RADIO_QUEUE_LEN) {
++		radio_req_power(1);
++	}
++	send_dim(40);
++	radio_settings_t s;
++	radio_get_settings(&s);
++	s.backlight_off_s = 70;
++	radio_set_settings(&s);
++	run(RADIO_POLL_MS);
++	radio_get_settings(&s);
++	CHECK(applied == 1 && s.backlight_dim_s == 40 && s.backlight_off_s == 70);
++
++	// Nothing new: nothing applied again
++	start();
++	run(10 * RADIO_POLL_MS);
++	CHECK(applied == 0);
++
++	printf("radioTaskTest: %s\n", fails == 0 ? "passed" : "FAILED");
++	return fails != 0;
++}
+diff --git a/tests/host/spiNorTest.c b/tests/host/spiNorTest.c
+index 7f9578b8c..46ed383cf 100644
+--- a/tests/host/spiNorTest.c
++++ b/tests/host/spiNorTest.c
+@@ -228,7 +228,7 @@ static uint8_t chip_byte(uint8_t in)
+ 		return st;
+ 	}
+ 	case 0x9F:
+-		return p <= 3 ? chip.id[p - 1] : 0xFF;
++		return p <= 3 && chip.busy == 0 ? chip.id[p - 1] : 0xFF;	// busy: only the status answers
+ 	case 0x4B:
+ 		return p >= 5 && p < 5 + sizeof(chip.uid) ? chip.uid[p - 5] : 0xFF;	// four dummy bytes, then the ID
+ 	case 0x03:
+@@ -343,6 +343,11 @@ static void test_probe(void)
+ 	chip.fail_xfer_at = 2;			// the command goes out, the ID doesn't come back
+ 	CHECK(!spi_nor_probe(&nor) && nor.size == 0);
+ 	CHECK(chip.selects == chip.deselects && !chip.selected);
++	// A reset in the middle of an erase: the chip finishes it first, then the ID
++	chip_create(64u << 10, 0xEF, 0x40, 0x18);
++	chip.busy = 300;
++	CHECK(spi_nor_probe(&nor) && nor.size == (16u << 20) && nor.manufacturer == 0xEF);
++	CHECK(chip.selects == chip.deselects && !chip.selected);
+ }
+ 
+ // A chip that arrives with block protection set (issue 648): cleared at probe, volatile, the OTP lock bits untouched
+diff --git a/tests/host/stubs/radio_task/FreeRTOS.h b/tests/host/stubs/radio_task/FreeRTOS.h
+new file mode 100644
+index 000000000..ab0540b00
+--- /dev/null
++++ b/tests/host/stubs/radio_task/FreeRTOS.h
+@@ -0,0 +1,18 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 The RadioFoundry Authors
++// Host stand-in for FreeRTOS.h, for radioTaskTest only: what core/radio/radio_task.c calls, on the test's clock
++#ifndef RADIO_TASK_STUB_FREERTOS_H
++#define RADIO_TASK_STUB_FREERTOS_H
++
++#include <stdint.h>
++
++typedef uint32_t TickType_t;
++typedef int BaseType_t;
++typedef unsigned UBaseType_t;
++#define portMAX_DELAY		0xFFFFFFFFu
++#define pdTRUE			1
++#define pdPASS			1
++#define pdMS_TO_TICKS(ms)	((TickType_t)(ms))
++#define configASSERT(x)		((void)(x))
++
++#endif
+diff --git a/tests/host/stubs/radio_task/queue.h b/tests/host/stubs/radio_task/queue.h
+new file mode 100644
+index 000000000..3558dbc5d
+--- /dev/null
++++ b/tests/host/stubs/radio_task/queue.h
+@@ -0,0 +1,15 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 The RadioFoundry Authors
++// Host stand-in for queue.h, for radioTaskTest only
++#ifndef RADIO_TASK_STUB_QUEUE_H
++#define RADIO_TASK_STUB_QUEUE_H
++
++#include "FreeRTOS.h"
++
++typedef void *QueueHandle_t;
++QueueHandle_t xQueueCreate(UBaseType_t len, UBaseType_t size);
++BaseType_t xQueueSend(QueueHandle_t q, const void *item, TickType_t wait);
++BaseType_t xQueueReceive(QueueHandle_t q, void *item, TickType_t wait);
++UBaseType_t uxQueueSpacesAvailable(QueueHandle_t q);
++
++#endif
+diff --git a/tests/host/stubs/radio_task/semphr.h b/tests/host/stubs/radio_task/semphr.h
+new file mode 100644
+index 000000000..21399fdc0
+--- /dev/null
++++ b/tests/host/stubs/radio_task/semphr.h
+@@ -0,0 +1,14 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 The RadioFoundry Authors
++// Host stand-in for semphr.h, for radioTaskTest only
++#ifndef RADIO_TASK_STUB_SEMPHR_H
++#define RADIO_TASK_STUB_SEMPHR_H
++
++#include "FreeRTOS.h"
++
++typedef void *SemaphoreHandle_t;
++SemaphoreHandle_t xSemaphoreCreateMutex(void);
++BaseType_t xSemaphoreTake(SemaphoreHandle_t s, TickType_t wait);
++BaseType_t xSemaphoreGive(SemaphoreHandle_t s);
++
++#endif
+diff --git a/tests/host/stubs/radio_task/task.h b/tests/host/stubs/radio_task/task.h
+new file mode 100644
+index 000000000..5ee1bfabc
+--- /dev/null
++++ b/tests/host/stubs/radio_task/task.h
+@@ -0,0 +1,14 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 The RadioFoundry Authors
++// Host stand-in for task.h, for radioTaskTest only
++#ifndef RADIO_TASK_STUB_TASK_H
++#define RADIO_TASK_STUB_TASK_H
++
++#include "FreeRTOS.h"
++
++TickType_t xTaskGetTickCount(void);
++void vTaskSuspendAll(void);
++BaseType_t xTaskResumeAll(void);
++BaseType_t xTaskCreate(void (*task)(void *), const char *name, uint32_t stack, void *arg, UBaseType_t priority, void *handle);
++
++#endif

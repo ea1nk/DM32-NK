@@ -12,10 +12,10 @@ todavía no decodifica tramas reales de forma fiable. Aquí se explica por qué,
 
 - El decodificador está bien: en el PC decodifica señales generadas según ETSI EN 301 841-2 y el ICAO Doc 9776, y una
   grabación pública de tráfico real confirmó su código Reed-Solomon.
-- En la radio se encuentran las ráfagas (se lee su cabecera), pero **casi todas las tramas fallan el CRC**.
+- En la radio se encuentran las ráfagas (se lee su cabecera), pero **todas las tramas fallan el CRC**.
 - **La causa es la vía de recepción de la radio, no el decodificador.** El DM-32UV no tiene salida I/Q: los modos de datos
-  se leen del **discriminador FM** del chip de RF. VDL2 es D8PSK, y sus **saltos de fase de 180° se pierden** en un
-  discriminador FM.
+  se leen del **discriminador FM** del chip de RF. VDL2 es D8PSK, y una cuarta parte o más de sus símbolos salen mal por
+  esa vía.
 - Como esta radio no tiene otra vía, de momento no se puede arreglar en el firmware.
 
 ## Limitaciones conocidas
@@ -23,11 +23,12 @@ todavía no decodifica tramas reales de forma fiable. Aquí se explica por qué,
 | Limitación | Qué pasa |
 |---|---|
 | **Saltos de fase de 180°** | D8PSK envía 3 bits por símbolo como un salto de fase de 0°, ±45°, ±90°, ±135° o 180°. El discriminador FM da el salto como un pulso de frecuencia. Los saltos de hasta ±135° salen limpios; los de **180°** pasan por amplitud cero y el discriminador pierde parte del salto: salen entre 2,4 y 4,2 unidades, mezclados con los de ±135° (3 unidades) |
-| **Errores de símbolo** | Aun con el mejor umbral quedan unos **10 símbolos mal de 142** (un 7 %) en cada ráfaga |
+| **Errores de símbolo** | El 22 de diciembre, con el mejor umbral, unos 10 de 142 símbolos salían mal en una ráfaga. Comparados uno a uno con los enviados, el 25 de diciembre: **entre 35 y 55 mal de 164** (de una cuarta a una tercera parte), y en todos los tamaños de salto, no solo en el de 180° |
 | **La corrección de errores no da para tanto** | El código Reed-Solomon de VDL2 (ICAO Anexo 10 Vol. III 6.4.3.1.2) corrige pocos octetos por bloque. Probado en el PC con las capturas de la radio: recuperó 2 de 32 ráfagas fallidas (de 3 a 5 buenas de 35), las dos cortas. No compensa meterlo en la radio |
-| **Ningún ecualizador ayuda** | El error no es una forma de filtro que se pueda deshacer: se pierde información cuando la señal pasa por cero |
+| **La vía de audio** | Medida con tonos FM: plana de 100 Hz a unos 8 kHz, −4 dB a 9 kHz, −8 dB a 12 kHz, sin paso alto ni de-énfasis. Un ecualizador que deshace esa caída baja los errores de 46 a 39 de 164 de media (32 ráfagas): un poco, lejos de decodificar |
 | **Nivel de audio** | Con la ganancia de audio por defecto las muestras se recortan; unos 5 dB menos quitan el recorte, pero las tramas siguen fallando. No es la causa |
-| **Frecuencia y filtro** | No influyen: el perfil de datos ya abre el filtro del chip de RF, en cualquier frecuencia y ancho de canal |
+| **Nivel de señal** | Los errores son mínimos a nivel medio y suben con señal fuerte (el receptor se satura): un avión cercano no lo arreglaría |
+| **Los ajustes del chip de RF** | Probados el 25 de diciembre: el ancho del filtro de recepción, el AFC apagado, la ganancia tras el demodulador y la de audio. Ninguno dio una trama con el CRC bien |
 | **Falsos enganches** | En una frecuencia real de la banda aérea, muchas ráfagas son ruido tomado por un sincronismo; las pocas reales llegan débiles |
 
 **Por qué TETRA funciona por la misma vía y VDL2 no:** TETRA usa π/4-DQPSK, cuyos saltos son de ±45° y ±135°, nunca de
@@ -48,9 +49,11 @@ Después, el 23 de diciembre, se revisó el código Reed-Solomon de VDL2 con el 
 comprobaciones envía un bloque corto), se confirmó con una grabación pública y se probó con las ráfagas fallidas de la
 radio, con el resultado de arriba.
 
+El 25 de diciembre una segunda ronda comparó cada símbolo con el enviado, en fracciones de muestra, y barrió la vía de
+audio con tonos FM, el nivel de señal y los ajustes del chip de RF: las cifras de la tabla.
+
 ## Qué podría cambiarlo
 
-- Un margen mayor del demodulador FM del chip de RF (FD6818), si existe un registro para ello; no hay ninguno documentado.
 - Una vía I/Q del chip de RF, si alguna vez se encuentra en esta placa.
 - Capturas de alguien que viva cerca de un aeropuerto, para ver si las señales reales fuertes se portan mejor que las del
   banco.

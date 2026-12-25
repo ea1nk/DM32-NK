@@ -5,7 +5,7 @@ November 5, 2026. A separate `dm32-p25-firstboot` image is built, tested offline
 merged with this unit's exact `.048` codec, and installed on the radio.
 **Application readback, boot and cable health checks pass.** A stable screenshot
 shows the home screen. See the [installation record](firstboot-installation.md)
-and [live results](../results/firstboot-installation.json).
+and `live results`.
 
 This image now supports boot/UI/cable checks and bounded native RX experiments.
 See [live receive results](live-receive-tests.md) and

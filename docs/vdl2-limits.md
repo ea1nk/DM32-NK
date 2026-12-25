@@ -12,9 +12,9 @@ does not yet decode real frames reliably. This page says why, with what was meas
 
 - The decoder itself is right: on the PC it decodes generated signals that follow ETSI EN 301 841-2 and ICAO Doc 9776,
   and a public recording of real traffic confirmed its Reed-Solomon code.
-- On the radio, bursts are found (their header is read), but **almost every frame fails its CRC**.
+- On the radio, bursts are found (their header is read), but **every frame fails its CRC**.
 - **The cause is the radio's receive path, not the decoder.** The DM-32UV has no I/Q output: data modes are read from the
-  RF chip's **FM discriminator**. VDL2 is D8PSK, and its **180° phase steps get lost** in an FM discriminator.
+  RF chip's **FM discriminator**. VDL2 is D8PSK, and a quarter or more of its symbols come out wrong through it.
 - With no other path on this hardware, it can't be fixed in firmware for now.
 
 ## Known limits
@@ -22,11 +22,12 @@ does not yet decode real frames reliably. This page says why, with what was meas
 | Limit | What happens |
 |---|---|
 | **180° phase steps** | D8PSK sends 3 bits per symbol as a phase step of 0°, ±45°, ±90°, ±135° or 180°. The FM discriminator gives the step as a frequency pulse. Steps up to ±135° come out clean; the **180° steps** pass through zero amplitude, and the discriminator loses part of the jump: they come out at 2.4-4.2 units, overlapping the ±135° steps (3 units) |
-| **Symbol errors** | Even with the best threshold, about **10 wrong symbols out of 142** (about 7 %) remain in each burst |
+| **Symbol errors** | On 22 December, with the best threshold, about 10 of 142 symbols were wrong in a burst. Compared symbol by symbol with what was sent, on 25 December: **35 to 55 of 164 wrong** (a quarter to a third), and at every step size, not only 180° |
 | **Error correction can't absorb it** | VDL2's Reed-Solomon code (ICAO Annex 10 Vol. III 6.4.3.1.2) corrects a few octets per block. Tried on the PC on the radio's captures: it rescued 2 of 32 failed bursts (from 3 to 5 good out of 35), both short ones. Not worth putting in the radio |
-| **No equalizer helps** | The error is not a filter shape that can be undone: information is lost when the signal passes through zero |
+| **The audio path** | Measured with FM tones: flat from 100 Hz to about 8 kHz, −4 dB at 9 kHz, −8 dB at 12 kHz, no high-pass and no de-emphasis. An equalizer that undoes that roll-off takes the errors from 46 to 39 of 164 on average (32 bursts): a little, far from decoding |
 | **Audio level** | At the default audio gain the samples clip; about 5 dB less removes the clipping, but frames still fail. Not the cause |
-| **Frequency and filter** | They don't matter: the data profile already widens the RF chip's filter, on any frequency and channel width |
+| **Signal level** | The errors are lowest at a medium level and rise with a strong signal (the receiver overloads): a nearby aircraft would not fix it |
+| **The RF chip's settings** | Tried on 25 December: its receive filter width, the AFC off, the gain after the demodulator and the audio gain. None gave a frame with a good CRC |
 | **False locks** | On a real air band frequency, many bursts are noise taken for a sync; the few real ones are weak |
 
 **Why TETRA works through the same path and VDL2 doesn't:** TETRA uses π/4-DQPSK, whose steps are ±45° and ±135°, never
@@ -44,9 +45,11 @@ On 22 December 2026, with a diagnostic build that keeps the radio's 32 kHz discr
 Then on 23 December, VDL2's Reed-Solomon code was checked against ICAO Annex 10 (field, roots, which checks a short
 block sends) and confirmed on a public recording, and tried on the radio's failed bursts, with the result above.
 
+On 25 December a second round compared every symbol with the one sent, at fractions of a sample, and swept the audio
+path with FM tones, the signal level and the RF chip's settings: the figures in the table.
+
 ## What could still change it
 
-- A wider FM demodulator range in the RF chip (FD6818), if a register for it exists; none is documented.
 - An I/Q path from the RF chip, if one is ever found on this board.
 - Captures from someone living near an airport, to see whether strong real signals fare better than the bench ones.
 

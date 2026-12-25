@@ -46,8 +46,6 @@ La compensación experimental de ecos viene activada en el receptor P25 Fase 1, 
 
 Se probó con audio de discriminador a 8 kHz y ecos simulados. La entrada del módem carece de muestras I/Q, así que esta mejora tiene límites frente a distorsión LSM intensa. Falta validarla en redes reales. La transmisión no cambia.
 
-En la imagen experimental `-p25p2`, el receptor de voz TDMA también puede sincronizarse desde cualquiera de las dos cabeceras de una pareja fuerte. Sigue verificando la ranura, el grupo y el estado de cifrado antes de abrir el audio.
-
 ## Continuidad de audio FM
 
 El DM-32UV confirma la pérdida de señal durante dos lecturas antes de cerrar el audio FM, incluso en el cierre
@@ -84,9 +82,7 @@ this radio is not approved for dPMR446.
 
 En el DM-36, abre el BIN del codeplug o su respaldo ZIP de firmware abierto. Comprueba el tipo de canal y el NAC antes de escribir. Para verificar el resultado, vuelve a leer el radio y revisa el canal de control si usas P25 troncal.
 
-Descarga [dm32-codeplug-editor.zip](https://github.com/donttellmeimcute/DM32-nxdn-p25/releases/latest/download/dm32-codeplug-editor.zip) de la misma versión que el firmware. Descomprime el ZIP, abre una terminal en esa carpeta y ejecuta `py -m http.server 8000 --bind 127.0.0.1` en Windows o `python3 -m http.server 8000 --bind 127.0.0.1` en Linux o macOS. Abre <http://localhost:8000/codeplug/> en Chrome o Edge. Enciende el radio normalmente, conecta el cable de programación de dos pines, cierra cualquier flasher o programa que use el puerto y selecciona el puerto serie del cable.
-
-**English.** Extract the editor ZIP from the matching release. Run the command above from the extracted folder, then open <http://localhost:8000/en/codeplug/> in Chrome or Edge. Start the radio normally, connect its two-pin programming cable, close the flasher and select the cable's serial port in the editor.
+Programa canales y contactos con el [editor web de codeplug](https://donttellmeimcute.github.io/dm32-web-cps-flasher/codeplug/) en Chrome o Edge. Enciende el radio normalmente, conecta el cable de programación de dos pines, cierra cualquier flasher o programa que use el puerto y selecciona el puerto serie del cable. Esta línea sigue siendo compatible con él.
 
 - **P25 troncal.** Cada lista RX admite hasta 64 talkgroups. Los primeros 32 también se guardan en el formato compartido con otros modos.
 - **P25 en hotspot.** Si el SDR mide la portadora P25 500 Hz arriba de la frecuencia programada, selecciona `P25 TX offset` y prueba −500 Hz. El ajuste inicial es 0 Hz y solo afecta al transmisor P25.
@@ -184,9 +180,10 @@ En CHIRP de escritorio, habilita el modo de desarrollador (Help → Developer Mo
 
 ## Seguimiento de satélites
 
-En el DM-32UV, instala **Full** con `SATELLITE_TLE` o **P25 + NXDN + YSF + Satellite**.
-La segunda variante omite M17 y D-STAR. Las imágenes Full anteriores y P25 Phase 2 no incluyen
-el servicio TLE. Si aparece `command 0x26: status 4`, comprueba la versión en el
+Las dos imágenes de esta línea (la normal y la EU) no llevan el seguimiento de satélites: solo calcula los pases, sin
+corregir el Doppler en los dos receptores, y su sitio se usa para Smart Navigation y las llamadas de estado NXDN. Para
+usarlo, compila con `python3 tools/build_current.py --with satellite` (omite M17 y D-STAR) o instala la imagen
+**P25 + NXDN + YSF + Satellite** de RadioFoundry. P25 Phase 2 no incluye el servicio TLE. Si aparece `command 0x26: status 4`, comprueba la versión en el
 [flasher](https://donttellmeimcute.github.io/dm32-web-cps-flasher/flash/).
 
 Enciende el radio normalmente, cierra el CPS y usa el
@@ -226,11 +223,9 @@ entre **5 y 40 WPM**. La velocidad no se detecta automáticamente. Elige
 **RF envelope** (**Envolvente RF**) para una portadora que se encienda y apague
 con los puntos y rayas. También permite practicar en el altavoz con texto,
 CQ, el indicativo y 73, además del envío explícito de tonos Morse por FM.
-**Full, Multimode y DMR + FM incluyen ambas
-herramientas**, accesibles desde **Herramientas** y **Rápido → Señales**.
-También aparecen al buscarlas por nombre en la pantalla de inicio.
-Los perfiles de combinación de modos digitales incluyen ambas; Custom Modes
-conserva los controles para omitir cada una. Las pruebas en placa siguen pendientes.
+**Las dos imágenes incluyen ambas herramientas**, accesibles desde
+**Herramientas** y **Rápido → Señales**. También aparecen al buscarlas por
+nombre en la pantalla de inicio. Las pruebas en placa siguen pendientes.
 
 Frequency Scan busca por pasos y por intensidad RSSI, mantiene una señal
 para escucharla y permite guardarla. La frecuencia mostrada es la sintonía
@@ -259,78 +254,14 @@ Para cambiar el grupo sin editar el codeplug, abre **Menú rápido › TG** en e
 
 ### Pantalla de actualización
 
-Al entrar en **PC Loader** desde el firmware, la foto del gato aparece en todos
-los temas junto con el estado de conexión y la indicación para salir. La pantalla
-la dibuja la versión instalada, así que el cambio se verá al volver a entrar en
-PC Loader después de instalar esta versión. El cargador de fábrica queda intacto.
+Al entrar en **PC Loader** desde el firmware aparece la pantalla de DM32-NK, la misma
+del arranque, junto con el estado de conexión y la indicación para salir. La dibuja la
+versión instalada. El cargador de fábrica queda intacto.
 
-### FM fuera de banda nominal en la imagen experimental
+### Bandas de transmisión
 
-Para transmitir en **todos los modos disponibles** en 200–350 MHz, usa
-`python3 tools/build_current.py --extended-tx`. La imagen **-xtx** permite FM, DMR, P25, NXDN,
-YSF, M17 y D-STAR en el VFO y en memorias con TX autorizado. Conserva los límites de
-excitación del amplificador durante las ráfagas digitales. Los canales de solo recepción,
-AM y AUTO siguen sin transmitir. Esta opción es experimental y requiere validación de RF en banco.
-
-La opción `python3 tools/build_current.py --extended-fm` genera una imagen separada con el sufijo
-`-xfm`. Habilita 200–350 MHz para recepción y PTT manual en FM estrecha (12,5 kHz), incluso con
-**RX past bands** desactivado. Elige FM en el VFO o una memoria autorizada para TX. Se conservan los bloqueos
-de los canales de solo recepción, de los modos digitales y del hotspot en ese intervalo. La compilación
-normal conserva sus límites anteriores.
-
-El equipo requiere datos de calibración válidos y limita la excitación del amplificador. La potencia indicada
-en pantalla no es una medida de salida en este intervalo. La sensibilidad, la potencia y las emisiones
-espurias están pendientes de medición. Verifica el equipo en banco con carga de 50 Ω y analizador antes
-de usar una antena. Transmite únicamente en las frecuencias y condiciones autorizadas.
-
-### WIRES-X desde el DM-32UV
-
-En un canal o VFO YSF, abre **Menú rápido › 9 WX**. **Buscar nodo** consulta qué nodo responde y muestra la sala
-enlazada. Para cambiarla, selecciona **Conectar por ID**, teclea los cinco dígitos y pulsa **OK**. **Desconectar**
-solicita cerrar el enlace. Espera el estado que confirma el nodo antes de hablar con PTT.
-
-**Guardar una sala por canal.** En una memoria YSF, usa **Conectar por ID** y, cuando responda el nodo,
-vuelve a la pantalla principal y mantén pulsado **OK**. Se guardarán la sala y los demás cambios temporales
-del canal. También puedes escribir los cinco dígitos en **Sala WIRES-X** en el editor del canal o en el CPS,
-sin transmitir. Para quitar la sala, deja ese campo vacío y guarda. En CSV usa la columna `YSF Room ID`
-y conserva los ceros iniciales, por ejemplo `00014`.
-
-**Conectar desde memoria.** Selecciona el canal y mantén pulsado **9** en la pantalla principal. Espera
-la confirmación del nodo. Cambiar de canal o escanear no transmite. **Conectar por ID** también muestra
-la sala guardada y permite escribir otra. **Desconectar** conserva la memoria. Si habías puesto el número
-en **Destino**, pásalo a **Sala WIRES-X**. **Destino** es el indicativo de voz y **DG-ID** controla el grupo de radio.
-
-Si el radio indica **RX** y después aparece **Sin respuesta**, revisa la fila **RX**.
-**Data FR 1/4** indica que llegó en orden el primer fragmento de los cuatro esperados.
-Con **4/4**, aún se exige que la respuesta corresponda a la consulta y pase la suma de verificación.
-**DG-ID** indica que el filtro rechazó tráfico. **DN**, **VW** o **V/D-1** indican un modo de voz.
-El receptor vuelve a decodificar los bloques dañados usando el nivel de cada símbolo y conserva
-las comprobaciones de CRC. Esta segunda pasada se realiza en recepción, sin volver a transmitir.
-
-El equipo envía la orden de conectar o desconectar una vez. Acepta el acuse del nodo o un informe
-de estado que confirme la sala solicitada o la desconexión. Si a los seis segundos de terminar la transmisión
-falta la confirmación y el equipo sigue libre en la misma frecuencia, envía una sola consulta **Buscar nodo**.
-**Sin confirmar** significa que el nodo pudo aplicar la orden, pero el equipo no recibió una confirmación válida.
-**Sin respuesta** queda reservado para una consulta manual sin respuesta válida.
-
-Si aparece **Desconectado** junto con el
-nombre del nodo, la consulta tuvo éxito y el nodo está libre. Si aparece **Sin respuesta**, verifica el indicativo
-YSF, las frecuencias y la desviación del nodo. El DG-ID de recepción 00 acepta respuestas de cualquier DG-ID.
-
-Para un hotspot WPSD o Pi-Star con YSFGateway, usa las frecuencias del hotspot, el indicativo YSF del radio y
-el modo **YSF DN**, destino **ALL** y **DG-ID 00** para la primera prueba. En un canal guardado, ajusta **Desviación baja** según MMDVMHost. Usa **Off** si el hotspot tiene <code>LowDeviation=0</code> y **On** si tiene <code>LowDeviation=1</code>. El VFO usa desviación normal. Para enlazar un repetidor de la red Yaesu, el nodo local tiene que ofrecer WIRES-X por radio.
-Consulta el ID de cinco dígitos en la lista del gateway o de la red que estés usando. Esta implementación cubre
-detección, conexión directa y desconexión. La interoperabilidad por RF queda pendiente de prueba con radio físico.
-
-### DMR AES-256 con el firmware de fábrica
-
-1. En el CPS de Baofeng, abre **Digital Encrypt Systems** y consulta la clave **AES256** de 32 bytes y su número en la columna **Encryption ID**. Usa el valor completo de 64 caracteres hexadecimales del editor de la clave. La cuadrícula puede ocultar los primeros ocho.
-2. En el CPS web, abre **Radio → Claves AES-256**, registra el mismo valor para **DMR** con ese **ID de clave** y selecciónalo en cada canal que lo use. Por ejemplo, una clave en la fila **No. 1** con **Encryption ID 4** debe quedar como **ID 4**.
-3. Guarda el codeplug y comprueba una llamada en cada sentido con el mismo grupo, CC y ranura. Para este procedimiento ambos radios deben usar AES-256. Para AES-128, selecciona el tipo **DMR AES-128** y una clave de 32 dígitos hexadecimales en ambos radios ([#47](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/47)). **ARC4** usa una clave DMR Motorola de 5 bytes ([#28](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/28)).
-
-El importador de respaldos de fábrica requiere volver a cargar y asignar las claves manualmente. La ubicación de **Encryption ID** en el archivo `.data` sigue por confirmar. [Reporte de interoperabilidad y formato del respaldo](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/42)
-
-En DMR, AES protege la voz. Los SMS/TMS y los datos LRRP se transmiten en claro. Los identificadores de origen y destino, incluido el grupo de conversación, y la posición enviada como GPS Info siguen visibles en la señalización. [Seguimiento del cifrado de datos](https://github.com/donttellmeimcute/DM32-nxdn-p25/issues/70).
+Las imágenes publicadas solo transmiten en las bandas de fábrica, 136–174 MHz y 400–480 MHz. La banda de
+220–230 MHz es solo de recepción.
 
 ## D-STAR DV experimental
 

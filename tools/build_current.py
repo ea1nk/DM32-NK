@@ -867,6 +867,8 @@ def main():
 		run('git', 'apply', '--binary', PATCH_DIR / 'tetra-mem-keys.patch', cwd=tree)
 		# TETRA search bands 440-450 and 450-460 MHz: with 460-470, the whole 440-470 (as lyra's, #584)
 		run('git', 'apply', '--binary', PATCH_DIR / 'tetra-bands-440.patch', cwd=tree)
+		# A new TMO carrier gets fresh timing and frequency acquisition, also after another TMO cell (lyra's #625)
+		run('git', 'apply', '--binary', PATCH_DIR / 'tetra-reacquire.patch', cwd=tree)
 		run('python3', tree / 'tools/i18n.py', '--sync', cwd=tree)
 	# Apply after the optional mode overlays. Default follows M17/D-STAR in config/features.mk
 	# so direct make, release manifests and the mode presets all see the same audio path.
@@ -960,14 +962,14 @@ def main():
 	run('git', 'apply', '--binary', PATCH_DIR / 'dstar-dsql-csql.patch', cwd=tree)
 	# The CSQL calls as bench signals (radioCoreTestDstar DIR): tested on the radio with the HackRF, 2026-12-25
 	run('git', 'apply', '--binary', PATCH_DIR / 'dstar-csql-bench.patch', cwd=tree)
-	# Smart Navigation (CONFIG_SMART_NAV, on in the EU image): compass to a station, a ship or a Backtrack point
+	# Smart Navigation (CONFIG_SMART_NAV, on in both published images): compass to a station, a ship or a Backtrack point
 	run('git', 'apply', '--binary', PATCH_DIR / ('smart-nav-eu.patch' if args.eu else 'smart-nav.patch'), cwd=tree)
 	# NXDN data calls received (TS 1-B 5): UDCH decoded, the packet with its Message CRC; Icom's position to the station
 	# list. Our position's data call gets its Message CRC and the right packet information
 	run('git', 'apply', '--binary', PATCH_DIR / 'nxdn-data-rx.patch', cwd=tree)
 	# A station heard over NXDN says NXDN in the station list, not DMR
 	run('git', 'apply', '--binary', PATCH_DIR / 'nxdn-data-label.patch', cwd=tree)
-	# NXDN status calls (CONFIG_NXDN_STATUS, on in the EU image): radio check and status heard, answered and sent; our data
+	# NXDN status calls (CONFIG_NXDN_STATUS, on in both published images): radio check and status heard, answered and sent; our data
 	# call's frames as UDCH, its release as FACCH2 (TS 1-B figure 4.2-1)
 	run('git', 'apply', '--binary', PATCH_DIR / ('nxdn-status-eu.patch' if args.eu else 'nxdn-status.patch'), cwd=tree)
 	# Unit to check took no value: a settings row's int16_t bound read 65519 as -17. A bound that doesn't fit now fails the
@@ -991,6 +993,19 @@ def main():
 		# YSF VW without P25: the IMBE voice queue gets its audio at start-up (a VW PTT gave up with nothing said), and
 		# the YSF host test builds and checks VW that way
 		run('git', 'apply', '--binary', PATCH_DIR / 'eu-ysf-vw-init.patch', cwd=tree)
+	# The UI task 32 words deeper in the P25 + NXDN + YSF images: Smart Navigation and the NXDN status calls are in the
+	# normal image too (the EU image's own stacks are larger already)
+	run('git', 'apply', '--binary', PATCH_DIR / 'ui-stack-full.patch', cwd=tree)
+	# RadioFoundry fixes after the pin, adapted (2026-12-25): #2166 and #2252's "settings stay ahead of a later PTT" (a
+	# settings change that found the request queue full is kept, and taken in before the next request); #2259's PTT
+	# check after a burst list (its held-PTT over keyed at once); #904 (each DMR over leads with the voice LC; the
+	# superframe count no longer saturates); #2252's HR_C7000 abort once and the SPI NOR wait for an erase at probe
+	run('git', 'apply', '--binary', PATCH_DIR / 'rf-backport-2166-2259-904-2252.patch', cwd=tree)
+	# The start-up and PC Loader screen as DM32-NK's: radio waves, the name, "Based on RadioFoundry and donttellmeimcute's
+	# work"; About says "DM32-NK (based on RadioFoundry)". RadioFoundry's FORKING.md asks a fork for its own name
+	run('git', 'apply', '--binary', PATCH_DIR / 'dm32-nk-splash.patch', cwd=tree)
+	# EA1NK among the maintainers on the About page, so bug reports in this line reach it (FORKING.md)
+	run('git', 'apply', '--binary', PATCH_DIR / 'dm32-nk-about.patch', cwd=tree)
 	version = out('git', 'rev-parse', '--short=8', 'HEAD', cwd=ROOT)
 	git_time = out('git', 'log', '-1', '--format=%ct', 'HEAD', cwd=ROOT)
 	p25_phase2_options = ()
@@ -1040,10 +1055,11 @@ def main():
 		if not 0 <= args.lcd_gap_ns <= 100000:
 			raise SystemExit('--lcd-gap-ns: 0 to 100000')
 		options['DM32_LCD_GAP_NS'] = str(args.lcd_gap_ns)
-	# The published Full image has a satellite store. Keep the dedicated
-	# --with satellite preset and custom/Phase 2 configurations independent.
+	# The published image and the EU one differ only in P25 against TETRA (the owner's choice, 2026-12-25): Smart
+	# Navigation and the NXDN status calls in both, satellite tracking in neither (it only predicts passes: it does not
+	# correct the Doppler on both receivers). --with satellite and the custom/Phase 2 configurations stay independent
 	if preset == 'full':
-		options['SATELLITE_TLE'] = 'y'
+		options.update(SATELLITE_TLE='n', SMART_NAV='y', NXDN_STATUS='y')
 	for feature in sorted(caller):
 		options[feature.upper().replace('-', '_')] = 'y'
 	if 'units' in extra:

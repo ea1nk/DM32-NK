@@ -213,7 +213,7 @@ instructions, identical application bytes after forced compilation, task stacks
 and all six native IRQ entry paths against the shared 2 KiB non-nesting IRQ
 stack. Included board callbacks are supplied as explicit call-graph edges.
 Static stacks use library estimates and margins; no device stack/timing/heap
-measurement has been made. See [results](../results/native-modem-interface.json).
+measurement has been made. See `results`.
 
 ## First attached-radio work
 

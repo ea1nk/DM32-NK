@@ -55,7 +55,7 @@ import json, sys
 d = json.load(open(sys.argv[1]))
 on, off = set(d['features'].split(',')), set(d['off'].split(','))
 need = {'DMR', 'TETRA', 'NXDN', 'YSF', 'M17', 'DSTAR', 'MDC1200', 'MONITOR_SCAN', 'CW', 'BCAST_FM', 'UI_KAWAII', 'APRS',
-        'GPS_SKY'}
+        'GPS_SKY', 'SMART_NAV', 'NXDN_STATUS'}
 missing = sorted((need - on) | (need & off))
 p25 = 'P25' in on
 sat = 'SATELLITE_TLE' in on

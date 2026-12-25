@@ -1,0 +1,9 @@
+diff --git a/AUTHORS b/AUTHORS
+index 22ca7db38..a50960834 100644
+--- a/AUTHORS
++++ b/AUTHORS
+@@ -6,3 +6,4 @@
+ Spencer Fowler N4NQV <19397858+sfowlr@users.noreply.github.com>
+ Alan Barrow KM4BA <68825469+pinztrek@users.noreply.github.com>
+ lyra XE1POC (DM32-NXDN-P25)
++EA1NK (DM32-NK)

@@ -237,7 +237,10 @@ int main(int argc, char **argv)
 		for (unsigned k = 0; k < 4; k++)
 			burst(f, len, 0, 0);
 		FILE *o2 = fopen(argv[1], "wb");
-		fwrite(pcm, 2, npcm, o2);
+		if (o2 == NULL || fwrite(pcm, 2, npcm, o2) != npcm) {
+			fprintf(stderr, "can't write %s\n", argv[1]);
+			return 1;
+		}
 		fclose(o2);
 	}
 	puts("VDL2 OK");

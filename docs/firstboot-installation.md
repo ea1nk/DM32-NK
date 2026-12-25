@@ -12,7 +12,7 @@ PC and independently on the Mac. Two health receipts show increasing uptime,
 the expected first-boot version and `.048` codec, all restriction flags set,
 zero denied attempts and no storage writes/claim. A stable cable screenshot
 shows the idle FM home screen. No RF transmit test or P25 modem/codec test ran.
-See [live results](../results/firstboot-installation.json).
+See `live results`.
 
 ## Installer and write limits
 

@@ -10,7 +10,7 @@ Status as of 2026-10-26: a real fixed-point IMBE **encoder and decoder** are bui
 | [szechyjs/mbelib](https://github.com/szechyjs/mbelib/tree/9a04ed5c78176a9965f3d43f7aa1b1f5330e771f) | `9a04ed5c78176a9965f3d43f7aa1b1f5330e771f`, committed 2019-05-28; retrieved 2026-10-26 | Independent, floating-point, host-only IMBE decoder; ISC |
 | [OP25 voice encoder fixture](https://github.com/boatbod/op25/blob/3f44d43eb449bb4753247ce848bb42a403823dea/op25/gr-op25_repeater/lib/p25p1_voice_encode.cc#L1283) | `3f44d43eb449bb4753247ce848bb42a403823dea` | Independent DEBUG_TX parameter fixture; OP25's source notices apply; not a normative TIA vector |
 
-Pristine clones remain in `research/codec/{imbe_vocoder,mbelib}`. `experiments/codec/record_sources.py` records original URLs, commits, commit dates, tracked-file sizes and SHA-256 values, and makes deterministic pristine `git archive` tar files. The captured record is [experiments/codec/results/sources.json](../experiments/codec/results/sources.json). Source archive SHA-256 values are:
+Pristine clones remain in `research/codec/{imbe_vocoder,mbelib}`. `experiments/codec/record_sources.py` records original URLs, commits, commit dates, tracked-file sizes and SHA-256 values, and makes deterministic pristine `git archive` tar files. The captured record is `experiments/codec/results/sources.json`. Source archive SHA-256 values are:
 
 * IMBE: `a815a6a80cc9b1445fd84bb9ae9d483cf2e2b597c94824b04ff900217159483f` (337920 bytes).
 * mbelib: `01cf7640c493e18cf2c1550e27ce9e87f1c752b4aa854d07320744d36db566dd` (2252800 bytes).
@@ -31,7 +31,7 @@ Use separate encoder and decoder contexts, and serialize codec calls in one sche
 
 ## Audited out-of-tree changes
 
-`build.py` refuses a different commit or modified tracked dependency files. It copies sources into its output directory and checks every replacement's expected occurrence count before patching. Pristine clones remain untouched. The complete recorded delta is [experiments/codec/results/portability.patch](../experiments/codec/results/portability.patch).
+`build.py` refuses a different commit or modified tracked dependency files. It copies sources into its output directory and checks every replacement's expected occurrence count before patching. Pristine clones remain untouched. The complete recorded delta is `experiments/codec/results/portability.patch`.
 
 * The original synthesis PRNG used a file-global seed even though the implementation class already had an initialized seed member. It now uses that member. Two independently initialized decoders produce identical PCM when interleaved, proving that this tested state no longer leaks between instances.
 * `div_s` printed and aborted on illegal arguments. It now records a bounded arithmetic fault and returns; the bridge reports failure and clears output. Illegal division and very large shift tests exercise these paths.
@@ -70,7 +70,7 @@ Recorded results in `experiments/codec/results/` show:
 
 The host JSON logs separately record encode and decode min/mean/median/p99/max times. They are Mac measurements with host scheduling effects, not CK803S timing estimates. Identical synthesized PCM is not required between independently written decoders; pitch/harmonic/voicing parameters are compared, and both synthesized outputs are retained locally. No formal perceptual score or listening-panel result was measured.
 
-A local 14-second macOS `say` speech sample was also encoded: 700 frames matched upstream packing and independent mbelib parameter parsing with zero error strings. The original test sentence, exact conversion command, hashes and origin limitations are recorded in [speech-origin.json](../experiments/codec/results/speech-origin.json). The configured default system voice was not pinned, so that synthesis command is not a byte-reproducible corpus. Generated voice recordings stay in ignored local `out/`; no redistribution license for the system voice/audio is asserted. Deterministic mathematical input is the primary redistributable regression input.
+A local 14-second macOS `say` speech sample was also encoded: 700 frames matched upstream packing and independent mbelib parameter parsing with zero error strings. The original test sentence, exact conversion command, hashes and origin limitations are recorded in `speech-origin.json`. The configured default system voice was not pinned, so that synthesis command is not a byte-reproducible corpus. Generated voice recordings stay in ignored local `out/`; no redistribution license for the system voice/audio is asserted. Deterministic mathematical input is the primary redistributable regression input.
 
 For any owned mono signed-16-bit little-endian 8000 Hz PCM input:
 
@@ -101,14 +101,14 @@ The compiler is GCC 14.3.0 with binutils 2.45.1. Flags include `-mcpu=ck803s -ml
 | Longest known static encode call-frame sum | 3900 bytes | `28+40+2116+1688+28` through encode → pitch estimation → energy → autocorrelation |
 | Longest known static decode call-frame sum | 1632 bytes | `36+336+1236+24` through decode → voiced synthesis → cosine |
 
-Stack numbers come from GCC `.su` and callgraph files, not stack painting. External `memset`, application callers, interrupt nesting and any future integration are excluded. They must not be used as an observed whole-radio stack high-water mark or a final allocation bound. Full compiler/resource records are in [target-build.json](../experiments/codec/results/target-build.json) and [target-stack.json](../experiments/codec/results/target-stack.json).
+Stack numbers come from GCC `.su` and callgraph files, not stack painting. External `memset`, application callers, interrupt nesting and any future integration are excluded. They must not be used as an observed whole-radio stack high-water mark or a final allocation bound. Full compiler/resource records are in `target-build.json` and `target-stack.json`.
 
 Two independent target output directories produced bit-identical objects after stable source/debug prefix mapping and deterministic GNU `ar rcsD`:
 
 * `libdm32_imbe.a`: `18d6ce5c772472f44f57380c05ecfcdad04e9eaf41241be6344c1cabef612c3a`.
 * `codec-all.o`: `49172958f17f1d6e4d42daebfc662c8b4b6ce874fb492efbdf28a237e0e05c1d`.
 
-See [reproducibility.json](../experiments/codec/results/reproducibility.json). The archive is hardware-unverified and has no entry point, target interrupt setup, verified RAM placement or flash container. Never flash an archive, relocatable object, or host replay file as a radio image.
+See `reproducibility.json`. The archive is hardware-unverified and has no entry point, target interrupt setup, verified RAM placement or flash container. Never flash an archive, relocatable object, or host replay file as a radio image.
 
 ## Remaining target gate and next experiment
 

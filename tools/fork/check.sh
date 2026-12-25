@@ -36,13 +36,14 @@ for t in acars ais pocsag vdl2 flex ermes; do
 	if ! cc -O2 -Wall -Wextra -Werror -Iexperimental/data-rx "experimental/$t/test_${t}_rx.c" -lm -o "build/test_$t" 2> "$LOGS/check-$t.log" ||
 	   ! "build/test_$t" >> "$LOGS/check-$t.log" 2>&1; then
 		echo "FAIL $t decoder (see $LOGS/check-$t.log)"
+		tail -5 "$LOGS/check-$t.log"
 		fail=1
 	fi
 done
 
 cd build/current/tests/host || exit 1
 UI="uiFlowTest uiFlowTestClassic uiFlowTestDstar uiFlowTestNoColor settingsTest gfxTest gfxTestZh st7789Test debuglinkTest"
-CORE="aprsTest utmTest rda5807mTest radioRdsTest aprsRadioTest aprsRadioMdcTest radioCoreTestMonitor radioCoreTestCw radioCoreTestMonitorCw
+CORE="radioTaskTest hrc7000AirTest spiNorTest dmrCallTest aprsTest utmTest rda5807mTest radioRdsTest aprsRadioTest aprsRadioMdcTest radioCoreTestMonitor radioCoreTestCw radioCoreTestMonitorCw
 	radioCoreTestCwAprs cwAudioTest hrc7000FmRxTest uiSignalToolsTest radioFeaturesTest radioFeaturesTestNoDual
 	airSoftmodemTest nxdnEngineTest nxdnTest dpmrAirTest radioCoreTestNxdn m17Test ysfEngineTest radioCoreTest radioCoreTestYsf radioCoreTestP25 radioCoreTestP25T p25Test p25TrunkTest radioListenBandsTest
 	radioListenBandsTestMonitor"

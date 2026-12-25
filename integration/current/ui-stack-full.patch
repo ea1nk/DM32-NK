@@ -1,0 +1,17 @@
+diff --git a/boards/dm32/freertos_board.h b/boards/dm32/freertos_board.h
+index e36da645..885f8668 100644
+--- a/boards/dm32/freertos_board.h
++++ b/boards/dm32/freertos_board.h
+@@ -17,7 +17,11 @@
+ // Fork: the modem task gets 16 words more (make stack-check): its patches deepen the P25 receive path by a few bytes;
+ // the heap grows by the same 64 bytes
+ #define DMR_TASK_STACK          528
+-#define configTOTAL_HEAP_SIZE   (32 * 1024 + 512 + 4 * (START_TASK_STACK - 640) + 4 * (DMR_TASK_STACK - 512))
++// Fork: the UI task gets 32 words more (make stack-check): Smart Navigation and the NXDN status calls, in this image
++// too since 2026-12-25, deepen its settings path by 80 bytes; the heap grows by the same 128 bytes
++#define UI_TASK_STACK_WORDS	536
++#define configTOTAL_HEAP_SIZE   (32 * 1024 + 512 + 4 * (START_TASK_STACK - 640) + 4 * (DMR_TASK_STACK - 512) + \
++				 4 * (UI_TASK_STACK_WORDS - 504))
+ #else
+ // Smaller digital-mode sets can use larger task frames after LTO.
+ // Add space for those stacks while keeping the same heap headroom.

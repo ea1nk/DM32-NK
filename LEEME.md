@@ -45,7 +45,7 @@ escribe, no se esconde. El desarrollo se hace en un repositorio de trabajo; a es
 | Cómo se comprueba un cambio | – | Pruebas en el PC y registros de puesta en marcha en cada radio | Las pruebas de RadioFoundry | Las mismas pruebas, y además **la norma publicada** de cada modo y **el transmisor medido en el aire** con un HackRF, con los resultados [publicados](docs/mediciones/LEEME.md) |
 | TETRA | – | – | Un perfil aparte, solo recepción | **Imagen EU**: recepción TETRA en lugar de P25, con todos los demás modos |
 | Recepción de datos (además de APRS, AM y FM comercial) | – | – | ACARS | ACARS, **AIS, POCSAG, FLEX, ERMES**, VDL2 ([beta](docs/vdl2-limites.md)); RDS con información de tráfico y AF |
-| Mensajes | SMS de DMR | SMS de DMR, APRS | DMR, APRS | También **mensajes de Yaesu (YSF)**, Group Monitor, estados, aviso de llamada y textos NXDN (imagen EU), mensajes TX de D-STAR, texto de M17 |
+| Mensajes | SMS de DMR | SMS de DMR, APRS | DMR, APRS | También **mensajes de Yaesu (YSF)**, Group Monitor, estados, aviso de llamada y textos NXDN, mensajes TX de D-STAR, texto de M17 |
 | D-STAR | – | – | DV | También **las funciones del Icom ID-92**: llamadas oídas, respuesta rápida, DSQL, CSQL, pitido de bolsillo, EMR, BK |
 | Idiomas | De fábrica | Inglés y español por defecto; italiano, francés, portugués y chino se pueden compilar | Varios | **Inglés y español**, y **dos estilos** (Classic Refined, Cards), para dejar sitio a lo demás |
 | Versiones | Baofeng | Las de su proyecto | Cada commit | **A mano**, cuando un cambio está probado en la radio |
@@ -54,20 +54,18 @@ escribe, no se esconde. El desarrollo se hace en un repositorio de trabajo; a es
 
 ## Dos imágenes: normal (P25) y EU
 
-La radio tiene 880 KB de flash y no cabe todo a la vez. Hay dos imágenes. Las dos llevan todos los demás modos y
-herramientas.
+La radio tiene 880 KB de flash y no cabe todo a la vez. Hay dos imágenes, y su única diferencia es P25 o TETRA:
+todo lo demás, Smart Navigation y las llamadas de estado NXDN incluidas, está en las dos. El seguimiento de satélites no
+está en ninguna: solo calculaba los pases, sin corregir el Doppler en los dos receptores, y su sitio fue para esas dos.
 
 | | Normal (P25) | EU |
 |---|---|---|
 | P25 Fase 1, convencional y trunking | ✅ | ❌ |
 | Recepción TETRA, TMO y DMO | ❌ | ✅ |
-| Seguimiento de satélites | ✅ | ❌ |
-| Estados NXDN, radio check, aviso de llamada y mensajes de texto | ❌ | ✅ |
-| Smart Navigation (brújula y Backtrack) | ❌ | ✅ |
 | Nombre de la imagen | `rfoundry-dm32-<versión>.bin` | `rfoundry-dm32-<versión>-eu.bin` |
 
 **Por qué:** P25 es el estándar de emergencias de América y en Europa apenas se oye. TETRA es el estándar profesional
-de Europa. Cada imagen deja fuera el que su usuario no va a oír y usa ese espacio para otras funciones. Elige la imagen
+de Europa. Cada imagen deja fuera el que su usuario no va a oír. Elige la imagen
 según dónde vivas.
 
 ## Voz TETRA: las tablas de ETSI
@@ -78,8 +76,11 @@ imagen EU recibe la señalización, los grupos y las celdas de TETRA, y reproduc
 
 Añádelas en tu propio ordenador, para tu propia radio:
 
-- **Con el flasher web:** elige TETRA RX; en el paso de voz, selecciona el ZIP de ETSI sin descomprimirlo. El navegador
-  lo comprueba y añade las tablas a la imagen.
+- **Desde la release, sin compilar:** descarga de la release la imagen EU (su `.bin` y su `.json`), `tetra_tables.py` y
+  `tetra_voice.py`, y de la web de ETSI el ZIP de **EN 300 395-2 V1.3.3** (`en_30039502v010303p0.zip`; lee antes sus
+  condiciones). Pon los cinco archivos en una carpeta y ejecuta allí `python3 tetra_voice.py`. Crea `con-voz/` con la
+  imagen, su `.json` con el SHA-256 nuevo y un `SHA256SUMS` nuevo, y se para con un error si las tablas no entraron.
+  Flashea el `.bin` y el `.json` de `con-voz/` con el flasher web.
 - **Al compilar:** descarga de ETSI el ZIP de **EN 300 395-2 V1.3.3** (`en_30039502v010303p0.zip`), compila la imagen
   EU y añádelas:
 
@@ -98,8 +99,8 @@ Añádelas en tu propio ordenador, para tu propia radio:
 |---|---|---|
 | FM | 12,5 y 25 kHz, CTCSS y DCS, tono de 1750 Hz, modo directo, ID PTT MDC-1200 | EN 300 113 para el transmisor (desviación, canal adyacente, transitorios, armónicos); el formato publicado de MDC-1200 |
 | DMR | Tier II y trunking Tier III, recepción y transmisión, SMS, posiciones | ETSI TS 102 361-1 a -4; los tiempos y rampas de la ráfaga, TS 102 361-1 10.2.3 |
-| P25 (imagen normal) | Fase 1, convencional y trunking, recepción y transmisión | TIA-102.BAAA-B (interfaz aire), TIA-102.AABF-A (control de enlace), TIA-102.BABA (voz IMBE), TIA-102.AABC-E y AABD-B (trunking) |
-| NXDN | NXDN48 y NXDN96, convencional y trunking Tipo C, llamadas de datos; estados, aviso y textos en la imagen EU | NXDN TS 1-A (interfaz aire común), y TS 1-B, 1-D y 2-B |
+| P25 (imagen normal) | Fase 1, convencional y trunking, recepción y transmisión | TIA-102.BAAA-B (interfaz aire), TIA-102.AABF-A (control de enlace), TIA-102.BABA (voz IMBE), TIA-102.AABC-E y AABD-B (trunking); el transmisor, TIA-102.CAAB-D ([medido](docs/mediciones/p25/LEEME.md)) |
+| NXDN | NXDN48 y NXDN96, convencional y trunking Tipo C, llamadas de datos, estados, aviso y textos | NXDN TS 1-A (interfaz aire común), y TS 1-B, 1-D y 2-B |
 | YSF | V/D-1, DN y VW, WIRES-X, mensajes, Group Monitor, AMS | La especificación System Fusion de Yaesu y capturas de un Yaesu FT1D |
 | D-STAR | DV en el VFO y en memorias, las funciones del ID-92 | JARL STD 6.0 (las banderas del encabezado 4.1.1, el silenciador por código 6.5) |
 | M17 | Voz con Codec 2, texto y posición | Especificación de M17 |
@@ -115,7 +116,7 @@ Añádelas en tu propio ordenador, para tu propia radio:
 
 ## Mediciones con un HackRF
 
-El transmisor de cada modo de la imagen EU (todos menos P25) se midió en el aire con un HackRF One: niveles de símbolo y error FSK, ancho ocupado, canal
+El transmisor de cada modo se midió en el aire con un HackRF One: niveles de símbolo y error FSK, ancho ocupado, canal
 adyacente, desplazamiento de portadora, tiempos, transitorios y armónicos. Los armónicos se compararon con un Yaesu FT1D
 homologado en el mismo sitio, y salieron iguales.
 
@@ -133,9 +134,9 @@ homologado en el mismo sitio, y salieron iguales.
 | <img src="docs/capturas/wiresx-nodo.png" width="200" alt="Pantalla WIRES-X con un nodo encontrado"> | **Salas WIRES-X.** Busca el nodo, recorre o busca sus salas, conecta y desconecta desde la radio. Es trabajo de lyra y jeffgus; esta línea añade los nodos que contestan con su posición.<br><br>**Menú rápido > 9 WX** · Probado con un hotspot Pi-Star. Las respuestas de los nodos del propio Yaesu, solo simuladas. |
 | <img src="docs/capturas/m17-texto.png" width="200" alt="Una llamada M17 con su texto en pantalla"><br><img src="docs/capturas/dpmr-emergencia.png" width="200" alt="Una llamada dPMR de emergencia a un grupo"> | **Las llamadas cuentan más.** El texto y la posición que van con una llamada M17, quién llama a quién en dPMR con su código de canal, las emergencias en P25, NXDN y dPMR, y en YSF el repetidor y a qué distancia está quien habla. También en AUTO.<br><br>Probado con señales generadas; la posición de YSF, con un Yaesu FT1D. |
 | <img src="docs/mediciones/dpmr-filtro/final.png" width="200" alt="Espectro de una transmisión dPMR dentro de su canal de 6,25 kHz"> | **Transmisión dPMR, con el filtro de la norma.** La radio transmite dPMR con el pulso de coseno alzado en raíz de ETSI TS 102 490, en lugar del casi rectángulo del chip, que se salía al canal de al lado. Medido en el aire: 3,88 kHz de ancho de banda ocupado, los canales adyacentes por debajo del suelo del receptor (−48 dB), unos 1070 Hz en los símbolos extremos (1050 en la norma) y 50 de 50 tramas decodificadas.<br><br>[Las medidas](docs/dpmr-filtro-tx.md) · Sin probar aún contra un equipo de otro fabricante. No homologado para dPMR446. |
-| <img src="docs/capturas/tetra.png" width="200" alt="Pantalla de recepción TETRA, esperando llamada en una red"><br><img src="docs/capturas/tetra-busqueda.png" width="200" alt="La búsqueda TETRA con las celdas encontradas y su nivel"> | **Recepción TETRA, en la imagen EU.** P25 no se usa en Europa, así que esta imagen pone en su lugar el receptor TETRA de lyra: redes TMO y modo directo DMO, llamadas en abierto con voz, grupos y búsqueda de celdas. La búsqueda mide cada 12,5 kHz en ocho bandas de 380 a 470 MHz (esta línea añade 380-385 y 380-390 a las seis que tenía); el código del canal de acceso corrige tres errores. Todo lo demás queda como en la imagen normal.<br><br>**VFO > Ajustes rápidos > 4 Modo > TETRA TMO / DMO** · [Cómo se usa](docs/tetra-rx.md) · La voz necesita las tablas de ETSI, que el flasher añade desde el ZIP de ETSI en tu ordenador; no se distribuyen. Probado con una celda real. |
+| <img src="docs/capturas/tetra.png" width="200" alt="Pantalla de recepción TETRA, esperando llamada en una red"><br><img src="docs/capturas/tetra-busqueda.png" width="200" alt="La búsqueda TETRA con las celdas encontradas y su nivel"> | **Recepción TETRA, en la imagen EU.** P25 no se usa en Europa, así que esta imagen pone en su lugar el receptor TETRA de lyra: redes TMO y modo directo DMO, llamadas en abierto con voz, grupos y búsqueda de celdas. La búsqueda mide cada 12,5 kHz en ocho bandas de 380 a 470 MHz (esta línea añade 380-385 y 380-390 a las seis que tenía); el código del canal de acceso corrige tres errores. Todo lo demás queda como en la imagen normal.<br><br>**VFO > Ajustes rápidos > 4 Modo > TETRA TMO / DMO** · [Cómo se usa](docs/tetra-rx.md) · La voz necesita las tablas de ETSI, que `tetra_voice.py` añade desde el ZIP de ETSI en tu ordenador ([cómo](#voz-tetra-las-tablas-de-etsi)); no se distribuyen. Probado con una celda real. |
 | <img src="docs/capturas/ais.png" width="200" alt="Lista de barcos recibidos por AIS"> | **Barcos por AIS.** Una línea por barco, con nombre o MMSI, distancia y rumbo. Al abrirlo, su posición, velocidad, destino e indicativo. Escucha 161,975 y 162,025 MHz, uno o los dos por turnos.<br><br>**Herramientas > AIS** · [Cómo se usa](docs/ais.md) · Probado con barcos reales y una ayuda a la navegación (AtoN). |
-| <img src="docs/capturas/smart-nav.png" width="200" alt="La brújula apuntando a una estación APRS a 3,5 km al noroeste"> | **Smart Navigation, en la imagen EU.** Como en los Yaesu: en una estación APRS, un miembro de Group Monitor o un barco AIS, P1 o P2 pasan a una brújula con una flecha hacia él, su distancia y su rumbo; parado, el norte arriba; en marcha, tu rumbo arriba. **Regreso (Backtrack)** guarda tres puntos (estrella, L1, L2) para guiarte de vuelta a ellos.<br><br>Ficha de la estación, el miembro o el barco: **P1 / P2** · **Herramientas > Posición > OK**: Regreso; OK mantenido guarda el punto · Probado en la radio con una estación APRS generada; falta probarlo en marcha. Aún no está en la imagen normal: no cabe. |
+| <img src="docs/capturas/smart-nav.png" width="200" alt="La brújula apuntando a una estación APRS a 3,5 km al noroeste"> | **Smart Navigation.** Como en los Yaesu: en una estación APRS, un miembro de Group Monitor o un barco AIS, P1 o P2 pasan a una brújula con una flecha hacia él, su distancia y su rumbo; parado, el norte arriba; en marcha, tu rumbo arriba. **Regreso (Backtrack)** guarda tres puntos (estrella, L1, L2) para guiarte de vuelta a ellos.<br><br>Ficha de la estación, el miembro o el barco: **P1 / P2** · **Herramientas > Posición > OK**: Regreso; OK mantenido guarda el punto · Probado en la radio con una estación APRS generada; falta probarlo en marcha. |
 | <img src="docs/capturas/acars.png" width="200" alt="Lista de mensajes ACARS"> | **Mensajes de aviones por ACARS.** Los ocho últimos, con matrícula, vuelo y tipo, y cada uno entero al abrirlo. Las teclas 1 a 4 sintonizan las frecuencias de uso en Europa.<br><br>**Herramientas > ACARS** · Probado con aviones reales. Con señales flojas se pierden mensajes. |
 | <img src="docs/capturas/pocsag.png" width="200" alt="Lista de mensajes de buscas recibidos"><br><img src="docs/capturas/pocsag-mensaje.png" width="200" alt="Un mensaje de busca abierto"><br><img src="docs/capturas/ermes.png" width="200" alt="Mensajes ERMES: uno que sigue en el lote siguiente, uno largo unido, otra red, datos transparentes, dígitos"><br><img src="docs/capturas/ermes-mensaje.png" width="200" alt="Un mensaje ERMES abierto, con una eñe"><br><img src="docs/capturas/flex-mensaje.png" width="200" alt="Una página FLEX a 3200 bit/s, cuatro niveles"> | **Mensajes de buscas: POCSAG, FLEX y ERMES.** POCSAG, como los de DAPNET, a 512, 1200 y 2400 bit/s, las tres escuchadas a la vez: no hay velocidad que elegir. Una palabra con hasta tres bits dudosos se repara según lo seguro que era cada bit, y un mensaje que se repite completa los caracteres que perdió la primera copia. FLEX en sus cuatro modos (1600/2, 3200/2, 3200/4 y 6400/4, la velocidad sacada de la trama) y ERMES (3125 bit/s, cuatro niveles) comparten la lista. Los ocho últimos por su texto; cada uno se abre entero, con su número, función y velocidad. Los caracteres perdidos salen como «?». Solo recepción.<br><br>**Herramientas > POCSAG**: teclas 1 POCSAG, 2 FLEX, 3 ERMES, en la frecuencia sintonizada; 1 mantenida sintoniza 439,9875 MHz, la de DAPNET · Probado en la radio con señales de prueba: los cuatro modos de FLEX y los casos de ERMES de arriba, enteros; POCSAG, FLEX y ERMES también decodifican grabaciones reales. No se conoce ninguna red ERMES en el aire. |
 | <img src="docs/capturas/fm-radio3.png" width="200" alt="Radio 3 con nombre, nivel, tipo de programa y texto"> | **FM comercial con RDS completo.** Nombre de la emisora en grande, nivel de señal, tipo de programa y RadioText con acentos y ñ. Los datos dañados ya no borran la pantalla.<br><br>Probado con emisoras reales. |
@@ -150,10 +151,10 @@ También:
 - **D-STAR con las funciones del Icom ID-92:** envío de emergencia y break-in, respuesta automática, detección de FM en un canal DV, silenciador digital por indicativo y por código (DSQL, CSQL) y pocket beep, en **Ajustes > Modos > D-STAR**. Probado en la radio con llamadas generadas y un HackRF; [la comparación con el ID-92](#d-star-icom-id-92-y-dm-32uv).
 - **DG-ID de YSF como en el FT1D:** con un DG-ID de recepción puesto, una llamada con DG-ID 00 se ve pero no suena. Comprobado en los dos sentidos con un Yaesu FT1D.
 - **Reloj:** puesto en hora por el GPS, en la pantalla principal y en Tarjetas, con el desfase UTC en **Ajustes > Pantalla**. No se muestra hasta que está en hora (trabajo de lyra).
-- **VDL2 (aviones), una beta que aún no decodifica:** VDL Modo 2 en 136,975 MHz y las demás frecuencias europeas, en **Herramientas de señal > VDL2**. El decodificador sigue ETSI EN 301 841-2 y el ICAO Doc 9776, pero en la radio casi todas las tramas fallan el CRC: el DM-32UV lee los datos por su discriminador FM, que pierde los saltos de fase de 180° de D8PSK (un 7 % de símbolos mal), más de lo que puede corregir el código Reed-Solomon de VDL2. **[Por qué no se puede arreglar de momento](docs/vdl2-limites.md).**
+- **VDL2 (aviones), una beta que aún no decodifica:** VDL Modo 2 en 136,975 MHz y las demás frecuencias europeas, en **Herramientas de señal > VDL2**. El decodificador sigue ETSI EN 301 841-2 y el ICAO Doc 9776, pero en la radio todas las tramas fallan el CRC: el DM-32UV lee los datos por su discriminador FM, y una cuarta parte o más de los símbolos D8PSK salen mal, en todos los saltos de fase, mucho más de lo que puede corregir el código Reed-Solomon de VDL2. **[Por qué no se puede arreglar de momento](docs/vdl2-limites.md).**
 - **Posiciones NXDN en los dos sentidos:** la radio manda su posición tras la voz si el canal tiene el GPS activado (trabajo de lyra; ahora con el CRC de mensaje que pide la norma), y lee las posiciones que mandan los Icom: la estación sale en **APRS > Oídas** como NX y su número de unidad, con distancia y brújula, y su ficha dice NXDN. Las demás llamadas de datos se guardan para estudiarlas. Recibido en la radio desde una señal generada con el formato de Icom; aún no desde un Icom real.
-- **Llamadas de estado NXDN, en la imagen EU:** **Ajustes > Modos > NXDN** manda un radio check o tu estado (0-255) a una unidad, y dice si contestó ("En alcance, estado N" o "Sin respuesta" a los 4 s). Un radio check o un estado recibido sale en pantalla, y **Contestar radio check** (apagado de fábrica, porque la radio transmite sola) contesta por su cuenta. Las llamadas de datos salen ya como pide la norma: tramas UDCH y la liberación en FACCH2. Probado en la radio: un radio check y un estado recibidos de una señal generada, contestados solos, y su propio radio check enviado y decodificado en el PC (petición y liberación, CRC bien). Aún no contra un Icom o un Kenwood reales.
-- **Aviso de llamada y mensajes de texto NXDN, en la imagen EU:** **Aviso de llamada** en Ajustes > Modos > NXDN manda a la unidad el estado de paging (0xD0); uno recibido suena y vibra como un aviso de llamada DMR, y un estado de emergencia se avisa. Los mensajes de hasta 80 caracteres salen como llamada de datos; los recibidos llegan a **Mensajes** junto a los de APRS y Yaesu (como NX y la unidad), y se contestan desde ahí o con **Nuevo mensaje NXDN** en un canal NXDN. Probado en la radio: un aviso y un mensaje recibidos de señales generadas, y su propio aviso y mensaje enviados y decodificados en el PC. La norma deja el formato del texto a cada fabricante: falta ver cómo los muestra un Icom o un Kenwood.
+- **Llamadas de estado NXDN:** **Ajustes > Modos > NXDN** manda un radio check o tu estado (0-255) a una unidad, y dice si contestó ("En alcance, estado N" o "Sin respuesta" a los 4 s). Un radio check o un estado recibido sale en pantalla, y **Contestar radio check** (apagado de fábrica, porque la radio transmite sola) contesta por su cuenta. Las llamadas de datos salen ya como pide la norma: tramas UDCH y la liberación en FACCH2. Probado en la radio: un radio check y un estado recibidos de una señal generada, contestados solos, y su propio radio check enviado y decodificado en el PC (petición y liberación, CRC bien). Aún no contra un Icom o un Kenwood reales.
+- **Aviso de llamada y mensajes de texto NXDN:** **Aviso de llamada** en Ajustes > Modos > NXDN manda a la unidad el estado de paging (0xD0); uno recibido suena y vibra como un aviso de llamada DMR, y un estado de emergencia se avisa. Los mensajes de hasta 80 caracteres salen como llamada de datos; los recibidos llegan a **Mensajes** junto a los de APRS y Yaesu (como NX y la unidad), y se contestan desde ahí o con **Nuevo mensaje NXDN** en un canal NXDN. Probado en la radio: un aviso y un mensaje recibidos de señales generadas, y su propio aviso y mensaje enviados y decodificados en el PC. La norma deja el formato del texto a cada fabricante: falta ver cómo los muestra un Icom o un Kenwood.
 - **Todas las formas de escribir, en Mensajes:** además de APRS, Yaesu y NXDN, **Nuevo mensaje DMR** en un canal DMR (un contacto y luego Mensaje) y **Mensaje TX D-STAR** en un canal D-STAR (el texto que lleva cada transmisión). El **texto TX de M17** (Ajustes > Modos > M17) va con cada llamada M17, en los metadatos del stream, hasta 52 caracteres. Probado en la radio: las filas abren donde deben, y una llamada M17 grabada con la HackRF lleva el texto en su LSF.
 - **Filas FM en Ajustes > Modos > FM:** **CTCSS RX**, **CTCSS TX**, **DCS RX** y **DCS TX** (se teclean como en el editor de canales: 885 = 88,5 Hz, 023 = D023N), **Ancho de banda** (12,5/25 kHz) y **Modo directo**, del canal o VFO en uso, como los Ajustes rápidos; otro canal vuelve a tomar los suyos. Las filas están en la radio; cambiar cada valor, probado en el PC.
 - **ID PTT MDC-1200 comprobado en el aire:** la ráfaga al empezar a transmitir, capturada con el HackRF y decodificada con un decodificador independiente y con el del firmware: sincronismo, ID de unidad, CRC y paridad correctos, 1200/1800 Hz, 173 ms. Desviación de pico 786 Hz en 12,5 kHz: baja, falta probarla con otra radio MDC.
@@ -172,7 +173,11 @@ También:
 - **La posición pedida por DMR** sale en el formato que hayas elegido: grados, locator, UTM o MGRS (trabajo de
   DISKONNECTD-DEV).
 - **Hotspot con Pi-Star:** con `RFLevel` al 100 % la radio usa su propia potencia, no la máxima (de RadioFoundry).
-- **Arreglos de RadioFoundry** en DMR, canal ocupado, APRS y satélites.
+- **Arreglos de RadioFoundry** en DMR, canal ocupado y APRS, y posteriores a la base, adaptados a esta línea: un cambio de
+  ajuste hecho con la radio ocupada se conserva y está en vigor antes del siguiente PTT; un PTT mantenido durante un mensaje de
+  datos DMR transmite enseguida; cada pasada DMR empieza con tres supertramas del LC de voz, para que una radio que entra tarde
+  muestre bien quién llama.
+- **Pantalla de arranque propia de DM32-NK**, con el crédito a RadioFoundry y a lyra; **Acerca de** dice DM32-NK.
 - **10 KB de flash ahorrados en cálculos**, sin quitar funciones.
 
 ## Revisado con las normas
@@ -201,8 +206,8 @@ y en POCSAG el código, la estructura de las palabras y los dos juegos de caract
 porque la pantalla de un busca no los necesita: la programación remota, los punteros de grupo (CTAP) y los juegos de caracteres
 opcionales.
 
-Sigue siendo distinto: el chip de la radio transmite P25, NXDN y M17 con su propia forma de pulso, parecida a la de la norma
-pero no igual.
+Sigue siendo distinto: el chip de la radio transmite P25, NXDN96 y M17 con su propia forma de pulso, parecida a la de la norma
+pero no igual. NXDN48 y dPMR salen por el filtro propio de esta línea, el de la norma.
 
 El filtro de NXDN48 se ha medido en la radio, con la misma señal de prueba con ruido antes y después: de 1344 a 1856 tramas de
 voz recibidas, de unas 2400. Todos los demás cambios de la tabla están probados en la radio con señales generadas, y también con el
@@ -227,7 +232,7 @@ equipo o hotspot real; *en banco*, probado solo con señales generadas o pruebas
 | Lista de Group Monitor | ✅ | ✅ | Con distancia y rumbo, y marca los que están fuera de alcance. En el aire, con un FT1D |
 | Baliza de Group Monitor (los demás nos ven) | ✅ | ✅ | Desactivada de serie |
 | Mensajes de texto | ✅ | ✅ | A todos o a un indicativo, 80 caracteres, con acuse en los dos sentidos. En el aire, con un FT1D |
-| Smart Navigation (brújula hacia una estación, backtrack) | ✅ | ✅ | Imagen EU: la brújula desde APRS, Group Monitor y AIS, y Regreso con tres puntos. Aún no en la imagen normal |
+| Smart Navigation (brújula hacia una estación, backtrack) | ✅ | ✅ | La brújula desde APRS, Group Monitor y AIS, y Regreso con tres puntos |
 | WIRES-X: conectar, lista y búsqueda de salas | ✅ | ✅ | En el aire con un hotspot Pi-Star; los nodos de Yaesu, solo simulados |
 | Noticias de WIRES-X (news stations) | ✅ | ❌ | |
 | Fotos (micrófono con cámara, Data FR) | ✅ | ❌ | Data FR se recibe, pero sus fotos no se muestran |
@@ -265,10 +270,10 @@ fabricante. El Kenwood también hace DMR.
 | Scrambler de 15 bits | ✅ | ✅ | ✅ | |
 | Posición (GPS) | ❓ | ✅ | ✅ | Se envía tras la voz en el formato de Icom, y se recibe en ese formato: en la radio, desde una señal generada |
 | Recibir llamadas de datos | ✅ | ✅ | 🟡 | Paquetes enteros con su CRC, en la radio; se leen las posiciones de Icom y los textos planos |
-| Mensajes de estado | ✅ | ✅ | ✅ | Imagen EU: se envían, se reciben y se contestan. Probado en la radio con señales generadas |
-| Mensajes cortos de datos | ✅ | ✅ | 🟡 | Imagen EU: texto plano en llamada de datos, se envía y se recibe en la radio. Aún no contra un Icom |
-| Aviso de llamada / paging | ✅ | ? | ✅ | Imagen EU: el estado de paging, se envía y se recibe. Probado en la radio con señales generadas |
-| Radio check | ✅ | ? | ✅ | Imagen EU: se envía y se contesta (contestar viene apagado). Probado en la radio con señales generadas |
+| Mensajes de estado | ✅ | ✅ | ✅ | Se envían, se reciben y se contestan. Probado en la radio con señales generadas |
+| Mensajes cortos de datos | ✅ | ✅ | 🟡 | Texto plano en llamada de datos, se envía y se recibe en la radio. Aún no contra un Icom |
+| Aviso de llamada / paging | ✅ | ? | ✅ | El estado de paging, se envía y se recibe. Probado en la radio con señales generadas |
+| Radio check | ✅ | ? | ✅ | Se envía y se contesta (contestar viene apagado). Probado en la radio con señales generadas |
 | Bloqueo, anulación y escucha remotos | ✅ | ? | ❌ | De flota: no previsto |
 | Trunking | ? | ✅ | 🟡 | Tipo C; el Tipo D solo se escucha |
 | MDC1200 (analógico) | ? | ✅ | ✅ | ID PTT enviado y decodificado; comprobado en el aire con el HackRF |
@@ -300,14 +305,14 @@ Datos de Kenwood y Hytera: [Kenwood NX-3220/3320](https://www.kenwood.com/ca/com
 
 ## Instalar
 
-1. Descarga las dos imágenes de las [versiones publicadas](../../releases), o compílalas (abajo).
+1. Descarga la imagen de tu región de las [versiones publicadas](../../releases), normal o EU (su `.bin` y su `.json`), o compílala (abajo).
 2. Pon la radio en modo actualización: apagada, mantén **PTT + SK1** al encenderla (LED verde).
 3. Abre el [flasher web](https://donttellmeimcute.github.io/dm32-web-cps-flasher/) en Chrome o Edge y elige **Usar mi
    propia compilación del firmware** (*Use my own firmware build*), con el `.bin` y su `.json`.
 4. Al terminar, apaga y enciende la radio.
 
-El flasher hace un respaldo y toma el códec AMBE+2 (voz DMR y NXDN) **de tu propia radio**. Ese códec es de DVSI y
-Baofeng, y **no se distribuye aquí**. Sin él funcionan FM, AM y P25.
+El flasher hace un respaldo y toma el códec AMBE+2 (la voz de DMR, NXDN, dPMR y YSF DN) **de tu propia radio**. Ese códec es
+de DVSI y Baofeng, y **no se distribuye aquí**. Sin él funcionan FM, AM, P25, YSF VW, D-STAR y M17.
 
 **Canales y contactos:** se programan con el
 [editor de codeplug web](https://donttellmeimcute.github.io/dm32-web-cps-flasher/codeplug/). Esta línea mantiene la

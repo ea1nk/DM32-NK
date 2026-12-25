@@ -18,7 +18,7 @@ audio. See `docs/spec/hardware-dm32.md` 8.7, "Where the gain loop settles", in t
 The reading follows the receiver gain (0x13). The radio's own firmware, as RadioFoundry read it, runs a software gain
 loop in AM that holds the reading under that limit. These AM receivers have been in this tree. The last two columns are
 a model: the reading is the signal's full-gain reading minus 2 counts per dB of gain taken off, run on the real driver code
-([`experiments/am-agc/agc_model.c`](../experiments/am-agc/agc_model.c)). The first is over the 186 full-gain readings
+(`experiments/am-agc/agc_model.c`). The first is over the 186 full-gain readings
 the gain table can bring in range (144-329; an empty channel reads 133-158 at full gain on the bench), the second for
 a carrier reading 220-320 at full gain (a 45-93 dB cut):
 

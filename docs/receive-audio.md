@@ -192,7 +192,7 @@ for installation. Normal remote restart works, but hands-free installation
 still does not.
 
 Current artifacts, measurements and the eventual live-speaker verdict are in
-[receive-audio results](../results/receive-audio.json). Raw user audio, captures,
+`receive-audio results`. Raw user audio, captures,
 unit images and detailed private logs remain excluded from Git.
 
 
@@ -234,7 +234,7 @@ mailbox. This and the longer window remove the need to rush a one-minute test.
 The corrected build passes 83 Python tests, 20 relevant Windows tests, actual
 native/PCM/codec ASan/UBSan tests, forced identical rebuild, zero target warnings,
 and default / no-native / P25-off target regressions. Its app uses 459,232 flash
-and 188,496 main RAM bytes. See [control results](../results/speaker-control.json)
+and 188,496 main RAM bytes. See `control results`
 for installation and physical speaker-test outcomes.
 # Speaker playback investigation — 2026-11-06
 

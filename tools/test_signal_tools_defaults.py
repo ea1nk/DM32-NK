@@ -48,11 +48,13 @@ class SignalToolsDefaultsTest(unittest.TestCase):
                 command = self.command("--variant", preset)
                 self.assertIn("CONFIG_MONITOR_SCAN=y", command)
                 self.assertIn("CONFIG_CW=y", command)
-                self.assertIn("CONFIG_SATELLITE_TLE=" + ("y" if preset == "full" else "n"), command)
+                self.assertIn("CONFIG_SATELLITE_TLE=n", command)
 
     def test_full_tle_keeps_voice_modes_and_the_dedicated_preset(self):
         full = self.command()
-        self.assertTrue({"CONFIG_SATELLITE_TLE=y", "CONFIG_M17=y", "CONFIG_DSTAR=y", "LTO=1"} <= full)
+        # The published image is the EU one with P25 for TETRA: no satellites, Smart Navigation and NXDN status on
+        self.assertTrue({"CONFIG_SATELLITE_TLE=n", "CONFIG_SMART_NAV=y", "CONFIG_NXDN_STATUS=y", "CONFIG_M17=y",
+                         "CONFIG_DSTAR=y", "LTO=1"} <= full)
         self.assertIn("CONFIG_SATELLITE_TLE=n", self.command("--p25-phase2"))
         self.assertIn("CONFIG_SATELLITE_TLE=n", self.command("--without", "satellite"))
         lean = self.command("--with", "satellite")
