@@ -35,6 +35,8 @@ to be tried is written down, not hidden. Development happens in a work repositor
 > - The [measurements](#measurements-with-a-hackrf) are for information only. They are not a type approval.
 > - Experimental firmware with no warranty (GPL). Keep a backup of your radio.
 
+**Contents:** [What makes it different](#what-makes-it-different) · [Two images: normal (P25) and EU](#two-images-normal-p25-and-eu) · [TETRA voice: ETSI's tables](#tetra-voice-etsis-tables) · [Modes and the standards used to check them](#modes-and-the-standards-used-to-check-them) · [Measurements with a HackRF](#measurements-with-a-hackrf) · [What this line adds](#what-this-line-adds) · [Checked against the standards](#checked-against-the-standards) · [Compared with commercial radios](#compared-with-a-yaesu-ft1d-an-icom-id-92-an-icom-ic-f3161d-a-kenwood-nx-32203320-and-a-hytera-pd785) · [Install](#install) · [Build](#build) · [Documentation](#documentation) · [Credits and license](#credits-and-license)
+
 ## What makes it different
 
 | | Factory firmware | [RadioFoundry](https://github.com/RadioFoundry/RadioFoundry) | lyra's [DM32-nxdn-p25](https://github.com/donttellmeimcute/DM32-nxdn-p25), which this line starts from | DM32-NK |

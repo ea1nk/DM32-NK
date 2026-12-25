@@ -35,6 +35,8 @@ escribe, no se esconde. El desarrollo se hace en un repositorio de trabajo; a es
 > - Las [mediciones](#mediciones-con-un-hackrf) son solo informativas. No son una homologación.
 > - Firmware experimental, sin garantía (GPL). Guarda un respaldo de tu radio.
 
+**Índice:** [En qué se diferencia](#en-qué-se-diferencia) · [Dos imágenes: normal (P25) y EU](#dos-imágenes-normal-p25-y-eu) · [Voz TETRA: las tablas de ETSI](#voz-tetra-las-tablas-de-etsi) · [Modos y normas con las que se han comprobado](#modos-y-normas-con-las-que-se-han-comprobado) · [Mediciones con un HackRF](#mediciones-con-un-hackrf) · [Lo que añade esta línea](#lo-que-añade-esta-línea) · [Revisado con las normas](#revisado-con-las-normas) · [Comparado con equipos comerciales](#comparado-con-un-yaesu-ft1d-un-icom-id-92-un-icom-ic-f3161d-un-kenwood-nx-32203320-y-un-hytera-pd785) · [Instalar](#instalar) · [Compilar](#compilar) · [Documentación](#documentación) · [Créditos y licencia](#créditos-y-licencia)
+
 ## En qué se diferencia
 
 | | Firmware de fábrica | [RadioFoundry](https://github.com/RadioFoundry/RadioFoundry) | [DM32-nxdn-p25](https://github.com/donttellmeimcute/DM32-nxdn-p25) de lyra, del que parte esta línea | DM32-NK |
