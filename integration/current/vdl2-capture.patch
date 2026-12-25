@@ -1,0 +1,87 @@
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index 156e93e..1aeb1e2 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -11559,2 +11559,41 @@ static void monitor_tick(radio_sm_t *sm, uint32_t now_ms)
+ #define CW_AUDIO_STALL_MS 160u
++#define RADIO_VDL2_CAPTURE 1
++#ifdef RADIO_VDL2_CAPTURE
++// Diagnostic build only: the discriminator around the first VDL2 burst, kept in the vocoder's code window (lent while
++// the VDL2 screen is open). The ring runs until a burst ends (its FCS right or wrong), records a quarter more and
++// stops: read it with peek at vdl2_cap.buf, from vdl2_cap.pos on (tools/fork/vdl2_capture.py). Leaving and opening
++// the VDL2 screen again arms it again
++typedef struct {
++	int16_t *buf;
++	uint32_t len, pos, left, bursts;	// left: UINT32_MAX while running, 0 once stopped
++} vdl2_cap_t;
++__attribute__((used)) vdl2_cap_t vdl2_cap;
++static bool vdl2_cap_window;
++
++static void vdl2_cap_start(void)
++{
++	size_t len = 0;
++	void *mem = NULL;
++	memset(&vdl2_cap, 0, sizeof vdl2_cap);
++	if (board.vocoder != NULL && board.vocoder->lend_window != NULL && board.vocoder->reclaim_window != NULL) {
++		mem = board.vocoder->lend_window(&len);
++		vdl2_cap_window = true;
++	}
++	if (mem == NULL || len < 2048)
++		return;
++	len /= sizeof(int16_t);
++	vdl2_cap.buf = mem;
++	vdl2_cap.len = len > 32768u ? 32768u : (uint32_t)len;
++	vdl2_cap.left = UINT32_MAX;
++}
++
++static void vdl2_cap_stop(void)
++{
++	vdl2_cap.buf = NULL;
++	vdl2_cap.left = 0;
++	if (vdl2_cap_window)
++		board.vocoder->reclaim_window();
++	vdl2_cap_window = false;
++}
++#endif
+ 
+@@ -11565,2 +11604,6 @@ static void cw_receive_stop(radio_sm_t *sm)
+ 		if (sm->data_rx) {
++#ifdef RADIO_VDL2_CAPTURE
++			if (sm->view.cw.data_mode == RADIO_DATA_VDL2)
++				vdl2_cap_stop();
++#endif
+ 			sm->data_rx = NULL;
+@@ -11794,2 +11837,3 @@ static void pocsag_feed(radio_sm_t *sm, pocsag_rx_t *r, const int16_t *pcm, unsi
+ 
++
+ // VDL2: a frame with a right FCS read; its ACARS kept as ACARS's, the rest (link frames, other protocols) only counted
+@@ -11801,4 +11845,22 @@ static void vdl2_feed(radio_sm_t *sm, vdl2_rx_t *r, const int16_t *pcm, unsigned
+ 		data_text_t t;
++#ifdef RADIO_VDL2_CAPTURE
++		uint16_t seen = (uint16_t)(r->good + r->bad);
++		if (vdl2_cap.left != 0 && vdl2_cap.buf != NULL) {
++			vdl2_cap.buf[vdl2_cap.pos] = pcm[i];
++			vdl2_cap.pos = (vdl2_cap.pos + 1) % vdl2_cap.len;
++			if (vdl2_cap.left != UINT32_MAX)
++				--vdl2_cap.left;
++		}
++		bool kept = vdl2_sample(r, pcm[i]);
++		if ((uint16_t)(r->good + r->bad) != seen) {
++			vdl2_cap.bursts++;
++			if (vdl2_cap.left == UINT32_MAX)
++				vdl2_cap.left = vdl2_cap.len / 4;
++		}
++		if (!kept || !vdl2_read(r->frame, r->len, &f) || !vdl2_acars(&f, t.s))
++			continue;
++#else
+ 		if (!vdl2_sample(r, pcm[i]) || !vdl2_read(r->frame, r->len, &f) || !vdl2_acars(&f, t.s))
+ 			continue;
++#endif
+ 		t.len = (uint8_t)strlen(t.s);
+@@ -11847,2 +11909,6 @@ static bool capture_start(radio_sm_t *sm, unsigned mode)
+ 	data_rx_reset(sm);
++#ifdef RADIO_VDL2_CAPTURE
++	if (mode == RADIO_DATA_VDL2)
++		vdl2_cap_start();
++#endif
+ 	return true;

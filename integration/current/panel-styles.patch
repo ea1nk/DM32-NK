@@ -1,0 +1,2704 @@
+diff --git a/core/settings/settings.h b/core/settings/settings.h
+index d74a2aa..af3caba 100644
+--- a/core/settings/settings.h
++++ b/core/settings/settings.h
+@@ -251,7 +251,7 @@ typedef struct {
+ 	uint8_t vfo_digital[2];
+ 	uint8_t vfo_nxdn_key[2];
+ 	uint8_t vfo_dmr_kid[2];
+-	uint8_t classic_style;	// 0: Pink, 1: RadioFoundry, 2: Centered Home, 3: Factory Classic
++	uint8_t classic_style;	// 0: Pink, 1: RadioFoundry, 2: Centered Home, 3: Factory Classic, 4: Classic Refined, 5: Cards
+ 	// 0: default; 1..20: legacy 25 ms units. The adaptive setting has its own stored value.
+ 	uint8_t zone_scan_dwell_25ms;	// was reserved_vfo
+ 	uint8_t home_name_first;	// 1: emphasize the memory channel name in Pink Home
+diff --git a/core/ui/gfx.c b/core/ui/gfx.c
+index 1362d34..b2e7738 100644
+--- a/core/ui/gfx.c
++++ b/core/ui/gfx.c
+@@ -11,6 +11,7 @@ static int width, height, bpp, stride;	// stride in bytes
+ static int clip_x0, clip_y0, clip_x1, clip_y1;	// panel coordinates, x1, y1 exclusive
+ // The viewport (the board's safe area): every drawing call takes coordinates relative to it
+ static int ox, oy, vw, vh;
++static int ox_full, vw_full;	// the viewport without gfx_inset_x's margins
+ static uint32_t row_hash[GFX_MAX_ROWS];
+ static bool all_dirty;
+ static volatile uint32_t frames_begun, frames_done;
+@@ -148,6 +149,8 @@ bool gfx_init(const hal_display_t *disp)
+ 		vw = width;
+ 		vh = height;
+ 	}
++	ox_full = ox;
++	vw_full = vw;
+ 	gfx_clip_off();
+ #if GFX_INDEXED
+ 	pal_reset(0);		// the frame buffer starts as zeros
+@@ -158,6 +161,15 @@ bool gfx_init(const hal_display_t *disp)
+ }
+ 
+ int gfx_width(void) { return vw; }
++
++void gfx_inset_x(int left, int right)
++{
++	if (left < 0 || right < 0 || left + right > vw_full - 32)
++		left = right = 0;
++	ox = ox_full + left;
++	vw = vw_full - left - right;
++	gfx_clip_off();
++}
+ int gfx_height(void) { return vh; }
+ int gfx_bpp(void) { return bpp; }
+ const void *gfx_framebuffer(void) { return fb_words; }
+diff --git a/core/ui/gfx.h b/core/ui/gfx.h
+index 57e995a..7da272d 100644
+--- a/core/ui/gfx.h
++++ b/core/ui/gfx.h
+@@ -35,6 +35,9 @@ typedef uint16_t color_t;
+ // Take over the display. False if its frame buffer doesn't fit (then nothing is drawn)
+ bool gfx_init(const hal_display_t *disp);
+ int gfx_width(void);
++// Margins left and right for what is drawn next (styled Home panels): gfx_width() and x = 0 follow them, clipping
++// too. gfx_inset_x(0, 0) restores the full viewport
++void gfx_inset_x(int left, int right);
+ int gfx_height(void);
+ int gfx_bpp(void);
+ const void *gfx_framebuffer(void);
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index 38295a2..1f52e99 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -13,108 +13,6 @@ msgstr ""
+ "Content-Type: text/plain; charset=UTF-8\n"
+ "Content-Transfer-Encoding: 8bit\n"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REPLY_ISSUE"
+-msgid "Reply issue"
+-msgstr "Motivo"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REPLY_BYTES"
+-msgid "Reply bytes"
+-msgstr "Bytes de resp."
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REPLY_FIELDS"
+-msgid "Seq/St/ETX"
+-msgstr "Sec/Est/ETX"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_LAYOUT"
+-msgid "Layout"
+-msgstr "Formato"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_STATE"
+-msgid "Bad state"
+-msgstr "Estado inválido"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_NODE_ID"
+-msgid "Bad node ID"
+-msgstr "ID nodo inválido"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_CALL"
+-msgid "Bad call"
+-msgstr "Indicativo inválido"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_ROOM"
+-msgid "Bad room ID"
+-msgstr "ID sala inválido"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_OTHER_ROOM"
+-msgid "Wrong room"
+-msgstr "Sala incorrecta"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_STILL_LINKED"
+-msgid "Still linked"
+-msgstr "Sigue conectado"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_UNSUPPORTED"
+-msgid "Unsupported reply format"
+-msgstr "Formato de respuesta no compatible"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_ROOMS"
+-msgid "Rooms"
+-msgstr "Salas"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_SEARCH"
+-msgid "Search rooms"
+-msgstr "Buscar salas"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_EMPTY"
+-msgid "No rooms found"
+-msgstr "No se encontraron salas"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_PREV"
+-msgid "Previous page"
+-msgstr "Página anterior"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_NEXT"
+-msgid "Next page"
+-msgstr "Página siguiente"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_HINT"
+-msgid "OK connect  Back"
+-msgstr "OK conectar  Atrás"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_UNCONFIRMED"
+-msgid "Unconfirmed"
+-msgstr "Sin confirmar"
+-
+-msgctxt "EASY_MENU_TITLE"
+-msgid "Easy"
+-msgstr "Fácil"
+-
+-msgctxt "EASY_USE_HINT"
+-msgid "OK select  0 Settings"
+-msgstr "OK elegir  0 Ajustes"
+-
+-msgctxt "EASY_MENU_HINT"
+-msgid "0 Easy  8 Scan  9 VFO"
+-msgstr "0 Fácil  8 Scan  9 VFO"
+-
+ #: core/satellite/ui.c
+ msgctxt "SATELLITE_ERR_TLE_SAVE"
+ msgid "Couldn't save satellite TLE"
+@@ -460,6 +358,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
+ msgid "Back to channels"
+ msgstr "Volver a canales"
+ 
++#: core/ui/ui_app.c core/ui/ui_menus.c
++msgctxt "SCAN_MENU_STOP"
++msgid "Stop scan"
++msgstr "Detener escaneo"
++
+ #: core/ui/ui_app.c
+ msgctxt "SCAN_TOAST_PICK_ZONES"
+ msgid "Select zones in Zone scan list"
+@@ -510,6 +413,16 @@ msgctxt "TALK_TOAST_DEFAULT"
+ msgid "Default: "
+ msgstr "Predet.: "
+ 
++#: core/ui/ui_app.c
++msgctxt "P25T_NO_ACTIVE_TG"
++msgid "No active TG"
++msgstr "Sin TG activo"
++
++#: core/ui/ui_app.c core/ui/ui_menus.c
++msgctxt "YSF_WX_REFUSED"
++msgid "TX refused"
++msgstr "TX rechazado"
++
+ #: core/ui/ui_app.c
+ msgctxt "DIAL_TOAST_SPEED_DIAL"
+ msgid "Speed dial "
+@@ -2045,6 +1958,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
+ msgid "1-7 open  Back"
+ msgstr "1-7 abrir  Atrás"
+ 
++#: core/ui/ui_menus.c
++msgctxt "EASY_MENU_HINT"
++msgid "0 Easy  8 Scan  9 VFO"
++msgstr "0 Fácil  8 Scan  9 VFO"
++
+ #: core/ui/ui_menus.c
+ msgctxt "ACT_ROW_TALK_TO"
+ msgid "Talk to "
+@@ -3065,6 +2983,11 @@ msgctxt "CHAN_TOAST_DCS_DIGITS"
+ msgid "DCS codes use digits 0-7"
+ msgstr "Códigos DCS: dígitos 0-7"
+ 
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_ENTER_ID"
++msgid "Enter a 5-digit ID"
++msgstr "Escribe un ID de 5 dígitos"
++
+ #: core/ui/ui_menus.c
+ msgctxt "CHAN_TOAST_NXDN_ID_MAX"
+ msgid "NXDN IDs go up to 65519"
+@@ -4700,6 +4623,11 @@ msgctxt "VALUE_NEVER"
+ msgid "Never"
+ msgstr "Nunca"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_VALUE_STYLE_BUBBLE_PINK"
++msgid "Bubble Pink"
++msgstr "Burbujas rosa"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_VALUE_ACCENT_PINK"
+ msgid "Pink"
+@@ -4710,11 +4638,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
+ msgid "Centered Home"
+ msgstr "Inicio centrado"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_VALUE_STYLE_BUBBLE_PINK"
+-msgid "Bubble Pink"
+-msgstr "Burbujas rosa"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_VALUE_STYLE_BUBBLE_TAN"
+ msgid "Bubble Tan"
+@@ -4725,11 +4648,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
+ msgid "Bubble Olive"
+ msgstr "Burbujas oliva"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_VALUE_STYLE_BUBBLE_LIGHT_PINK"
+-msgid "Light Pink"
+-msgstr "Rosa claro"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_VALUE_STYLE_BUBBLE_NAVY"
+ msgid "Bubble Navy"
+@@ -4765,6 +4683,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
+ msgid "Bubble Light Blue"
+ msgstr "Burbujas celestes"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_VALUE_STYLE_BUBBLE_LIGHT_PINK"
++msgid "Light Pink"
++msgstr "Rosa claro"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_VALUE_STYLE_REFINED"
++msgid "Classic Refined"
++msgstr "Clásico refinado"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_VALUE_STYLE_CARDS"
++msgid "Cards"
++msgstr "Tarjetas"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_VALUE_THEME_DARK"
+ msgid "Dark"
+@@ -4930,6 +4863,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
+ msgid "{Talkaround|TalkAr}"
+ msgstr "{Modo directo|Direct}"
+ 
++#: core/ui/ui_menus.c core/ui/ui_screens.c
++msgctxt "HOME_CHIP_BROADCAST_FM"
++msgid "Broadcast FM"
++msgstr "FM comercial"
++
+ #: core/ui/ui_menus.c
+ msgctxt "KEYFN_VALUE_DGID_UP"
+ msgid "DG-ID up"
+@@ -5710,6 +5648,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
+ msgid "Night theme: red only"
+ msgstr "Tema noche: solo rojo"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_WHY_STYLE_OWN_STRIP"
++msgid "This visual style draws its own bar"
++msgstr "Este estilo dibuja su propia barra"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_WHY_NIGHT_GREEN_ONLY"
+ msgid "Night theme uses green"
+@@ -5900,11 +5843,6 @@ msgctxt "SCAN_CHANNEL_LIST"
+ msgid "Channel scan list"
+ msgstr ""
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SCAN_MENU_STOP"
+-msgid "Stop scan"
+-msgstr "Detener escaneo"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SCAN_MENU_START"
+ msgid "Start scan"
+@@ -5975,6 +5913,91 @@ msgctxt "CPLUG_TITLE_OLD"
+ msgid "Old codeplug"
+ msgstr "Codeplug anterior"
+ 
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_EMPTY"
++msgid "No rooms found"
++msgstr "No se encontraron salas"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_NO_REPLY"
++msgid "No reply"
++msgstr "Sin respuesta"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_WAITING"
++msgid "Waiting for node"
++msgstr "Esperando al nodo"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_PREV"
++msgid "Previous page"
++msgstr "Página anterior"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_NEXT"
++msgid "Next page"
++msgstr "Página siguiente"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_ROOMS"
++msgid "Rooms"
++msgstr "Salas"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_HINT"
++msgid "OK connect  Back"
++msgstr "OK conectar  Atrás"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REPLY_ISSUE"
++msgid "Reply issue"
++msgstr "Motivo"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REPLY_BYTES"
++msgid "Reply bytes"
++msgstr "Bytes de resp."
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REPLY_FIELDS"
++msgid "Seq/St/ETX"
++msgstr "Sec/Est/ETX"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_LAYOUT"
++msgid "Layout"
++msgstr "Formato"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_STATE"
++msgid "Bad state"
++msgstr "Estado inválido"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_NODE_ID"
++msgid "Bad node ID"
++msgstr "ID nodo inválido"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_CALL"
++msgid "Bad call"
++msgstr "Indicativo inválido"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_ROOM"
++msgid "Bad room ID"
++msgstr "ID sala inválido"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_OTHER_ROOM"
++msgid "Wrong room"
++msgstr "Sala incorrecta"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_STILL_LINKED"
++msgid "Still linked"
++msgstr "Sigue conectado"
++
+ #: core/ui/ui_menus.c
+ msgctxt "YSF_WX_FIND"
+ msgid "Find node"
+@@ -6005,16 +6028,16 @@ msgctxt "YSF_WX_ROOM"
+ msgid "Room"
+ msgstr "Sala"
+ 
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_SEARCH"
++msgid "Search rooms"
++msgstr "Buscar salas"
++
+ #: core/ui/ui_menus.c
+ msgctxt "YSF_WX_READY"
+ msgid "Ready"
+ msgstr "Listo"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_WAITING"
+-msgid "Waiting for node"
+-msgstr "Esperando al nodo"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "YSF_WX_LINKED"
+ msgid "Connected"
+@@ -6036,19 +6059,14 @@ msgid "Unavailable"
+ msgstr "No disponible"
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "YSF_WX_NO_REPLY"
+-msgid "No reply"
+-msgstr "Sin respuesta"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REFUSED"
+-msgid "TX refused"
+-msgstr "TX rechazado"
++msgctxt "YSF_WX_UNCONFIRMED"
++msgid "Unconfirmed"
++msgstr "Sin confirmar"
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "YSF_WX_ENTER_ID"
+-msgid "Enter a 5-digit ID"
+-msgstr "Escribe un ID de 5 dígitos"
++msgctxt "YSF_WX_UNSUPPORTED"
++msgid "Unsupported reply format"
++msgstr "Formato de respuesta no compatible"
+ 
+ #: core/ui/ui_pin.c
+ msgctxt "PIN_FOUR_HINT"
+@@ -6370,11 +6388,6 @@ msgctxt "VALUE_RAN_ONLY"
+ msgid "RAN only"
+ msgstr "Solo RAN"
+ 
+-#: core/ui/ui_app.c
+-msgctxt "P25T_NO_ACTIVE_TG"
+-msgid "No active TG"
+-msgstr "Sin TG activo"
+-
+ #: core/ui/ui_screens.c
+ msgctxt "HOME_STATE_P25T_HUNT"
+ msgid "Finding system"
+@@ -6425,11 +6438,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
+ msgid "Air Band AM"
+ msgstr "Banda aérea AM"
+ 
+-#: core/ui/ui_screens.c
+-msgctxt "HOME_CHIP_BROADCAST_FM"
+-msgid "Broadcast FM"
+-msgstr "FM comercial"
+-
+ #: core/ui/ui_screens.c
+ msgctxt "HOME_CHIP_CPU_SLOW"
+ msgid "CPU slow"
+@@ -7160,6 +7168,11 @@ msgctxt "QUICK_HINT_OK_SETS"
+ msgid "  OK sets"
+ msgstr "  OK fija"
+ 
++#: core/ui/ui_screens.c
++msgctxt "EASY_MENU_TITLE"
++msgid "Easy"
++msgstr "Fácil"
++
+ #: core/ui/ui_screens.c
+ msgctxt "QUICK_TITLE"
+ msgid "Quick"
+@@ -7170,6 +7183,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
+ msgid "# Signal tools"
+ msgstr "# Señales"
+ 
++#: core/ui/ui_screens.c
++msgctxt "EASY_USE_HINT"
++msgid "OK select  0 Settings"
++msgstr "OK elegir  0 Ajustes"
++
+ #: core/ui/ui_screens.c
+ msgctxt "QUICK_HINT"
+ msgid "1-9 change  Hold OK save"
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index 89080a0..b6340d7 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -13,108 +13,6 @@ msgstr ""
+ "Content-Type: text/plain; charset=UTF-8\n"
+ "Content-Transfer-Encoding: 8bit\n"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REPLY_ISSUE"
+-msgid "Reply issue"
+-msgstr "Motif"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REPLY_BYTES"
+-msgid "Reply bytes"
+-msgstr "Octets reçus"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REPLY_FIELDS"
+-msgid "Seq/St/ETX"
+-msgstr "Séq/État/ETX"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_LAYOUT"
+-msgid "Layout"
+-msgstr "Format"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_STATE"
+-msgid "Bad state"
+-msgstr "État invalide"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_NODE_ID"
+-msgid "Bad node ID"
+-msgstr "ID noeud invalide"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_CALL"
+-msgid "Bad call"
+-msgstr "Indicatif erroné"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_ROOM"
+-msgid "Bad room ID"
+-msgstr "ID salle invalide"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_OTHER_ROOM"
+-msgid "Wrong room"
+-msgstr "Autre salle"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_STILL_LINKED"
+-msgid "Still linked"
+-msgstr "Toujours lié"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_UNSUPPORTED"
+-msgid "Unsupported reply format"
+-msgstr "Format de réponse non pris en charge"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_ROOMS"
+-msgid "Rooms"
+-msgstr "Salons"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_SEARCH"
+-msgid "Search rooms"
+-msgstr "Chercher un salon"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_EMPTY"
+-msgid "No rooms found"
+-msgstr "Aucun salon trouvé"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_PREV"
+-msgid "Previous page"
+-msgstr "Page précédente"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_NEXT"
+-msgid "Next page"
+-msgstr "Page suivante"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_HINT"
+-msgid "OK connect  Back"
+-msgstr "OK connexion  Retour"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_UNCONFIRMED"
+-msgid "Unconfirmed"
+-msgstr "Non confirmé"
+-
+-msgctxt "EASY_MENU_TITLE"
+-msgid "Easy"
+-msgstr "Accès"
+-
+-msgctxt "EASY_USE_HINT"
+-msgid "OK select  0 Settings"
+-msgstr "OK choisir  0 Réglages"
+-
+-msgctxt "EASY_MENU_HINT"
+-msgid "0 Easy  8 Scan  9 VFO"
+-msgstr "0 Accès  8 Scan  9 VFO"
+-
+ #: core/satellite/ui.c
+ msgctxt "SATELLITE_ERR_TLE_SAVE"
+ msgid "Couldn't save satellite TLE"
+@@ -460,6 +358,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
+ msgid "Back to channels"
+ msgstr "Retour aux canaux"
+ 
++#: core/ui/ui_app.c core/ui/ui_menus.c
++msgctxt "SCAN_MENU_STOP"
++msgid "Stop scan"
++msgstr "Arrêter le balayage"
++
+ #: core/ui/ui_app.c
+ msgctxt "SCAN_TOAST_PICK_ZONES"
+ msgid "Select zones in Zone scan list"
+@@ -510,6 +413,16 @@ msgctxt "TALK_TOAST_DEFAULT"
+ msgid "Default: "
+ msgstr "Par défaut : "
+ 
++#: core/ui/ui_app.c
++msgctxt "P25T_NO_ACTIVE_TG"
++msgid "No active TG"
++msgstr "Aucun TG actif"
++
++#: core/ui/ui_app.c core/ui/ui_menus.c
++msgctxt "YSF_WX_REFUSED"
++msgid "TX refused"
++msgstr ""
++
+ #: core/ui/ui_app.c
+ msgctxt "DIAL_TOAST_SPEED_DIAL"
+ msgid "Speed dial "
+@@ -2045,6 +1958,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
+ msgid "1-7 open  Back"
+ msgstr "1-7 ouvrir  Retour"
+ 
++#: core/ui/ui_menus.c
++msgctxt "EASY_MENU_HINT"
++msgid "0 Easy  8 Scan  9 VFO"
++msgstr "0 Accès  8 Scan  9 VFO"
++
+ #: core/ui/ui_menus.c
+ msgctxt "ACT_ROW_TALK_TO"
+ msgid "Talk to "
+@@ -3065,6 +2983,11 @@ msgctxt "CHAN_TOAST_DCS_DIGITS"
+ msgid "DCS codes use digits 0-7"
+ msgstr "Codes DCS: 0 à 7"
+ 
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_ENTER_ID"
++msgid "Enter a 5-digit ID"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "CHAN_TOAST_NXDN_ID_MAX"
+ msgid "NXDN IDs go up to 65519"
+@@ -4700,6 +4623,11 @@ msgctxt "VALUE_NEVER"
+ msgid "Never"
+ msgstr "Jamais"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_VALUE_STYLE_BUBBLE_PINK"
++msgid "Bubble Pink"
++msgstr "Bulles roses"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_VALUE_ACCENT_PINK"
+ msgid "Pink"
+@@ -4710,11 +4638,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
+ msgid "Centered Home"
+ msgstr "Accueil centré"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_VALUE_STYLE_BUBBLE_PINK"
+-msgid "Bubble Pink"
+-msgstr "Bulles roses"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_VALUE_STYLE_BUBBLE_TAN"
+ msgid "Bubble Tan"
+@@ -4725,11 +4648,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
+ msgid "Bubble Olive"
+ msgstr "Bulles olive"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_VALUE_STYLE_BUBBLE_LIGHT_PINK"
+-msgid "Light Pink"
+-msgstr "Rose clair"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_VALUE_STYLE_BUBBLE_NAVY"
+ msgid "Bubble Navy"
+@@ -4765,6 +4683,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
+ msgid "Bubble Light Blue"
+ msgstr "Bulles bleu clair"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_VALUE_STYLE_BUBBLE_LIGHT_PINK"
++msgid "Light Pink"
++msgstr "Rose clair"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_VALUE_STYLE_REFINED"
++msgid "Classic Refined"
++msgstr "Classique raffiné"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_VALUE_STYLE_CARDS"
++msgid "Cards"
++msgstr "Cartes"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_VALUE_THEME_DARK"
+ msgid "Dark"
+@@ -4930,6 +4863,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
+ msgid "{Talkaround|TalkAr}"
+ msgstr "{Mode direct|Direct}"
+ 
++#: core/ui/ui_menus.c core/ui/ui_screens.c
++msgctxt "HOME_CHIP_BROADCAST_FM"
++msgid "Broadcast FM"
++msgstr "FM Commerciale"
++
+ #: core/ui/ui_menus.c
+ msgctxt "KEYFN_VALUE_DGID_UP"
+ msgid "DG-ID up"
+@@ -5710,6 +5648,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
+ msgid "Night theme: red only"
+ msgstr "Thème nuit : rouge seul"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_WHY_STYLE_OWN_STRIP"
++msgid "This visual style draws its own bar"
++msgstr "Ce style dessine sa propre barre"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_WHY_NIGHT_GREEN_ONLY"
+ msgid "Night theme uses green"
+@@ -5900,11 +5843,6 @@ msgctxt "SCAN_CHANNEL_LIST"
+ msgid "Channel scan list"
+ msgstr ""
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SCAN_MENU_STOP"
+-msgid "Stop scan"
+-msgstr "Arrêter le balayage"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SCAN_MENU_START"
+ msgid "Start scan"
+@@ -5975,6 +5913,91 @@ msgctxt "CPLUG_TITLE_OLD"
+ msgid "Old codeplug"
+ msgstr "Ancien codeplug"
+ 
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_EMPTY"
++msgid "No rooms found"
++msgstr "Aucun salon trouvé"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_NO_REPLY"
++msgid "No reply"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_WAITING"
++msgid "Waiting for node"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_PREV"
++msgid "Previous page"
++msgstr "Page précédente"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_NEXT"
++msgid "Next page"
++msgstr "Page suivante"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_ROOMS"
++msgid "Rooms"
++msgstr "Salons"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_HINT"
++msgid "OK connect  Back"
++msgstr "OK connexion  Retour"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REPLY_ISSUE"
++msgid "Reply issue"
++msgstr "Motif"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REPLY_BYTES"
++msgid "Reply bytes"
++msgstr "Octets reçus"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REPLY_FIELDS"
++msgid "Seq/St/ETX"
++msgstr "Séq/État/ETX"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_LAYOUT"
++msgid "Layout"
++msgstr "Format"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_STATE"
++msgid "Bad state"
++msgstr "État invalide"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_NODE_ID"
++msgid "Bad node ID"
++msgstr "ID noeud invalide"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_CALL"
++msgid "Bad call"
++msgstr "Indicatif erroné"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_ROOM"
++msgid "Bad room ID"
++msgstr "ID salle invalide"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_OTHER_ROOM"
++msgid "Wrong room"
++msgstr "Autre salle"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_STILL_LINKED"
++msgid "Still linked"
++msgstr "Toujours lié"
++
+ #: core/ui/ui_menus.c
+ msgctxt "YSF_WX_FIND"
+ msgid "Find node"
+@@ -6006,13 +6029,13 @@ msgid "Room"
+ msgstr ""
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "YSF_WX_READY"
+-msgid "Ready"
+-msgstr ""
++msgctxt "YSF_WX_SEARCH"
++msgid "Search rooms"
++msgstr "Chercher un salon"
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "YSF_WX_WAITING"
+-msgid "Waiting for node"
++msgctxt "YSF_WX_READY"
++msgid "Ready"
+ msgstr ""
+ 
+ #: core/ui/ui_menus.c
+@@ -6036,19 +6059,14 @@ msgid "Unavailable"
+ msgstr ""
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "YSF_WX_NO_REPLY"
+-msgid "No reply"
+-msgstr ""
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REFUSED"
+-msgid "TX refused"
+-msgstr ""
++msgctxt "YSF_WX_UNCONFIRMED"
++msgid "Unconfirmed"
++msgstr "Non confirmé"
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "YSF_WX_ENTER_ID"
+-msgid "Enter a 5-digit ID"
+-msgstr ""
++msgctxt "YSF_WX_UNSUPPORTED"
++msgid "Unsupported reply format"
++msgstr "Format de réponse non pris en charge"
+ 
+ #: core/ui/ui_pin.c
+ msgctxt "PIN_FOUR_HINT"
+@@ -6370,11 +6388,6 @@ msgctxt "VALUE_RAN_ONLY"
+ msgid "RAN only"
+ msgstr "RAN seul"
+ 
+-#: core/ui/ui_app.c
+-msgctxt "P25T_NO_ACTIVE_TG"
+-msgid "No active TG"
+-msgstr "Aucun TG actif"
+-
+ #: core/ui/ui_screens.c
+ msgctxt "HOME_STATE_P25T_HUNT"
+ msgid "Finding system"
+@@ -6425,11 +6438,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
+ msgid "Air Band AM"
+ msgstr "Bande Aviation AM"
+ 
+-#: core/ui/ui_screens.c
+-msgctxt "HOME_CHIP_BROADCAST_FM"
+-msgid "Broadcast FM"
+-msgstr "FM Commerciale"
+-
+ #: core/ui/ui_screens.c
+ msgctxt "HOME_CHIP_CPU_SLOW"
+ msgid "CPU slow"
+@@ -7160,6 +7168,11 @@ msgctxt "QUICK_HINT_OK_SETS"
+ msgid "  OK sets"
+ msgstr "  OK valide"
+ 
++#: core/ui/ui_screens.c
++msgctxt "EASY_MENU_TITLE"
++msgid "Easy"
++msgstr "Accès"
++
+ #: core/ui/ui_screens.c
+ msgctxt "QUICK_TITLE"
+ msgid "Quick"
+@@ -7170,6 +7183,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
+ msgid "# Signal tools"
+ msgstr "# Signaux"
+ 
++#: core/ui/ui_screens.c
++msgctxt "EASY_USE_HINT"
++msgid "OK select  0 Settings"
++msgstr "OK choisir  0 Réglages"
++
+ #: core/ui/ui_screens.c
+ msgctxt "QUICK_HINT"
+ msgid "1-9 change  Hold OK save"
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index e4552d0..f480670 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -13,108 +13,6 @@ msgstr ""
+ "Content-Type: text/plain; charset=UTF-8\n"
+ "Content-Transfer-Encoding: 8bit\n"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REPLY_ISSUE"
+-msgid "Reply issue"
+-msgstr "Motivo"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REPLY_BYTES"
+-msgid "Reply bytes"
+-msgstr "Byte risposta"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REPLY_FIELDS"
+-msgid "Seq/St/ETX"
+-msgstr "Seq/St/ETX"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_LAYOUT"
+-msgid "Layout"
+-msgstr "Formato"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_STATE"
+-msgid "Bad state"
+-msgstr "Stato errato"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_NODE_ID"
+-msgid "Bad node ID"
+-msgstr "ID nodo errato"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_CALL"
+-msgid "Bad call"
+-msgstr "Nominativo errato"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_ROOM"
+-msgid "Bad room ID"
+-msgstr "ID sala errato"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_OTHER_ROOM"
+-msgid "Wrong room"
+-msgstr "Altra sala"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_STILL_LINKED"
+-msgid "Still linked"
+-msgstr "Ancora connesso"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_UNSUPPORTED"
+-msgid "Unsupported reply format"
+-msgstr "Formato risposta non supportato"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_ROOMS"
+-msgid "Rooms"
+-msgstr "Stanze"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_SEARCH"
+-msgid "Search rooms"
+-msgstr "Cerca stanze"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_EMPTY"
+-msgid "No rooms found"
+-msgstr "Nessuna stanza trovata"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_PREV"
+-msgid "Previous page"
+-msgstr "Pagina precedente"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_NEXT"
+-msgid "Next page"
+-msgstr "Pagina successiva"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_HINT"
+-msgid "OK connect  Back"
+-msgstr "OK collega  Indietro"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_UNCONFIRMED"
+-msgid "Unconfirmed"
+-msgstr "Non confermato"
+-
+-msgctxt "EASY_MENU_TITLE"
+-msgid "Easy"
+-msgstr "Menu"
+-
+-msgctxt "EASY_USE_HINT"
+-msgid "OK select  0 Settings"
+-msgstr "OK scegli  0 Opzioni"
+-
+-msgctxt "EASY_MENU_HINT"
+-msgid "0 Easy  8 Scan  9 VFO"
+-msgstr "0 Menu  8 Scan  9 VFO"
+-
+ #: core/satellite/ui.c
+ msgctxt "SATELLITE_ERR_TLE_SAVE"
+ msgid "Couldn't save satellite TLE"
+@@ -460,6 +358,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
+ msgid "Back to channels"
+ msgstr "Torna ai canali"
+ 
++#: core/ui/ui_app.c core/ui/ui_menus.c
++msgctxt "SCAN_MENU_STOP"
++msgid "Stop scan"
++msgstr "Ferma scansione"
++
+ #: core/ui/ui_app.c
+ msgctxt "SCAN_TOAST_PICK_ZONES"
+ msgid "Select zones in Zone scan list"
+@@ -510,6 +413,16 @@ msgctxt "TALK_TOAST_DEFAULT"
+ msgid "Default: "
+ msgstr "Predef.: "
+ 
++#: core/ui/ui_app.c
++msgctxt "P25T_NO_ACTIVE_TG"
++msgid "No active TG"
++msgstr "Nessun TG attivo"
++
++#: core/ui/ui_app.c core/ui/ui_menus.c
++msgctxt "YSF_WX_REFUSED"
++msgid "TX refused"
++msgstr ""
++
+ #: core/ui/ui_app.c
+ msgctxt "DIAL_TOAST_SPEED_DIAL"
+ msgid "Speed dial "
+@@ -2045,6 +1958,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
+ msgid "1-7 open  Back"
+ msgstr "1-7 apri  Indietro"
+ 
++#: core/ui/ui_menus.c
++msgctxt "EASY_MENU_HINT"
++msgid "0 Easy  8 Scan  9 VFO"
++msgstr "0 Menu  8 Scan  9 VFO"
++
+ #: core/ui/ui_menus.c
+ msgctxt "ACT_ROW_TALK_TO"
+ msgid "Talk to "
+@@ -3065,6 +2983,11 @@ msgctxt "CHAN_TOAST_DCS_DIGITS"
+ msgid "DCS codes use digits 0-7"
+ msgstr "Codici DCS: cifre 0-7"
+ 
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_ENTER_ID"
++msgid "Enter a 5-digit ID"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "CHAN_TOAST_NXDN_ID_MAX"
+ msgid "NXDN IDs go up to 65519"
+@@ -4700,6 +4623,11 @@ msgctxt "VALUE_NEVER"
+ msgid "Never"
+ msgstr "Mai"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_VALUE_STYLE_BUBBLE_PINK"
++msgid "Bubble Pink"
++msgstr "Bolle rosa"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_VALUE_ACCENT_PINK"
+ msgid "Pink"
+@@ -4710,11 +4638,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
+ msgid "Centered Home"
+ msgstr "Home centrata"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_VALUE_STYLE_BUBBLE_PINK"
+-msgid "Bubble Pink"
+-msgstr "Bolle rosa"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_VALUE_STYLE_BUBBLE_TAN"
+ msgid "Bubble Tan"
+@@ -4725,11 +4648,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
+ msgid "Bubble Olive"
+ msgstr "Bolle oliva"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_VALUE_STYLE_BUBBLE_LIGHT_PINK"
+-msgid "Light Pink"
+-msgstr "Rosa chiaro"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_VALUE_STYLE_BUBBLE_NAVY"
+ msgid "Bubble Navy"
+@@ -4765,6 +4683,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
+ msgid "Bubble Light Blue"
+ msgstr "Bolle azzurre"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_VALUE_STYLE_BUBBLE_LIGHT_PINK"
++msgid "Light Pink"
++msgstr "Rosa chiaro"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_VALUE_STYLE_REFINED"
++msgid "Classic Refined"
++msgstr "Classico raffinato"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_VALUE_STYLE_CARDS"
++msgid "Cards"
++msgstr "Schede"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_VALUE_THEME_DARK"
+ msgid "Dark"
+@@ -4930,6 +4863,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
+ msgid "{Talkaround|TalkAr}"
+ msgstr "{Modo diretto|Dir.}"
+ 
++#: core/ui/ui_menus.c core/ui/ui_screens.c
++msgctxt "HOME_CHIP_BROADCAST_FM"
++msgid "Broadcast FM"
++msgstr "FM broadcast"
++
+ #: core/ui/ui_menus.c
+ msgctxt "KEYFN_VALUE_DGID_UP"
+ msgid "DG-ID up"
+@@ -5710,6 +5648,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
+ msgid "Night theme: red only"
+ msgstr "Tema notte: solo rosso"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_WHY_STYLE_OWN_STRIP"
++msgid "This visual style draws its own bar"
++msgstr "Questo stile disegna la sua barra"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_WHY_NIGHT_GREEN_ONLY"
+ msgid "Night theme uses green"
+@@ -5900,11 +5843,6 @@ msgctxt "SCAN_CHANNEL_LIST"
+ msgid "Channel scan list"
+ msgstr ""
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SCAN_MENU_STOP"
+-msgid "Stop scan"
+-msgstr "Ferma scansione"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SCAN_MENU_START"
+ msgid "Start scan"
+@@ -5975,6 +5913,91 @@ msgctxt "CPLUG_TITLE_OLD"
+ msgid "Old codeplug"
+ msgstr "Codeplug precedente"
+ 
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_EMPTY"
++msgid "No rooms found"
++msgstr "Nessuna stanza trovata"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_NO_REPLY"
++msgid "No reply"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_WAITING"
++msgid "Waiting for node"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_PREV"
++msgid "Previous page"
++msgstr "Pagina precedente"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_NEXT"
++msgid "Next page"
++msgstr "Pagina successiva"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_ROOMS"
++msgid "Rooms"
++msgstr "Stanze"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_HINT"
++msgid "OK connect  Back"
++msgstr "OK collega  Indietro"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REPLY_ISSUE"
++msgid "Reply issue"
++msgstr "Motivo"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REPLY_BYTES"
++msgid "Reply bytes"
++msgstr "Byte risposta"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REPLY_FIELDS"
++msgid "Seq/St/ETX"
++msgstr "Seq/St/ETX"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_LAYOUT"
++msgid "Layout"
++msgstr "Formato"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_STATE"
++msgid "Bad state"
++msgstr "Stato errato"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_NODE_ID"
++msgid "Bad node ID"
++msgstr "ID nodo errato"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_CALL"
++msgid "Bad call"
++msgstr "Nominativo errato"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_ROOM"
++msgid "Bad room ID"
++msgstr "ID sala errato"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_OTHER_ROOM"
++msgid "Wrong room"
++msgstr "Altra sala"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_STILL_LINKED"
++msgid "Still linked"
++msgstr "Ancora connesso"
++
+ #: core/ui/ui_menus.c
+ msgctxt "YSF_WX_FIND"
+ msgid "Find node"
+@@ -6006,13 +6029,13 @@ msgid "Room"
+ msgstr ""
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "YSF_WX_READY"
+-msgid "Ready"
+-msgstr ""
++msgctxt "YSF_WX_SEARCH"
++msgid "Search rooms"
++msgstr "Cerca stanze"
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "YSF_WX_WAITING"
+-msgid "Waiting for node"
++msgctxt "YSF_WX_READY"
++msgid "Ready"
+ msgstr ""
+ 
+ #: core/ui/ui_menus.c
+@@ -6036,19 +6059,14 @@ msgid "Unavailable"
+ msgstr ""
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "YSF_WX_NO_REPLY"
+-msgid "No reply"
+-msgstr ""
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REFUSED"
+-msgid "TX refused"
+-msgstr ""
++msgctxt "YSF_WX_UNCONFIRMED"
++msgid "Unconfirmed"
++msgstr "Non confermato"
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "YSF_WX_ENTER_ID"
+-msgid "Enter a 5-digit ID"
+-msgstr ""
++msgctxt "YSF_WX_UNSUPPORTED"
++msgid "Unsupported reply format"
++msgstr "Formato risposta non supportato"
+ 
+ #: core/ui/ui_pin.c
+ msgctxt "PIN_FOUR_HINT"
+@@ -6370,11 +6388,6 @@ msgctxt "VALUE_RAN_ONLY"
+ msgid "RAN only"
+ msgstr "Solo RAN"
+ 
+-#: core/ui/ui_app.c
+-msgctxt "P25T_NO_ACTIVE_TG"
+-msgid "No active TG"
+-msgstr "Nessun TG attivo"
+-
+ #: core/ui/ui_screens.c
+ msgctxt "HOME_STATE_P25T_HUNT"
+ msgid "Finding system"
+@@ -6425,11 +6438,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
+ msgid "Air Band AM"
+ msgstr "Aereo AM"
+ 
+-#: core/ui/ui_screens.c
+-msgctxt "HOME_CHIP_BROADCAST_FM"
+-msgid "Broadcast FM"
+-msgstr "FM broadcast"
+-
+ #: core/ui/ui_screens.c
+ msgctxt "HOME_CHIP_CPU_SLOW"
+ msgid "CPU slow"
+@@ -7160,6 +7168,11 @@ msgctxt "QUICK_HINT_OK_SETS"
+ msgid "  OK sets"
+ msgstr "  OK imposta"
+ 
++#: core/ui/ui_screens.c
++msgctxt "EASY_MENU_TITLE"
++msgid "Easy"
++msgstr "Menu"
++
+ #: core/ui/ui_screens.c
+ msgctxt "QUICK_TITLE"
+ msgid "Quick"
+@@ -7170,6 +7183,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
+ msgid "# Signal tools"
+ msgstr "# Segnali"
+ 
++#: core/ui/ui_screens.c
++msgctxt "EASY_USE_HINT"
++msgid "OK select  0 Settings"
++msgstr "OK scegli  0 Opzioni"
++
+ #: core/ui/ui_screens.c
+ msgctxt "QUICK_HINT"
+ msgid "1-9 change  Hold OK save"
+diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
+index 43d06ff..827193a 100644
+--- a/core/ui/lang/zh.po
++++ b/core/ui/lang/zh.po
+@@ -15,108 +15,6 @@ msgstr ""
+ "Content-Transfer-Encoding: 8bit\n"
+ "X-Glyphs: utf8\n"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REPLY_ISSUE"
+-msgid "Reply issue"
+-msgstr "应答错误"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REPLY_BYTES"
+-msgid "Reply bytes"
+-msgstr "应答数据"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REPLY_FIELDS"
+-msgid "Seq/St/ETX"
+-msgstr "编号/状态/ETX"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_LAYOUT"
+-msgid "Layout"
+-msgstr "格式"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_STATE"
+-msgid "Bad state"
+-msgstr "状态错误"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_NODE_ID"
+-msgid "Bad node ID"
+-msgstr "电台ID错误"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_CALL"
+-msgid "Bad call"
+-msgstr "呼号错误"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_ROOM"
+-msgid "Bad room ID"
+-msgstr "通话室ID错误"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_OTHER_ROOM"
+-msgid "Wrong room"
+-msgstr "其他通话室"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REJECT_STILL_LINKED"
+-msgid "Still linked"
+-msgstr "未断开连接"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_UNSUPPORTED"
+-msgid "Unsupported reply format"
+-msgstr "不支持的应答格式"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_ROOMS"
+-msgid "Rooms"
+-msgstr "通话室"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_SEARCH"
+-msgid "Search rooms"
+-msgstr "搜索通话室"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_EMPTY"
+-msgid "No rooms found"
+-msgstr "未找到通话室"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_PREV"
+-msgid "Previous page"
+-msgstr "上一页"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_NEXT"
+-msgid "Next page"
+-msgstr "下一页"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_HINT"
+-msgid "OK connect  Back"
+-msgstr "确定连接  返回"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_UNCONFIRMED"
+-msgid "Unconfirmed"
+-msgstr "未确认"
+-
+-msgctxt "EASY_MENU_TITLE"
+-msgid "Easy"
+-msgstr "快捷"
+-
+-msgctxt "EASY_USE_HINT"
+-msgid "OK select  0 Settings"
+-msgstr "OK 选择  0 设置"
+-
+-msgctxt "EASY_MENU_HINT"
+-msgid "0 Easy  8 Scan  9 VFO"
+-msgstr "0 快捷  8 扫描  9 VFO"
+-
+ #: core/satellite/ui.c
+ msgctxt "SATELLITE_ERR_TLE_SAVE"
+ msgid "Couldn't save satellite TLE"
+@@ -462,6 +360,11 @@ msgctxt "VFO_TOAST_BACK_TO_CHANNELS"
+ msgid "Back to channels"
+ msgstr "返回信道"
+ 
++#: core/ui/ui_app.c core/ui/ui_menus.c
++msgctxt "SCAN_MENU_STOP"
++msgid "Stop scan"
++msgstr "停止扫描"
++
+ #: core/ui/ui_app.c
+ msgctxt "SCAN_TOAST_PICK_ZONES"
+ msgid "Select zones in Zone scan list"
+@@ -512,6 +415,16 @@ msgctxt "TALK_TOAST_DEFAULT"
+ msgid "Default: "
+ msgstr "默认： "
+ 
++#: core/ui/ui_app.c
++msgctxt "P25T_NO_ACTIVE_TG"
++msgid "No active TG"
++msgstr "无 TG"
++
++#: core/ui/ui_app.c core/ui/ui_menus.c
++msgctxt "YSF_WX_REFUSED"
++msgid "TX refused"
++msgstr ""
++
+ #: core/ui/ui_app.c
+ msgctxt "DIAL_TOAST_SPEED_DIAL"
+ msgid "Speed dial "
+@@ -2047,6 +1960,11 @@ msgctxt "HINT_1_7_OPEN_BACK"
+ msgid "1-7 open  Back"
+ msgstr "1-7 打开  返回"
+ 
++#: core/ui/ui_menus.c
++msgctxt "EASY_MENU_HINT"
++msgid "0 Easy  8 Scan  9 VFO"
++msgstr "0 快捷  8 扫描  9 VFO"
++
+ #: core/ui/ui_menus.c
+ msgctxt "ACT_ROW_TALK_TO"
+ msgid "Talk to "
+@@ -3067,6 +2985,11 @@ msgctxt "CHAN_TOAST_DCS_DIGITS"
+ msgid "DCS codes use digits 0-7"
+ msgstr "DCS 码仅用 0-7"
+ 
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_ENTER_ID"
++msgid "Enter a 5-digit ID"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "CHAN_TOAST_NXDN_ID_MAX"
+ msgid "NXDN IDs go up to 65519"
+@@ -4702,6 +4625,11 @@ msgctxt "VALUE_NEVER"
+ msgid "Never"
+ msgstr "从不"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_VALUE_STYLE_BUBBLE_PINK"
++msgid "Bubble Pink"
++msgstr "粉色气泡"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_VALUE_ACCENT_PINK"
+ msgid "Pink"
+@@ -4712,11 +4640,6 @@ msgctxt "SET_VALUE_STYLE_CENTERED"
+ msgid "Centered Home"
+ msgstr "主页中置"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_VALUE_STYLE_BUBBLE_PINK"
+-msgid "Bubble Pink"
+-msgstr "粉色气泡"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_VALUE_STYLE_BUBBLE_TAN"
+ msgid "Bubble Tan"
+@@ -4727,11 +4650,6 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_OLIVE"
+ msgid "Bubble Olive"
+ msgstr "橄榄绿气泡"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_VALUE_STYLE_BUBBLE_LIGHT_PINK"
+-msgid "Light Pink"
+-msgstr "浅粉气泡"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_VALUE_STYLE_BUBBLE_NAVY"
+ msgid "Bubble Navy"
+@@ -4767,6 +4685,21 @@ msgctxt "SET_VALUE_STYLE_BUBBLE_SKY"
+ msgid "Bubble Light Blue"
+ msgstr "浅蓝色气泡"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_VALUE_STYLE_BUBBLE_LIGHT_PINK"
++msgid "Light Pink"
++msgstr "浅粉气泡"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_VALUE_STYLE_REFINED"
++msgid "Classic Refined"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "SET_VALUE_STYLE_CARDS"
++msgid "Cards"
++msgstr "卡式"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_VALUE_THEME_DARK"
+ msgid "Dark"
+@@ -4932,6 +4865,11 @@ msgctxt "QUICK_LABEL_TALKAROUND"
+ msgid "{Talkaround|TalkAr}"
+ msgstr "{直通模式|直通}"
+ 
++#: core/ui/ui_menus.c core/ui/ui_screens.c
++msgctxt "HOME_CHIP_BROADCAST_FM"
++msgid "Broadcast FM"
++msgstr "调频广播"
++
+ #: core/ui/ui_menus.c
+ msgctxt "KEYFN_VALUE_DGID_UP"
+ msgid "DG-ID up"
+@@ -5712,6 +5650,11 @@ msgctxt "SET_WHY_NIGHT_RED_ONLY"
+ msgid "Night theme: red only"
+ msgstr "晚间主题：仅红色"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_WHY_STYLE_OWN_STRIP"
++msgid "This visual style draws its own bar"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_WHY_NIGHT_GREEN_ONLY"
+ msgid "Night theme uses green"
+@@ -5902,11 +5845,6 @@ msgctxt "SCAN_CHANNEL_LIST"
+ msgid "Channel scan list"
+ msgstr ""
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SCAN_MENU_STOP"
+-msgid "Stop scan"
+-msgstr "停止扫描"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SCAN_MENU_START"
+ msgid "Start scan"
+@@ -5977,6 +5915,91 @@ msgctxt "CPLUG_TITLE_OLD"
+ msgid "Old codeplug"
+ msgstr "旧电台频率"
+ 
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_EMPTY"
++msgid "No rooms found"
++msgstr "未找到通话室"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_NO_REPLY"
++msgid "No reply"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_WAITING"
++msgid "Waiting for node"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_PREV"
++msgid "Previous page"
++msgstr "上一页"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_NEXT"
++msgid "Next page"
++msgstr "下一页"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_ROOMS"
++msgid "Rooms"
++msgstr "通话室"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_HINT"
++msgid "OK connect  Back"
++msgstr "确定连接  返回"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REPLY_ISSUE"
++msgid "Reply issue"
++msgstr "应答错误"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REPLY_BYTES"
++msgid "Reply bytes"
++msgstr "应答数据"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REPLY_FIELDS"
++msgid "Seq/St/ETX"
++msgstr "编号/状态/ETX"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_LAYOUT"
++msgid "Layout"
++msgstr "格式"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_STATE"
++msgid "Bad state"
++msgstr "状态错误"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_NODE_ID"
++msgid "Bad node ID"
++msgstr "电台ID错误"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_CALL"
++msgid "Bad call"
++msgstr "呼号错误"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_ROOM"
++msgid "Bad room ID"
++msgstr "通话室ID错误"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_OTHER_ROOM"
++msgid "Wrong room"
++msgstr "其他通话室"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_WX_REJECT_STILL_LINKED"
++msgid "Still linked"
++msgstr "未断开连接"
++
+ #: core/ui/ui_menus.c
+ msgctxt "YSF_WX_FIND"
+ msgid "Find node"
+@@ -6008,13 +6031,13 @@ msgid "Room"
+ msgstr ""
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "YSF_WX_READY"
+-msgid "Ready"
+-msgstr ""
++msgctxt "YSF_WX_SEARCH"
++msgid "Search rooms"
++msgstr "搜索通话室"
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "YSF_WX_WAITING"
+-msgid "Waiting for node"
++msgctxt "YSF_WX_READY"
++msgid "Ready"
+ msgstr ""
+ 
+ #: core/ui/ui_menus.c
+@@ -6038,19 +6061,14 @@ msgid "Unavailable"
+ msgstr ""
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "YSF_WX_NO_REPLY"
+-msgid "No reply"
+-msgstr ""
+-
+-#: core/ui/ui_menus.c
+-msgctxt "YSF_WX_REFUSED"
+-msgid "TX refused"
+-msgstr ""
++msgctxt "YSF_WX_UNCONFIRMED"
++msgid "Unconfirmed"
++msgstr "未确认"
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "YSF_WX_ENTER_ID"
+-msgid "Enter a 5-digit ID"
+-msgstr ""
++msgctxt "YSF_WX_UNSUPPORTED"
++msgid "Unsupported reply format"
++msgstr "不支持的应答格式"
+ 
+ #: core/ui/ui_pin.c
+ msgctxt "PIN_FOUR_HINT"
+@@ -6372,11 +6390,6 @@ msgctxt "VALUE_RAN_ONLY"
+ msgid "RAN only"
+ msgstr "仅 RAN"
+ 
+-#: core/ui/ui_app.c
+-msgctxt "P25T_NO_ACTIVE_TG"
+-msgid "No active TG"
+-msgstr "无 TG"
+-
+ #: core/ui/ui_screens.c
+ msgctxt "HOME_STATE_P25T_HUNT"
+ msgid "Finding system"
+@@ -6427,11 +6440,6 @@ msgctxt "HOME_CHIP_AIR_BAND_AM"
+ msgid "Air Band AM"
+ msgstr "航空 AM"
+ 
+-#: core/ui/ui_screens.c
+-msgctxt "HOME_CHIP_BROADCAST_FM"
+-msgid "Broadcast FM"
+-msgstr "调频广播"
+-
+ #: core/ui/ui_screens.c
+ msgctxt "HOME_CHIP_CPU_SLOW"
+ msgid "CPU slow"
+@@ -7162,6 +7170,11 @@ msgctxt "QUICK_HINT_OK_SETS"
+ msgid "  OK sets"
+ msgstr "  OK 设定"
+ 
++#: core/ui/ui_screens.c
++msgctxt "EASY_MENU_TITLE"
++msgid "Easy"
++msgstr "快捷"
++
+ #: core/ui/ui_screens.c
+ msgctxt "QUICK_TITLE"
+ msgid "Quick"
+@@ -7172,6 +7185,11 @@ msgctxt "SIGNAL_TOOLS_HINT"
+ msgid "# Signal tools"
+ msgstr "# 信号工具"
+ 
++#: core/ui/ui_screens.c
++msgctxt "EASY_USE_HINT"
++msgid "OK select  0 Settings"
++msgstr "OK 选择  0 设置"
++
+ #: core/ui/ui_screens.c
+ msgctxt "QUICK_HINT"
+ msgid "1-9 change  Hold OK save"
+diff --git a/core/ui/ui_dual.c b/core/ui/ui_dual.c
+index 46c667c..5543a5e 100644
+--- a/core/ui/ui_dual.c
++++ b/core/ui/ui_dual.c
+@@ -341,7 +341,7 @@ static void pane_fill(uint8_t i)
+ #endif
+ #if CONFIG_UI_KAWAII
+     if ((ui_svc_setting_get(UI_SET_CLASSIC_STYLE) == UI_STYLE_FACTORY ||
+-         ui_svc_setting_get(UI_SET_CLASSIC_STYLE) == UI_STYLE_FACTORY_CENTERED) &&
++         ui_svc_setting_get(UI_SET_CLASSIC_STYLE) >= UI_STYLE_FACTORY_CENTERED) &&
+         (ch.rx_tone.type != TONE_NONE || ch.tx_tone.type != TONE_NONE)) {
+         sb_str(&b, "T");
+         if (ch.tx_tone.type == TONE_NONE) sb_chr(&b, '-'); else sb_tone(&b, &ch.tx_tone);
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index 9a3112b..3e70751 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -9261,7 +9261,7 @@ static const int16_t v_style[] = { UI_STYLE_DEFAULT, UI_STYLE_RADIOFOUNDRY, UI_S
+ 	UI_STYLE_BUBBLE_PURPLE, UI_STYLE_BUBBLE_BLUE, UI_STYLE_BUBBLE_GRAY, UI_STYLE_BUBBLE_GREEN, UI_STYLE_BUBBLE_SKY,
+ 	UI_STYLE_BUBBLE_LIGHT_PINK,
+ #endif
+-	UI_STYLE_FACTORY_CENTERED,
++	UI_STYLE_FACTORY_CENTERED, UI_STYLE_REFINED, UI_STYLE_CARDS,
+ };
+ static const tr_id_t n_style[] = {
+ #if CONFIG_UI_BUBBLES
+@@ -9280,6 +9280,7 @@ static const tr_id_t n_style[] = {
+ 	TRN(SET_VALUE_STYLE_BUBBLE_LIGHT_PINK, "Light Pink"),
+ #endif
+ 	TRX(SET_VALUE_STYLE_FACTORY_CENTERED, "Factory Centered"),
++	TRN(SET_VALUE_STYLE_REFINED, "Classic Refined"), TRN(SET_VALUE_STYLE_CARDS, "Cards"),
+ };
+ _Static_assert(sizeof v_style / sizeof v_style[0] == sizeof n_style / sizeof n_style[0], "visual style labels");
+ #endif
+@@ -9638,7 +9639,7 @@ static const set_item_t s_display[] = {
+ 		UI_SET_LABEL_FIRST),
+ #endif
+ #if CONFIG_UI_COLOR && CONFIG_UI_KAWAII
+-	LIST(TRN(SET_LABEL_VISUAL_STYLE, "Visual style"), "classic theme pink centered home estilo", UI_SET_CLASSIC_STYLE,
++	LIST(TRN(SET_LABEL_VISUAL_STYLE, "Visual style"), "classic theme pink centered home refined cards estilo tarjetas", UI_SET_CLASSIC_STYLE,
+ 		v_style, n_style),
+ 	TOGGLE(TRN(SET_LABEL_LARGE_CHANNEL_NAME, "Large channel name"), "Home Pink frequency name", UI_SET_HOME_NAME_FIRST),
+ #endif
+@@ -10326,6 +10327,12 @@ static const char *set_why_not(const set_item_t *s)
+ 			int theme = ui_svc_setting_get(UI_SET_THEME);
+ 			if (theme == UI_THEME_NIGHT)
+ 				return TR(SET_WHY_NIGHT_RED_ONLY, "Night theme: red only");
++#if CONFIG_UI_KAWAII
++		// Classic Refined and Cards draw their own status strip
++		if (s->id == UI_SET_STRIP && ui_style_available() &&
++		    ui_svc_setting_get(UI_SET_CLASSIC_STYLE) >= UI_STYLE_REFINED)
++			return TR(SET_WHY_STYLE_OWN_STRIP, "This visual style draws its own bar");
++#endif
+ 			if (theme == UI_THEME_NIGHT_GREEN)
+ 				return TR(SET_WHY_NIGHT_GREEN_ONLY, "Night theme uses green");
+ 		}
+diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
+index bd9516b..2699a6a 100644
+--- a/core/ui/ui_screens.c
++++ b/core/ui/ui_screens.c
+@@ -67,6 +67,8 @@ ui_colors_t ui_col;
+ static uint8_t ui_theme;
+ 
+ static uint8_t ui_accent;	// UI_ACCENT_*
++// The panel styles' surfaces (Classic Refined, Cards): the channel's panel, and the status strip's background
++static color_t sty_panel, sty_strip;
+ static bool ui_strip_fill;
+ 
+ #if CONFIG_UI_KAWAII
+@@ -144,6 +146,19 @@ static bool centered_home(void)
+ 	return (ui_style == UI_STYLE_CENTERED && ui_style_available()) || factory_centered();
+ }
+ 
++// Classic Refined and Cards: the Factory Classic layout and everything it shows, drawn on panels with a badge in each
++// mode's color. In the Dark theme each has a palette of its own (navy for Refined), about ten solid colors on a screen,
++// so the 4 bpp panel's 16 entries keep room for anti-aliased edges (gfx.c PAL_SOLID_RESERVE)
++static bool refined_ui(void)
++{
++	return ui_style == UI_STYLE_REFINED && ui_style_available();
++}
++
++static bool cards_ui(void)
++{
++	return ui_style == UI_STYLE_CARDS && ui_style_available();
++}
++
+ bool ui_home_name_first_available(void)
+ {
+ 	return kawaii();
+@@ -230,7 +245,10 @@ static void kawaii_boot(const char *board_name, const char *version, const char
+ #define kawaii() false
+ #define centered_home() false
+ #define factory_centered() false
++#define refined_ui() false
++#define cards_ui() false
+ #endif
++#define panel_ui() (refined_ui() || cards_ui())
+ 
+ static const color_t acc[UI_ACCENT_COUNT] = {
+ 	[UI_ACCENT_DEFAULT] = RGB565(216, 216, 216),
+@@ -382,6 +400,22 @@ void ui_theme_set(uint8_t theme)
+ 		ui_col.priv = ROSE_ACCENT;
+ 	}
+ #endif
++	sty_panel = sty_strip = ui_col.hint_bg;
++	if (panel_ui() && theme == UI_THEME_DARK) {
++		ui_col.dim = RGB565(150, 164, 186);
++		ui_col.focus = RGB565(37, 99, 235);	// white on it 5:1
++		if (refined_ui()) {
++			ui_col.bg = RGB565(10, 18, 34);
++			ui_col.line = RGB565(44, 66, 100);
++			ui_col.idle = RGB565(52, 66, 88);
++			sty_panel = RGB565(20, 42, 78);
++			sty_strip = ui_col.hint_bg = RGB565(22, 36, 60);
++		} else {
++			ui_col.line = ui_col.idle = RGB565(64, 64, 72);
++			sty_panel = ui_col.hint_bg = RGB565(28, 28, 32);
++			sty_strip = ui_col.bg;
++		}
++	}
+ 	accent_apply();
+ #if CONFIG_UI_KAWAII && CONFIG_UI_BUBBLES && !CONFIG_UI_BUBBLE_FONT
+ 	if (custom_ui_enabled())
+@@ -473,9 +507,9 @@ void ui_layout_init(void)
+ 	L->channel_y = y;
+ 	y += L->large->h;
+ #if CONFIG_UI_KAWAII && CONFIG_FONT_AA && CONFIG_FONT_XL
+-	if ((ui_style == UI_STYLE_FACTORY || ui_style == UI_STYLE_FACTORY_CENTERED) && ui_style_available() && aa && L->large->h < 40)
++	if ((ui_style == UI_STYLE_FACTORY || ui_style == UI_STYLE_FACTORY_CENTERED || panel_ui()) && ui_style_available() && aa && L->large->h < 40)
+ 		y += 40 - L->large->h; // Reserve the larger Classic VFO row.
+-	if ((ui_style == UI_STYLE_FACTORY || ui_style == UI_STYLE_FACTORY_CENTERED) && ui_style_available() && aa && w >= 200 && h >= 300)
++	if ((ui_style == UI_STYLE_FACTORY || ui_style == UI_STYLE_FACTORY_CENTERED || panel_ui()) && ui_style_available() && aa && w >= 200 && h >= 300)
+ 		y += L->small->h; // Channel name above the same Classic frequency row.
+ #endif
+ 	L->talk_y = y;
+@@ -575,7 +609,7 @@ void ui_bands_text(char *out, size_t len, bool tx)
+ static bool factory_ui_enabled(void)
+ {
+ #if CONFIG_UI_KAWAII
+-    return (ui_style == UI_STYLE_FACTORY || ui_style == UI_STYLE_FACTORY_CENTERED) && ui_style_available();
++    return (ui_style == UI_STYLE_FACTORY || ui_style == UI_STYLE_FACTORY_CENTERED || panel_ui()) && ui_style_available();
+ #else
+     return false;
+ #endif
+@@ -627,6 +661,108 @@ static __attribute__((noinline)) void factory_signal(int x, int y, int w, int h,
+     gfx_icon_bars(x + 6, y, w - 6, h, 4, lit, on, off);
+ }
+ 
++#if CONFIG_UI_KAWAII
++// --- Panel styles (Classic Refined, Cards) ---
++
++// A mode's badge: semantic colors where one fits (DMR green, P25 blue, NXDN amber), so a screen adds at most one
++// palette entry for it; the one hue of the Night, Black/orange and High contrast themes
++static color_t mode_color(uint8_t mode)
++{
++	if (ui_theme == UI_THEME_NIGHT || ui_theme == UI_THEME_BLACK_ORANGE || ui_theme == UI_THEME_HIGH_CONTRAST)
++		return ui_col.fg;
++	switch (mode) {
++	case RADIO_MODE_DMR: return ui_col.rx;
++	case RADIO_MODE_P25: return ui_col.priv;
++	case RADIO_MODE_NXDN: return ui_col.warn;
++	case RADIO_MODE_YSF: return RGB565(176, 120, 240);
++	case RADIO_MODE_M17: return RGB565(236, 110, 170);
++#if CONFIG_DSTAR
++	case RADIO_MODE_DSTAR: return RGB565(40, 190, 210);
++#endif
++	default: return ui_col.dim;
++	}
++}
++
++static unsigned luma(color_t c)
++{
++	return (c >> 11) * 6u + ((c >> 5) & 63u) * 6u + (c & 31u) * 2u;	// 0..626, green weighted most
++}
++
++// Text on a colored fill: the theme's background or text color, whichever stands out more (no extra palette entry)
++static color_t badge_fg(color_t fill)
++{
++	color_t dark = ui_col.bg, light = ui_col.fg;
++	if (luma(dark) > luma(light)) {
++		dark = ui_col.fg;
++		light = ui_col.bg;
++	}
++	return luma(fill) >= 290 ? dark : light;
++}
++
++static int mode_badge(const font_t *f, int x, int y, int h, uint8_t mode, const char *word)
++{
++	color_t c = mode_color(mode);
++	return gfx_pill(f, x, y, h, word, badge_fg(c), c);
++}
++
++// A box with corners rounded to radius r
++static void round_box(int x, int y, int w, int h, int r, color_t c)
++{
++	if (2 * r > h)
++		r = h / 2;
++	for (int i = 0; i < r; i++) {
++		int k = 0, dy = 2 * (r - i) - 1;
++		while (k < r && (2 * (r - k) - 1) * (2 * (r - k) - 1) + dy * dy > 4 * r * r)
++			k++;
++		gfx_hline(x + k, y + i, w - 2 * k, c);
++		gfx_hline(x + k, y + h - 1 - i, w - 2 * k, c);
++	}
++	gfx_fill(x, y + r, w, h - 2 * r, c);
++}
++
++// The panel behind a channel: Refined fills the width, tinted green while receiving and red while sending in the Dark
++// theme, and underlines it in edge; Cards draws a rounded card bordered in edge. The inner margin for its content
++static int panel_surface(int y, int h, color_t edge, bool rx, bool tx)
++{
++	int w = gfx_width();
++	if (refined_ui()) {
++		color_t fill = sty_panel;
++		if (ui_theme == UI_THEME_DARK)
++			fill = tx ? RGB565(72, 20, 26) : rx ? RGB565(12, 56, 40) : sty_panel;
++		gfx_fill(0, y, w, h - 3, fill);
++		gfx_fill(0, y + h - 3, w, 3, edge);
++		return 4;
++	}
++	// Cards: the card's inside is the screen's background, so its text needs no second set of anti-aliased edge colors
++	round_box(0, y, w, h, 6, edge);
++	round_box(2, y + 2, w - 4, h - 4, 4, ui_col.bg);
++	return 6;
++}
++
++// A panel's first row, h high: what it is (zone, VFO) left and the mode right, a badge on Refined; on Cards a tab in
++// the mode's color across the card's top
++static void panel_header(int y, int h, const char *left, uint8_t mode, const char *word)
++{
++	const font_t *f = ui_layout.small;
++	int w = gfx_width(), ty = y + (h - f->h) / 2;
++	char fit[40];
++	if (cards_ui()) {
++		color_t c = mode_color(mode), fg = badge_fg(c);
++		round_box(2, y + 2, w - 4, h, 4, c);
++		gfx_fill(2, y + h - 2, w - 4, 4, ui_col.bg);
++		int rw = gfx_text_width(f, word);
++		gfx_text(f, w - 8 - rw, ty + 1, word, fg);
++		gfx_text_fit(f, left, w - 24 - rw, fit, sizeof fit);
++		gfx_text(f, 8, ty + 1, fit, fg);
++		return;
++	}
++	int bw = gfx_text_width(f, word) + 2 * (f->w >= 8 ? 4 : 3);
++	mode_badge(f, w - 4 - bw, y + 2, h - 4, mode, word);
++	gfx_text_fit(f, left, w - bw - 16, fit, sizeof fit);
++	gfx_text(f, 4, ty, fit, ui_col.dim);
++}
++#endif
++
+ 
+ // The mode word: AM where an FM channel or the VFO is received in AM (the air band); a channel of another kind
+ // (docs/spec/channel-modes.md) its kind's short name
+@@ -807,8 +943,10 @@ static int draw_top_as(const radio_view_t *v, radio_state_t st, const ui_state_t
+ 		pfg = ui_col.pill_dark_fg;
+ 	// A filled strip (Settings > Display) draws on its own background in black, warnings in a dark shade that reads on
+ 	// it (accent_apply); the idle pill turns inverse on it, RX / TX / NO TX keep their colors and words (P5)
+-	bool filled = CONFIG_UI_COLOR && ui_strip_fill && gfx_bpp() != 1 && ui_theme != UI_THEME_BLACK_ORANGE;
+-	color_t sbg = filled ? ui_col.strip_bg : ui_col.bg, sfg = filled ? ui_col.pill_dark_fg : ui_col.fg;
++	// The panel styles keep their own strip: Refined's band, Cards' black
++	bool filled = CONFIG_UI_COLOR && ui_strip_fill && gfx_bpp() != 1 && ui_theme != UI_THEME_BLACK_ORANGE && !panel_ui();
++	color_t sbg = filled ? ui_col.strip_bg : refined_ui() ? sty_strip : ui_col.bg;
++	color_t sfg = filled ? ui_col.pill_dark_fg : ui_col.fg;
+ 	color_t swarn = filled ? ui_col.strip_warn : ui_col.warn;
+ 	if (filled && st == RS_IDLE) {
+ 		pbg = sfg;
+@@ -1027,7 +1165,7 @@ static int draw_top_as(const radio_view_t *v, radio_state_t st, const ui_state_t
+ 		return L->strip_h;
+ 	// Tall display: the title on its own row, underlined
+ 	int y = L->strip_h;
+-	gfx_fill(0, y, w, f->h + 2, ui_col.bg);
++	gfx_fill(0, y, w, f->h + 2, refined_ui() ? sty_panel : ui_col.bg);
+ 	#if CONFIG_UI_KAWAII
+ 	if (kawaii()) {
+ 		kawaii_card(0, y, w, f->h + 2, ui_col.hint_bg);
+@@ -1040,8 +1178,8 @@ static int draw_top_as(const radio_view_t *v, radio_state_t st, const ui_state_t
+         factory_scroll(f, 0, y + 1, w, name, ui_col.fg, s->now_ms, 11u, true);
+     else
+ #endif
+-    ui_draw_title(f, 0, y + 1, w, prefix, name, ui_col.fg);
+-    gfx_hline(0, y + f->h + 1, w, ui_col.line);
++    ui_draw_title(f, refined_ui() ? 4 : 0, y + 1, w, prefix, name, ui_col.fg);
++    gfx_hline(0, y + f->h + 1, w, refined_ui() ? ui_col.focus : ui_col.line);
+ 	return y + f->h + 2;
+ }
+ 
+@@ -1686,7 +1824,9 @@ int ui_factory_scroll_test(void)
+ #endif
+ #endif
+ 
+-static int factory_frequency(uint32_t hz, int y, int limit, color_t color)
++// Shared by Home and the digital call screens; never truncate the numeric frequency. With draw false only the row's
++// end is worked out (a panel's height before what is on it)
++static int factory_frequency_at(uint32_t hz, int y, int limit, color_t color, bool draw)
+ {
+ #if CONFIG_UI_KAWAII && CONFIG_FONT_AA && CONFIG_FONT_XL
+ 	if (factory_ui_enabled() && y + classic_digits.h <= limit) {
+@@ -1696,14 +1836,22 @@ static int factory_frequency(uint32_t hz, int y, int limit, color_t color)
+ 		factory_freq_text(&b, hz);
+ 		int w = gfx_width(), fw = gfx_text_width(&classic_digits, buf);
+ 		if (fw <= w) {
+-			gfx_text(&classic_digits, (w - fw) / 2, y, buf, color);
++			if (draw)
++				gfx_text(&classic_digits, (w - fw) / 2, y, buf, color);
+ 			return y + classic_digits.h + 3;
+ 		}
+ 	}
++#else
++	(void)hz; (void)limit; (void)color; (void)draw;
+ #endif
+ 	return y;
+ }
+ 
++static int factory_frequency(uint32_t hz, int y, int limit, color_t color)
++{
++	return factory_frequency_at(hz, y, limit, color, true);
++}
++
+ // The frequency being typed on Home: MHz digits, then decimals, with blanks for the next digits.
+ static void home_entry_text(const ui_state_t *s, char *buf, size_t len)
+ {
+@@ -4507,13 +4655,35 @@ static bool classic_air_portrait(const radio_view_t *v, const ui_state_t *s)
+ #endif
+ 
+     gfx_clear(ui_col.bg);
+-    int y = ui_draw_top(v, s, v->vfo ? "VFO" : NULL, v->vfo || s->home_no_zone ? NULL : v->zone_name) + 2;
++    uint32_t hz = tx ? radio_tx_frequency(v) : v->ch.rx_hz;
++    bool pan = panel_ui();
++    int y, panel_end = 0;
++    if (pan) {
++        // The channel on a panel: a header row (zone or VFO, the mode), then the rows below, which the panel's height
++        // adds up first: name, frequency, meter, power and air detail
++        int top = ui_draw_top(v, s, NULL, NULL) + 2, hh = sm->h + 6;
++        int pad = refined_ui() ? 4 : 6;
++        gfx_inset_x(pad, pad);
++        int ny = top + hh + (v->vfo ? 0 : md->h + 2);
++        int fy = s->entry ? ny : factory_frequency_at(hz, ny, L->hint_y - 6 * sm->h, ui_col.fg, false);
++        if (fy == ny)
++            fy = ny + md->h + 2;
++        int ph = fy - top + sm->h + 3 + 2 * sm->h + 6;
++        gfx_inset_x(0, 0);
++        panel_end = top + ph;
++        panel_surface(top, ph, tx ? ui_col.tx : receiving ? ui_col.rx : ui_col.focus, receiving, tx);
++        panel_header(top, hh, v->vfo ? "VFO" : s->home_no_zone ? "" : v->zone_name, v->ch.mode, mode_word(v));
++        gfx_inset_x(pad, pad);
++        w = gfx_width();
++        y = top + hh;
++    } else {
++        y = ui_draw_top(v, s, v->vfo ? "VFO" : NULL, v->vfo || s->home_no_zone ? NULL : v->zone_name) + 2;
++    }
+     if (!v->vfo) {
+         sb_init(&b, buf, sizeof buf); sb_u32(&b, v->channel_number, 1); sb_chr(&b, ' '); sb_str(&b, v->ch.name);
+         factory_scroll(md, 0, y, w, buf, ui_col.fg, s->now_ms, 8, factory_centered());
+         y += md->h + 2;
+     }
+-    uint32_t hz = tx ? radio_tx_frequency(v) : v->ch.rx_hz;
+     int next = s->entry ? y : factory_frequency(hz, y, L->hint_y - 6 * sm->h, tx ? ui_col.tx : receiving ? ui_col.rx : ui_col.fg);
+     if (next == y) {
+         if (s->entry) home_entry_text(s, buf, sizeof buf);
+@@ -4523,7 +4693,8 @@ static bool classic_air_portrait(const radio_view_t *v, const ui_state_t *s)
+     y = next;
+     // Factory Centered gives mode/power priority below the frequency.
+     if (!factory_centered()) y = factory_home_meter(v, sm, y, receiving);
+-    sb_init(&b, buf, sizeof buf); sb_str(&b, mode_word(v)); sb_str(&b, "  ");
++    sb_init(&b, buf, sizeof buf);
++    if (!pan) { sb_str(&b, mode_word(v)); sb_str(&b, "  "); }	// a panel's badge says the mode
+     if (v->am || v->ch.rx_only) sb_str(&b, "RX only");
+     else sb_str(&b, ui_power_name(v->power, radio_tx_frequency(v)));
+ #if CONFIG_DMR
+@@ -4534,7 +4705,13 @@ static bool classic_air_portrait(const radio_view_t *v, const ui_state_t *s)
+     y = call_line(sm, y, buf, ui_col.dim);
+     if (factory_centered()) y = factory_home_meter(v, sm, y, receiving);
+     y = call_line(sm, y, detail, ui_col.dim) + 2;
+-    gfx_hline(0, y, w, ui_col.line); y += 3;
++    if (pan) {
++        gfx_inset_x(4, 4);	// below the panel: the same margin as Refined's
++        w = gfx_width();
++        y = panel_end + 4;
++    } else {
++        gfx_hline(0, y, w, ui_col.line); y += 3;
++    }
+     // Fixed target and caller rows: no movement as a call starts or ends.
+     sb_init(&b, buf, sizeof buf);
+     if (!analog) sb_str(&b, "To ");
+@@ -4596,6 +4773,7 @@ static bool classic_air_portrait(const radio_view_t *v, const ui_state_t *s)
+             }
+         }
+     }
++    gfx_inset_x(0, 0);
+     ui_draw_banner(s);
+     ui_draw_bottom(s, tx && !data ? TR(CALL_HINT_RELEASE_PTT, "Release PTT to stop") : home_hint(v, s));
+     return true;
+@@ -5321,21 +5499,59 @@ static void factory_dual_pane(const radio_view_t *v, const ui_state_t *s, int i,
+     color_t c = tx ? ui_col.tx : rx ? ui_col.rx : ui_col.fg;
+     char buf[64]; sbuf_t b;
+     unsigned slot = (unsigned)i * 4u;
+-    gfx_fill(0, y, sm->w + 4, sm->h, sel || rx ? c : ui_col.line);
+-    gfx_text(sm, 2, y, i ? "B" : "A", sel || rx ? ui_col.bg : ui_col.fg);
+-    sb_init(&b, buf, sizeof buf); sb_str(&b, (p->am ? "AM" : ui_mode_name(p->mode)));
++    bool pan = panel_ui();
++    color_t zone_c = ui_col.warn;
++    if (pan) {
++        // The selected pane (or the one a call is on) on a panel; Cards gives the other a plain card. The letter tag
++        // in the panel's edge color, the mode a badge
++        color_t edge = tx ? ui_col.tx : rx ? ui_col.rx : sel ? ui_col.focus : ui_col.line;
++        int pad = 4;
++        if (sel || rx || cards_ui())
++            pad = panel_surface(y, h, edge, rx, tx);
++        gfx_inset_x(pad, pad);
++        w = gfx_width();
++        y += cards_ui() ? 3 : 1;
++        end -= cards_ui() ? 3 : 4;
++        zone_c = ui_col.dim;
++        color_t tag = sel || rx ? edge : ui_col.idle;
++        gfx_pill(sm, 0, y, sm->h, i ? "B" : "A", badge_fg(tag), tag);
++    } else {
++        gfx_fill(0, y, sm->w + 4, sm->h, sel || rx ? c : ui_col.line);
++        gfx_text(sm, 2, y, i ? "B" : "A", sel || rx ? ui_col.bg : ui_col.fg);
++    }
++    sb_init(&b, buf, sizeof buf);
++    if (!pan) sb_str(&b, p->am ? "AM" : ui_mode_name(p->mode));
+     sb_str(&b, tx ? " TX" : rx ? " RX" : sel ? " PTT" : p->busy ? " Busy" : "");
+     sb_chr(&b, ' ');
+     sb_str(&b, p->tx_hz ? ui_power_name(p->power, p->tx_hz) : "RX only");
+     int right = gfx_text_width(sm, buf), x = sm->w + 8;
++    if (pan) {
++        x = sm->w + 2 * (sm->w >= 8 ? 4 : 3) + 4;
++        const char *mw = p->am ? "AM" : ui_mode_name(p->mode);
++        int bw = gfx_text_width(sm, mw) + 2 * (sm->w >= 8 ? 4 : 3);
++        mode_badge(sm, w - bw, y, sm->h, p->mode, mw);
++        right += bw + sm->w / 2;
++        gfx_text(sm, w - right, y, buf, c);
++    } else
+     gfx_text(sm, w - right, y, buf, c);
+     if (p->tx_voice_lock || (rx && p->rx_voice_lock)) x = draw_voice_lock(sm, x, y, ui_col.priv);
++    // A panel is narrower: a long name is shortened there rather than scrolled
++    if (pan) {
++        char fit[64];
++        gfx_text_fit(sm, p->vfo ? "VFO" : p->name, w - right - x - 3, fit, sizeof fit);
++        gfx_text(sm, x, y, fit, ui_col.fg);
++    } else
+     factory_scroll(sm, x, y, w - right - x - 3, p->vfo ? "VFO" : p->name, ui_col.fg, s->now_ms, slot, factory_centered()); y += sm->h + 1;
+     sb_init(&b, buf, sizeof buf);
+     if (!p->vfo) { sb_str(&b, "CH "); sb_u32(&b, p->number, 1); }
+     right = gfx_text_width(sm, buf);
+     if (right) gfx_text(sm, w - right, y, buf, ui_col.chnum);
+     if (!s->home_no_zone || p->vfo) {
++        if (pan) {
++            char fit[64];
++            gfx_text_fit(sm, p->zone, w - right - 4, fit, sizeof fit);
++            gfx_text(sm, 0, y, fit, zone_c);
++        } else
+         factory_scroll(sm, 0, y, w - right - 4, p->zone, ui_col.warn, s->now_ms, slot + 1u, false);
+     }
+     y += sm->h + 1;
+@@ -5377,6 +5593,7 @@ static void factory_dual_pane(const radio_view_t *v, const ui_state_t *s, int i,
+     int my = end - sm->h;
+     gfx_text(sm, w - right, my, buf, ui_col.dim);
+     draw_meter(0, my + 1, w - right - 4, sm->h - 2, dbm ? dbm : -140);
++    gfx_inset_x(0, 0);
+ }
+ #endif
+ 
+@@ -5394,7 +5611,8 @@ void ui_draw_home_dual(const radio_view_t *v, const ui_state_t *s)
+     if (factory_ui_enabled() && gfx_width() >= 200 && gfx_height() >= 300 && !s->home_compact_dual) {
+         int top = L->strip_h + 2, gap = 4, ph = (L->hint_y - top - gap) / 2;
+         factory_dual_pane(v, s, 0, top, ph);
+-        gfx_hline(0, top + ph + gap / 2, w, ui_col.focus);
++        if (!panel_ui())	// panels part the two themselves
++            gfx_hline(0, top + ph + gap / 2, w, ui_col.focus);
+         factory_dual_pane(v, s, 1, top + ph + gap, ph);
+     } else
+ #endif
+@@ -5856,23 +6074,35 @@ static void kawaii_grid(const ui_list_t *l, int y, int bottom)
+ #endif
+ 
+ #include "factory_hub_art.inc"
+-static __attribute__((noinline)) int factory_hub_icon(int x, int y, int row_h, char num, bool focus, color_t fg)
++static int hub_art_index(char num)
+ {
+-    unsigned idx;
+     switch (num) {
+-    case '1': idx = 0; break;
+-    case '2': idx = 1; break;
+-    case '3': idx = 2; break;
+-    case '4': idx = 4; break;
+-    case '5': idx = 5; break;
+-    case '6': idx = 6; break;
+-    case '7': idx = 3; break;
+-    default: return x;
++    case '1': return 0;
++    case '2': return 1;
++    case '3': return 2;
++    case '4': return 4;
++    case '5': return 5;
++    case '6': return 6;
++    case '7': return 3;
++    default: return -1;
+     }
++}
++
++static void hub_art(int x, int y, unsigned idx, int sz, bool focus, color_t fg);
++
++static __attribute__((noinline)) int factory_hub_icon(int x, int y, int row_h, char num, bool focus, color_t fg)
++{
++    int idx = hub_art_index(num);
++    if (idx < 0) return x;
+     int sz = row_h - 2;
+     if (sz > 24) sz = 24;
+     if (sz < 10) return x;
+-    y += (row_h - sz) / 2;
++    hub_art(x, y + (row_h - sz) / 2, (unsigned)idx, sz, focus, fg);
++    return x + sz + 3;
++}
++
++static __attribute__((noinline)) void hub_art(int x, int y, unsigned idx, int sz, bool focus, color_t fg)
++{
+     for (int yy = 0; yy < sz; yy++) {
+         int sy = (2 * yy + 1) * 24 / (2 * sz);
+         for (int xx = 0; xx < sz; xx++) {
+@@ -5894,9 +6124,64 @@ static __attribute__((noinline)) int factory_hub_icon(int x, int y, int row_h, c
+             gfx_pixel(x + xx, y + yy, c);
+         }
+     }
+-    return x + sz + 3;
+ }
+ 
++#if CONFIG_UI_KAWAII
++// Classic Refined's main menu: the hub's destinations as tiles, three a row, each with its Classic icon (twice its size
++// where the tile has room), its name and its number key. Focus moves through them as through the list: the same keys
++static void refined_grid(const ui_list_t *l, int y, int bottom)
++{
++	const ui_layout_t *L = &ui_layout;
++	int w = gfx_width(), gap = 3, cols = 3, rows = (l->count + cols - 1) / cols;
++	int tw = (w - (cols + 1) * gap) / cols, th = (bottom - y - (rows + 1) * gap) / rows;
++	if (th > 96)
++		th = 96;
++	if (l->top != NULL)
++		*l->top = 0;
++	// One font for every name: the largest all of them fit (a name still too long is shortened)
++	const font_t *lf = L->small;
++	for (uint16_t i = 0; i < l->count; i++) {
++		ui_item_t it = {0};
++		l->item(i, &it);
++		while (lf != &font_aa_6x12 && gfx_text_width(lf, it.label) > tw - 4)
++			lf = lf == L->small ? L->tiny : &font_aa_6x12;
++	}
++	for (uint16_t i = 0; i < l->count; i++) {
++		ui_item_t it = {0};
++		l->item(i, &it);
++		int x = gap + (i % cols) * (tw + gap), ty = y + gap + (i / cols) * (th + gap);
++		bool focus = i == l->focus;
++		if (focus) {
++			round_box(x, ty, tw, th, 6, ui_col.focus);
++			round_box(x + 2, ty + 2, tw - 4, th - 4, 4, sty_panel);
++		} else {
++			round_box(x, ty, tw, th, 6, sty_strip);
++		}
++		color_t fg = (it.flags & UI_ITEM_WARN) ? ui_col.warn : (it.flags & UI_ITEM_DIM) ? ui_col.dim : ui_col.fg;
++		int idx = hub_art_index(it.num);
++		int icon = idx < 0 ? 0 : th >= 48 + lf->h + 10 ? 48 : 24;
++		int iy = ty + (th - icon - (icon ? 4 : 0) - lf->h) / 2;
++		if (icon)
++			hub_art(x + (tw - icon) / 2, iy, (unsigned)idx, icon, false, fg);
++		char fit[48];
++		gfx_text_fit(lf, it.label, tw - 4, fit, sizeof fit);
++		gfx_text(lf, x + (tw - gfx_text_width(lf, fit)) / 2, iy + icon + (icon ? 4 : 0), fit, fg);
++		char key[2] = { it.num, 0 };
++		if (it.num)
++			gfx_text(L->tiny, x + tw - L->tiny->w - 5, ty + 3, key, ui_col.dim);
++	}
++}
++
++static bool hub_list(const ui_list_t *l)
++{
++	ui_item_t it = {0};
++	if (l->count == 0 || l->count > 9 || l->body != NULL)
++		return false;
++	l->item(0, &it);
++	return (it.flags & UI_ITEM_FACTORY_HUB) != 0;
++}
++#endif
++
+ void ui_draw_list(const radio_view_t *v, const ui_state_t *s, const ui_list_t *l)
+ {
+ #if CONFIG_UI_KAWAII && CONFIG_UI_BUBBLES && CONFIG_UI_BUBBLE_FONT
+@@ -5922,6 +6207,12 @@ void ui_draw_list(const radio_view_t *v, const ui_state_t *s, const ui_list_t *l
+ 		row_h += 6;
+ #endif
+ #if CONFIG_UI_KAWAII
++	if (refined_ui() && l->grid && hub_list(l)) {
++		refined_grid(l, y, y_end);
++		ui_draw_banner(s);
++		ui_draw_bottom(s, l->hint);
++		return;
++	}
+ 	if (kawaii() && l->grid && l->body == NULL && l->count > 0) {
+ 		kawaii_grid(l, y, y_end);
+ 		ui_draw_banner(s);
+@@ -5977,7 +6268,7 @@ void ui_draw_list(const radio_view_t *v, const ui_state_t *s, const ui_list_t *l
+ 			fg = gfx_bpp() == 1 ? ui_col.bg : (it.flags & UI_ITEM_EDIT) ? colored_pill_fg() : ui_col.focus_fg;
+ 			vfg = fg;
+ 		}
+-		int x = 1, inset = kawaii() ? 8 : 0;
++		int x = 1, inset = kawaii() ? 8 : cards_ui() ? 6 : 0;
+ #if CONFIG_UI_KAWAII && CONFIG_UI_BUBBLES && !CONFIG_UI_BUBBLE_FONT
+ 		if (compact) {
+ 			kawaii_card(2, ry + 1, w - 4, row_h - 2, focus ?
+@@ -6001,6 +6292,12 @@ void ui_draw_list(const radio_view_t *v, const ui_state_t *s, const ui_list_t *l
+ 				x = 19;
+ 			}
+ 		}
++		if (cards_ui()) {
++			gfx_fill(0, ry, w, row_h, ui_col.bg);
++			round_box(1, ry + 1, w - 2, row_h - 2, 5,
++				focus ? (it.flags & UI_ITEM_EDIT) ? ui_col.warn : ui_col.focus : sty_panel);
++			x = 6;
++		}
+ #endif
+ 		if (gfx_bpp() == 1 && !focus)
+ 			x = gfx_text(f, 0, ry + pad, " ", fg);
+diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
+index efb230e..14a698f 100644
+--- a/core/ui/ui_svc.h
++++ b/core/ui/ui_svc.h
+@@ -541,6 +541,9 @@ enum {
+ 	UI_STYLE_BUBBLE_LIGHT_PINK,
+ #endif
+ 	UI_STYLE_FACTORY_CENTERED,
++	// Classic Refined and Cards (ui_screens.c): the Factory Classic layout on panels. Appended, so the styles above keep
++	// their stored numbers
++	UI_STYLE_REFINED, UI_STYLE_CARDS,
+ 	UI_STYLE_COUNT };
+ #define UI_STYLE_DEFAULT 0
+ 
+diff --git a/docs/spec/ui.md b/docs/spec/ui.md
+index 316ef1c..cacbd54 100644
+--- a/docs/spec/ui.md
++++ b/docs/spec/ui.md
+@@ -104,6 +104,16 @@ bar; those settings are dimmed without changing their saved values. Pink artwork
+ selected; the centered and Factory Classic layouts keep their geometry. Selecting another theme restores the
+ chosen visual style and colors. The Night theme remains red.
+ Emergency alerts keep the black background and orange text; the emergency label, caller and alarm remain present.
++Classic Refined and Cards keep the Factory Classic layout and everything it shows, and draw the channel on a panel.
++The panel's first row names the zone (or VFO) and carries the mode as a badge in the mode's color (DMR green, P25
++blue, NXDN amber, YSF purple, M17 pink, D-STAR cyan, FM gray; one color in the Night, Black/orange and High contrast
++themes). Classic Refined fills the panel across the width, underlined in the highlight color, green while receiving
++and red while transmitting; in the Dark theme its palette is navy and the panel itself turns dark green or red. Its
++status strip and hint row sit on their own band, screen titles on the panel color, and the hub's destinations are
++tiles three to a row with their number keys. Cards draws a rounded card with a tab in the mode's color and lists as
++rounded rows. In dual watch the selected pane (or the one receiving) is the panel; Cards gives both panes a card.
++Both styles keep at most about ten solid colors on a screen so the 4 bpp panel's 16 palette entries keep room for
++anti-aliased text, and they draw their own status strip, so Filled status bar does not change it.
+ Centered Home uses the standard boot artwork and themes. On large color panels, it centers the zone, channel and
+ talk target where they fit, gives the status strip more height, and draws a thicker highlight divider. Its larger
+ battery and signal icons give way when unread or lock indicators need space. The Zone name on Home setting applies
+diff --git a/docs/user/06-home-screen.md b/docs/user/06-home-screen.md
+index 96e686a..f897665 100644
+--- a/docs/user/06-home-screen.md
++++ b/docs/user/06-home-screen.md
+@@ -42,6 +42,11 @@ channel and talk target on single-channel Home, a highlighted divider, and large
+ 
+ <img src="../ux/home-centered.png" width="220" alt="Centered Home with a DMR channel and its current zone">
+ 
++**Classic Refined** and **Cards** (same menu) show what Factory Classic shows on a panel: the zone or VFO and the
++mode in its own color at the top, then the channel, its frequency, the signal meter and its details. The panel turns
++green while a call comes in and red while you transmit. Classic Refined uses a navy palette in the Dark theme and
++shows the main menu as tiles you open with their number keys; Cards draws rounded cards and list rows.
++
+ ## Hint row messages
+ 
+ The hint row changes with the situation. What the **Back** key does is always at the right end of the row, above the
+diff --git a/docs/user/17-settings.md b/docs/user/17-settings.md
+index e22956d..1958c7c 100644
+--- a/docs/user/17-settings.md
++++ b/docs/user/17-settings.md
+@@ -64,7 +64,7 @@ Some settings are on the menu before the feature behind them exists, or don't ap
+ | Theme | Dark, Light, High contrast, Night (red), Black/orange, Night Shift Green | Dark | Night Shift Green uses green text on black and keeps your saved highlight color for other themes. Black/orange gives black backgrounds with orange text and numbers, including menus. It uses a plain status bar and its own highlight and Home colors; the previous choices return when another theme is selected. Not on radios with a monochrome screen | Works |
+ | Highlight color | Default, Red, Orange, Yellow, Teal, Light blue, Purple, Pink | Default | The color of the selected row or tile and of the channel number on Home. Not on radios with a monochrome screen | Works |
+ | Filled status bar | On, Off | On | Fills the top status line with the highlight color (light gray with Default, white in the high-contrast theme) and draws its text black. Not on radios with a monochrome screen | Works |
+-| Visual style | Pink, RadioFoundry, Centered Home | Pink | Available on supported large color screens. Centered Home uses the existing themes and emphasizes the channel and talk target | Works |
++| Visual style | Pink, RadioFoundry, Centered Home, Factory Classic, Classic Refined, Cards | Pink | Available on supported large color screens. Centered Home uses the existing themes and emphasizes the channel and talk target. Classic Refined and Cards show the Factory Classic information on a panel with a colored mode badge; Classic Refined also shows the main menu as tiles | Works |
+ | Large text | On, Off | Off | Home shows only the status line, the channel and the talk target, large | Works |
+ | Large channel name | On, Off | Off | On Pink Home, emphasizes a stored channel’s name and keeps the frequency visible | Works |
+ | Zone name on Home | On, Off | On | Shows the active zone when there is room. The VFO still shows its frequency information. | Works |
+diff --git a/tests/host/Makefile b/tests/host/Makefile
+index 31ed66d..3abe656 100644
+--- a/tests/host/Makefile
++++ b/tests/host/Makefile
+@@ -929,6 +929,11 @@ check-bubble-ui: uiFlowTestBubble uiFlowTestBubbleCompact
+ 	./uiFlowTestBubble --bubbles
+ 	./uiFlowTestBubbleCompact --bubbles
+ 
++# uiSim with the visual styles (Factory Classic, Classic Refined, Cards: the script token style:N picks one), for
++# screenshots at the DM-32UV's geometry: ./uiSimClassic --geom 240x320i10x5 --scale 2 --script "style:4" --out x.png
++uiSimClassic: uiSim.c $(UIDEPS) $(CORE)/ui/factory_hub_art.inc
++	$(CC) $(UIFLAGS) -DCONFIG_UI_KAWAII=1 -DCONFIG_FONT_AA=1 -DCONFIG_FONT_BIG=1 -DCONFIG_RSSI_GRAPH=1 -DCONFIG_M17=1 -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 -DCONFIG_HOTSPOT_M17=1 $(CLASSIC_DSTAR_FLAGS) -o $@ uiSim.c $(UIAPP) $(CLASSIC_DSTAR) $(if $(CLASSIC_DSTAR),$(CORE)/aprs/aprs_fmt.c,) -lz -lm
++
+ uiFlowTest: uiFlowTest.c $(UIDEPS)
+ 	$(CC) $(UIFLAGS) -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 -o $@ uiFlowTest.c $(UIAPP) -lz -lm
+ 
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index af429a7..debab01 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -4535,6 +4535,15 @@ static bool run_token(char *t, char *err, size_t len)
+ 		ui_svc_setting_set(UI_SET_GPS, strcmp(arg, "on") == 0);
+ 		return true;
+ 	}
++#if CONFIG_UI_KAWAII
++	if (strcmp(t, "style") == 0 && arg != NULL) {	// Settings > Display > Visual style: a UI_STYLE_* number
++		int v = atoi(arg);
++		ui_svc_setting_set(UI_SET_CLASSIC_STYLE, v);
++		ui_apply_setting(UI_SET_CLASSIC_STYLE, v);
++		advance(200);
++		return true;
++	}
++#endif
+ 	if (strcmp(t, "battery") == 0 && arg != NULL) {
+ 		view.battery_pct = (uint8_t)atoi(arg);
+ 		advance(1100);
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index ea7db03..639be13 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -3021,6 +3021,69 @@ static void factory_wiresx_checks(void)
+ #endif
+ }
+ 
++// Classic Refined and Cards: chosen from Settings > Display > Visual style, kept over a restart, and the Factory Classic
++// screens on their panels with nothing cut or overlapping: Home on DMR and FM, a call, PTT, the VFO, dual watch, the
++// hub's tiles and keys, a settings list
++static void panel_style_checks(void)
++{
++	static const char *const sizes[] = { "240x320", "240x320i10x5" };
++	static const struct { unsigned style; const char *name; } styles[] = {
++		{ UI_STYLE_REFINED, "Classic_Refined" }, { UI_STYLE_CARDS, "Cards" } };
++	static const struct { const char *what, *script; } screens[] = {
++		{ "Home DMR", "expect:shows=453.625 expect:shows=DMR" },
++		{ "Home FM", "down expect:shows=147.060 expect:shows=FM" },
++		{ "call", "rx:9991234,91,g expect:shows=Q1ABC" },
++		{ "PTT", "pttdown expect:shows=TX pttup wait:1500" },
++		{ "VFO", "ok 4 up ok expect:shows=VFO" },
++		{ "dual watch", "quick 7 ctx 3 5 ok wait:3000 tune:b rx:9991234,91,g wait:500 expect:shows=444.500" },
++		{ "hub", "ok expect:shows=Contacts expect:shows=Settings" },
++		{ "hub key", "ok 7 expect:shows=Sound" },
++		// Every digital mode idle (its access field) and receiving (its caller), as Factory Classic shows them
++		{ "P25", "dlmode:p25 expect:shows=NAC expect:shows=P25 p25rx:3101234,7 expect:shows=3101234" },
++		{ "NXDN", "dlmode:nxdn expect:shows=RAN expect:shows=NXDN nxdnrx:22,3100 expect:shows=3100" },
++		{ "YSF", "dlmode:ysf expect:shows=DG-ID ysfrx:K1ABC expect:shows=K1ABC" },
++		{ "M17", "dlmode:m17 expect:shows=CAN expect:shows=M17 m17rx:N0CALL,M17TEST,5 expect:shows=N0CALL" },
++#if CONFIG_DSTAR
++		{ "D-STAR", "dlmode:dstar expect:shows=D-STAR dstarmessage:HELLO expect:shows=N0CALL expect:shows=HELLO" },
++#endif
++	};
++	for (unsigned g = 0; g < sizeof sizes / sizeof sizes[0]; g++) {
++		for (unsigned k = 0; k < sizeof styles / sizeof styles[0]; k++) {
++			char err[240] = "", issues[1][160], script[256];
++			sim_reset(sim_geom_find(sizes[g]), SIM_MAP_K);
++			// OK steps the Visual style list one entry: press it until ours (the list's length depends on the build:
++			// with the Bubble styles or without)
++			snprintf(script, sizeof script, "ok 7 2 down down down down down down down down expect:shows=Visual_style");
++			if (sim_run(script, err, sizeof err))
++				for (unsigned n = 0; n < UI_STYLE_COUNT &&
++				     (unsigned)ui_svc_setting_get(UI_SET_CLASSIC_STYLE) != styles[k].style; n++)
++					sim_run("ok", err, sizeof err);
++			snprintf(script, sizeof script, "expect:shows=%s long:back wait:2000", styles[k].name);
++			if (!sim_run(script, err, sizeof err) || (unsigned)ui_svc_setting_get(UI_SET_CLASSIC_STYLE) != styles[k].style ||
++			    !sim_run("reboot battery:100 expect:shows=100%", err, sizeof err) ||
++			    (unsigned)ui_svc_setting_get(UI_SET_CLASSIC_STYLE) != styles[k].style) {
++				printf("FAIL %s selection/reboot [%s]: %s\n", styles[k].name, sizes[g], err);
++				fails++;
++				continue;
++			}
++			for (unsigned i = 0; i < sizeof screens / sizeof screens[0]; i++) {
++				sim_reset(sim_geom_find(sizes[g]), SIM_MAP_K);
++				ui_svc_setting_set(UI_SET_CLASSIC_STYLE, styles[k].style);
++				ui_apply_setting(UI_SET_CLASSIC_STYLE, styles[k].style);
++				if (!sim_run(screens[i].script, err, sizeof err)) {
++					printf("FAIL %s %s [%s]: %s\n", styles[k].name, screens[i].what, sizes[g], err);
++					fails++;
++				} else if (sim_layout_issues(issues, 1) != 0) {
++					printf("FAIL %s %s layout [%s]: %s\n", styles[k].name, screens[i].what, sizes[g], issues[0]);
++					fails++;
++				}
++			}
++			printf("# %s selection, reboot and %u screens passed [%s]\n", styles[k].name,
++			       (unsigned)(sizeof screens / sizeof screens[0]), sizes[g]);
++		}
++	}
++}
++
+ static void factory_dual_zone_checks(void)
+ {
+ #if CONFIG_DUAL_WATCH
+@@ -3199,7 +3262,8 @@ static void m17_metadata_checks(void)
+ #endif
+ 			const char *end = "expect:hides=N0CALL";
+ #if CONFIG_UI_KAWAII
+-            if (style == UI_STYLE_FACTORY || style == UI_STYLE_FACTORY_CENTERED) end = "expect:shows=Last_heard expect:shows=N0CALL";
++            if (style == UI_STYLE_FACTORY || style >= UI_STYLE_FACTORY_CENTERED)	// Factory Classic and its variants
++                end = "expect:shows=Last_heard expect:shows=N0CALL";
+ #endif
+             if (!sim_run("dlmode:m17 m17rx:N0CALL,M17TEST,5 expect:shows=N0CALL expect:shows=M17TEST expect:shows=CAN_5 m17rxend", err, sizeof err) ||
+                 !sim_run(end, err, sizeof err)) {
+@@ -3298,7 +3362,8 @@ static void scan_and_dv_checks(void)
+ // call's CAN and call signs, nothing of DMR's (Factory Classic changes only the strip's icons)
+ static void hotspot_m17_style_checks(void)
+ {
+-	static const unsigned styles[] = { UI_STYLE_PINK, UI_STYLE_RADIOFOUNDRY, UI_STYLE_CENTERED, UI_STYLE_FACTORY };
++	static const unsigned styles[] = { UI_STYLE_PINK, UI_STYLE_RADIOFOUNDRY, UI_STYLE_CENTERED, UI_STYLE_FACTORY,
++		UI_STYLE_REFINED, UI_STYLE_CARDS };
+ 	for (size_t i = 0; i < sizeof styles / sizeof styles[0]; i++) {
+ 		char err[256] = "";
+ 		sim_reset(sim_geom_find("240x320i10x5"), SIM_MAP_K);
+@@ -3630,6 +3695,7 @@ int main(int argc, char **argv)
+ 	factory_digital_checks();
+ 	factory_wiresx_checks();
+ 	factory_dual_zone_checks();
++	panel_style_checks();
+ #if CONFIG_HOTSPOT_M17
+ 	hotspot_m17_style_checks();
+ #endif
+@@ -3659,6 +3725,7 @@ int main(int argc, char **argv)
+ 	centered_home_checks();
+ 	factory_classic_checks();
+ 	factory_menu_icon_checks();
++	panel_style_checks();
+ #if CONFIG_HOTSPOT_M17
+ 	hotspot_m17_style_checks();
+ #endif
+diff --git a/tools/i18n.py b/tools/i18n.py
+index b10df1b..99efaaf 100755
+--- a/tools/i18n.py
++++ b/tools/i18n.py
+@@ -542,11 +542,20 @@ HEADER_ORDER = ["Project-Id-Version", "Language", "X-Language-Name", LATIN_NAME_
+         "Content-Type", "Content-Transfer-Encoding"]
+ 
+ 
++def other_notices(path):
++    """The catalog's copyright lines of others than the project: they stay when it is written again"""
++    if not os.path.exists(path):
++        return []
++    with open(path, encoding="utf-8", errors="replace") as f:
++        head = f.read(4000).split('msgid ""')[0]
++    return [x for x in head.splitlines() if re.match(r"# Copyright ", x) and "The RadioFoundry Authors" not in x]
++
++
+ def write_po(path, headers, entries, refs):
+     """entries: [(key, msgid, msgstr, fuzzy)] in source order; refs: {key: [files]}"""
+     code = headers.get("Language", "")
+     out = ["# SPDX-License-Identifier: MIT",
+-           "# Copyright (c) 2026 The RadioFoundry Authors",
++           "# Copyright (c) 2026 The RadioFoundry Authors"] + other_notices(path) + [
+            "#",
+            "# The radio's strings in %s (%s; docs/dev/translating.md). Kept in step with the source by"
+            % (headers.get("X-Language-Name", code), code),

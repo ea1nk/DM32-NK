@@ -1,0 +1,341 @@
+diff --git a/core/radio/radio.h b/core/radio/radio.h
+index 54d88da..7984381 100644
+--- a/core/radio/radio.h
++++ b/core/radio/radio.h
+@@ -569,2 +569,3 @@ typedef struct {
+ 		uint16_t pocsag_last;	// the same of POCSAG (radio_pocsag_get)
++		uint16_t vdl2_last;	// the same of VDL2's ACARS (radio_vdl2_get)
+ 		uint16_t data_ok, data_bad;	// blocks received and damaged since the session began
+@@ -770,7 +771,8 @@ enum {
+ 	CW_SEND_CQ, CW_SEND_CALL, CW_SEND_73, CW_SEND_TEXT, CW_RX_RF_START,
+-	CW_RX_ACARS, CW_RX_AIS, CW_RX_POCSAG
++	CW_RX_ACARS, CW_RX_AIS, CW_RX_POCSAG, CW_RX_VDL2
+ };
+ void radio_req_cw(uint8_t action, uint8_t wpm, uint16_t pitch_hz);
+-enum { RADIO_DATA_OFF, RADIO_DATA_ACARS, RADIO_DATA_AIS, RADIO_DATA_POCSAG };
++enum { RADIO_DATA_OFF, RADIO_DATA_ACARS, RADIO_DATA_AIS, RADIO_DATA_POCSAG, RADIO_DATA_VDL2 };
+ #define RADIO_DAPNET		439987500u	// amateur paging in Europe
++#define RADIO_VDL2		136975000u	// VDL Mode 2's common signalling channel
+ #define RADIO_AIS_1		161975000u	// the two channels of AIS
+@@ -795,2 +797,3 @@ bool radio_acars_get(uint16_t id, radio_acars_t *out);
+ bool radio_pocsag_get(uint16_t id, radio_acars_t *out);
++bool radio_vdl2_get(uint16_t id, radio_acars_t *out);
+ // Keep messages without text as well (link tests, acknowledgments). Off at start-up: they are only counted
+@@ -798,2 +801,3 @@ void radio_acars_keep_empty(bool keep);
+ void radio_pocsag_keep_empty(bool keep);
++void radio_vdl2_keep_empty(bool keep);
+ bool radio_req_cw_text(const char *text, uint8_t len, uint8_t wpm, uint16_t pitch_hz);
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index d693f0b..156e93e 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -11555,2 +11555,3 @@ static void monitor_tick(radio_sm_t *sm, uint32_t now_ms)
+ #include "radio/pocsag_rx.h"
++#include "radio/vdl2_rx.h"
+ #pragma GCC diagnostic pop
+@@ -11580,2 +11581,4 @@ static void data_rx_reset(radio_sm_t *sm)
+ 		pocsag_reset(sm->data_rx);
++	else if (sm->view.cw.data_mode == RADIO_DATA_VDL2)
++		vdl2_reset(sm->data_rx);
+ 	else
+@@ -11624,4 +11627,4 @@ static bool cw_tool_available(const radio_sm_t *sm)
+ 
+-// The messages kept, of ACARS and of POCSAG
+-enum { KEPT_ACARS, KEPT_POCSAG, KEPT_KINDS };
++// The messages kept, of ACARS, of POCSAG and of the ACARS VDL2 carries
++enum { KEPT_ACARS, KEPT_POCSAG, KEPT_VDL2, KEPT_KINDS };
+ static radio_acars_t text_kept[KEPT_KINDS][RADIO_ACARS_KEPT];
+@@ -11632,2 +11635,3 @@ void radio_acars_keep_empty(bool keep) { text_empty[KEPT_ACARS] = keep; }
+ void radio_pocsag_keep_empty(bool keep) { text_empty[KEPT_POCSAG] = keep; }
++void radio_vdl2_keep_empty(bool keep) { text_empty[KEPT_VDL2] = keep; }
+ 
+@@ -11636,3 +11640,4 @@ static void text_keep(radio_sm_t *sm, unsigned kind, const data_text_t *t, uint3
+ 	_Static_assert(sizeof t->s == RADIO_ACARS_TEXT, "message text");
+-	uint16_t *last = kind == KEPT_ACARS ? &sm->view.cw.acars_last : &sm->view.cw.pocsag_last;
++	uint16_t *last = kind == KEPT_ACARS ? &sm->view.cw.acars_last :
++			 kind == KEPT_POCSAG ? &sm->view.cw.pocsag_last : &sm->view.cw.vdl2_last;
+ 	changed(sm);
+@@ -11667,2 +11672,3 @@ bool radio_acars_get(uint16_t id, radio_acars_t *out) { return text_get(KEPT_ACA
+ bool radio_pocsag_get(uint16_t id, radio_acars_t *out) { return text_get(KEPT_POCSAG, id, out); }
++bool radio_vdl2_get(uint16_t id, radio_acars_t *out) { return text_get(KEPT_VDL2, id, out); }
+ 
+@@ -11788,2 +11794,22 @@ static void pocsag_feed(radio_sm_t *sm, pocsag_rx_t *r, const int16_t *pcm, unsi
+ 
++// VDL2: a frame with a right FCS read; its ACARS kept as ACARS's, the rest (link frames, other protocols) only counted
++static void vdl2_feed(radio_sm_t *sm, vdl2_rx_t *r, const int16_t *pcm, unsigned n, uint32_t now_ms)
++{
++	uint16_t good = r->good, bad = r->bad;
++	for (unsigned i = 0; i < n; i++) {
++		vdl2_frame_t f;
++		data_text_t t;
++		if (!vdl2_sample(r, pcm[i]) || !vdl2_read(r->frame, r->len, &f) || !vdl2_acars(&f, t.s))
++			continue;
++		t.len = (uint8_t)strlen(t.s);
++		t.sequence = 0;
++		text_keep(sm, KEPT_VDL2, &t, now_ms);
++	}
++	if (r->good == good && r->bad == bad)
++		return;
++	sm->view.cw.data_ok += (uint16_t)(r->good - good);
++	sm->view.cw.data_bad += (uint16_t)(r->bad - bad);
++	changed(sm);
++}
++
+ typedef union {		// one at a time
+@@ -11792,2 +11818,3 @@ typedef union {		// one at a time
+ 	pocsag_rx_t pocsag;
++	vdl2_rx_t vdl2;
+ } data_scratch_t;
+@@ -11956,3 +11983,3 @@ static void cw_tool_request(radio_sm_t *sm, uint32_t control, uint32_t now_ms)
+ 	unsigned mode = action == CW_RX_ACARS ? RADIO_DATA_ACARS : action == CW_RX_AIS ? RADIO_DATA_AIS :
+-			action == CW_RX_POCSAG ? RADIO_DATA_POCSAG : RADIO_DATA_OFF;
++			action == CW_RX_POCSAG ? RADIO_DATA_POCSAG : action == CW_RX_VDL2 ? RADIO_DATA_VDL2 : RADIO_DATA_OFF;
+ 	if (sm->data_rx && action != CW_CANCEL && action != CW_RX_STOP)
+@@ -11972,2 +11999,3 @@ static void cw_tool_request(radio_sm_t *sm, uint32_t control, uint32_t now_ms)
+ 	case CW_RX_POCSAG:
++	case CW_RX_VDL2:
+ 		if (cw_channel_ok(sm, mode) && !sm->view.cw.preview && !sm->cw_audio_guard) {
+@@ -12146,2 +12174,6 @@ static void cw_receive_audio(radio_sm_t *sm, uint32_t now_ms)
+ 		}
++		if (sm->data_rx && sm->view.cw.data_mode == RADIO_DATA_VDL2) {
++			vdl2_feed(sm, sm->data_rx, samples, n, now_ms);
++			continue;
++		}
+ 		if (sm->data_rx) {
+diff --git a/core/radio/radio_task.c b/core/radio/radio_task.c
+index ccb5030..2e542eb 100644
+--- a/core/radio/radio_task.c
++++ b/core/radio/radio_task.c
+@@ -816,3 +816,3 @@ void radio_req_cw(uint8_t action, uint8_t wpm, uint16_t pitch_hz)
+ {
+-	if (action != CW_PREVIEW_TEXT && action != CW_SEND_TEXT && action <= CW_RX_POCSAG)
++	if (action != CW_PREVIEW_TEXT && action != CW_SEND_TEXT && action <= CW_RX_VDL2)
+ 		post(RREQ_CW_TOOL, cw_control(action, wpm, pitch_hz), pdMS_TO_TICKS(50));
+diff --git a/core/ui/ui_find.c b/core/ui/ui_find.c
+index a22c7f1..74ba8af 100644
+--- a/core/ui/ui_find.c
++++ b/core/ui/ui_find.c
+@@ -49,2 +49,3 @@ static const struct {
+ 	{ TRX(POCSAG_TITLE, "POCSAG"), "pager paging dapnet messages", SCR_POCSAG },
++	{ TRX(VDL2_TITLE, "VDL2"), "vdl2 vdl mode 2 airband aircraft acars data", SCR_VDL2 },
+ 	{ TRN(MORSE_TOOL_TITLE, "Morse"), "cw telegraph practice", SCR_MORSE },
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index e7c4f3c..95b7b1b 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -9397,7 +9397,9 @@ static radio_acars_t acars_msg;		// the one being drawn, or open
+ static bool acars_page;			// it is a POCSAG page
++enum { KEPT_ACARS_UI, KEPT_POCSAG_UI, KEPT_VDL2_UI };	// which store acars_load reads
+ 
+-static bool acars_load(bool page, uint16_t id)
++static bool acars_load(uint8_t store, uint16_t id)
+ {
+-	acars_page = page;
+-	return page ? radio_pocsag_get(id, &acars_msg) : radio_acars_get(id, &acars_msg);
++	acars_page = store == KEPT_POCSAG_UI;
++	return store == KEPT_POCSAG_UI ? radio_pocsag_get(id, &acars_msg) :
++	       store == KEPT_VDL2_UI ? radio_vdl2_get(id, &acars_msg) : radio_acars_get(id, &acars_msg);
+ }
+@@ -9488,3 +9490,3 @@ static void acars_item(uint16_t i, ui_item_t *it)
+ {
+-	if (!acars_load(false, (uint16_t)(ui_view()->cw.acars_last - i)))
++	if (!acars_load(KEPT_ACARS_UI, (uint16_t)(ui_view()->cw.acars_last - i)))
+ 		return;
+@@ -9501,3 +9503,3 @@ static void acars_select(uint16_t i, bool hold)
+ 	uint16_t id = (uint16_t)(ui_view()->cw.acars_last - i);
+-	if (acars_load(false, id))
++	if (acars_load(KEPT_ACARS_UI, id))
+ 		ui_push(SCR_ACARS_MSG, id);
+@@ -9571,3 +9573,4 @@ static uint16_t acars_msg_count(void)
+ 	if (acars_msg.id != ui_frame()->arg)	// stays open when newer ones have taken its place
+-		acars_load(ui_frame()->scr == SCR_POCSAG_MSG, ui_frame()->arg);
++		acars_load(ui_frame()->scr == SCR_POCSAG_MSG ? KEPT_POCSAG_UI : ui_frame()->scr == SCR_VDL2_MSG ?
++			   KEPT_VDL2_UI : KEPT_ACARS_UI, ui_frame()->arg);
+ 	char line[sizeof ((ui_item_t *)0)->label];
+@@ -9848,3 +9851,3 @@ static void pocsag_item(uint16_t i, ui_item_t *it)
+ {
+-	if (!acars_load(true, (uint16_t)(ui_view()->cw.pocsag_last - i)))
++	if (!acars_load(KEPT_POCSAG_UI, (uint16_t)(ui_view()->cw.pocsag_last - i)))
+ 		return;
+@@ -9863,3 +9866,3 @@ static void pocsag_select(uint16_t i, bool hold)
+ 	uint16_t id = (uint16_t)(ui_view()->cw.pocsag_last - i);
+-	if (acars_load(true, id))
++	if (acars_load(KEPT_POCSAG_UI, id))
+ 		ui_push(SCR_POCSAG_MSG, id);
+@@ -9914,2 +9917,71 @@ static const ui_scr_def_t pocsag_msg_screen = {
+ 
++// --- VDL2 (VDL Mode 2 on the airband, its ACARS): on while the screen is open ---
++// The ACARS messages VDL2 carries, kept, listed and opened as ACARS's. 1-4 tune the channels used in Europe, 0 keeps or
++// drops the messages without text
++static uint16_t vdl2_count(void)
++{
++	uint16_t n = ui_view()->cw.vdl2_last;
++	return n < RADIO_ACARS_KEPT ? n : RADIO_ACARS_KEPT;
++}
++
++static const char *vdl2_body(void) { return data_body(TR(POCSAG_DENIED, "Press 1, stop scan")); }
++
++static void vdl2_item(uint16_t i, ui_item_t *it)
++{
++	if (!acars_load(KEPT_VDL2_UI, (uint16_t)(ui_view()->cw.vdl2_last - i)))
++		return;
++	acars_name(it->label, sizeof it->label);
++	sbuf_t b;
++	sb_init(&b, it->value, sizeof it->value);
++	acars_label(&b);
++	sb_age(&b, ui_st.now_ms - acars_msg.ms);
++}
++
++static void vdl2_select(uint16_t i, bool hold)
++{
++	(void)hold;
++	uint16_t id = (uint16_t)(ui_view()->cw.vdl2_last - i);
++	if (acars_load(KEPT_VDL2_UI, id))
++		ui_push(SCR_VDL2_MSG, id);
++}
++
++static void vdl2_enter(void) { radio_req_cw(CW_RX_VDL2, 0, 0); }
++
++static bool vdl2_key(const input_event_t *ev)
++{
++	static const uint32_t hz[] = { RADIO_VDL2, 136725000u, 136775000u, 136875000u };
++	static bool empty;
++	if (ev->gesture != GESTURE_PRESS)
++		return false;
++	if (ev->action == ACT_SELECT && !ui_view()->cw.data_mode) {	// refused, or the channel changed: try again
++		vdl2_enter();
++		return true;
++	}
++	if (ev->action == ACT_DIGIT_0) {
++		empty = !empty;
++		radio_vdl2_keep_empty(empty);
++		ui_toast(empty ? TR(ACARS_EMPTY_ON, "Messages without text: on") :
++			TR(ACARS_EMPTY_OFF, "Messages without text: off"));
++		return true;
++	}
++	if (ev->action > ACT_DIGIT_0 && ev->action <= ACT_DIGIT_0 + sizeof hz / sizeof hz[0]) {
++		data_tune(hz[ev->action - ACT_DIGIT_0 - 1], CW_RX_VDL2);
++		return true;
++	}
++	return false;
++}
++
++static const ui_scr_def_t vdl2_screen = {
++	.name = "vdl2", .flags = SF_LIST, .prefix = TRX(VDL2_TITLE, "VDL2"),
++	.hint = TRN(ACARS_HINT, "1-4 Freq  0 Empty"), .empty = TRN(ACARS_NONE, "No message yet"),
++	.body = vdl2_body, .count = vdl2_count, .item = vdl2_item, .select = vdl2_select, .key = vdl2_key,
++	.enter = vdl2_enter, .leave = acars_leave,
++};
++
++static const ui_scr_def_t vdl2_msg_screen = {
++	.name = "vdl2-msg", .flags = SF_LIST, .hint = TRN(HINT_BACK, "Back"),
++	.empty = TRN(ACARS_NO_TEXT, "No text"), .title = acars_msg_title, .body = acars_msg_body,
++	.count = acars_msg_count, .item = acars_msg_item,
++};
++
+ static const ui_scr_def_t morse_screen = {
+@@ -9925,5 +9997,5 @@ static uint16_t signal_tools_count(void)
+ #if CONFIG_MONITOR_SCAN && CONFIG_CW
+-	return 5;
++	return 6;
+ #elif CONFIG_CW
+-	return 4;
++	return 5;
+ #else
+@@ -9943,3 +10015,3 @@ static void signal_tools_item(uint16_t i, ui_item_t *it)
+ 	i = (uint16_t)(signal_tools_count() - i);
+-	str_copy(it->label, sizeof it->label, i == 1 ? "POCSAG" : i == 2 ? "AIS" : i == 3 ? "ACARS" :
++	str_copy(it->label, sizeof it->label, i == 1 ? "POCSAG" : i == 2 ? "AIS" : i == 3 ? "VDL2" : i == 4 ? "ACARS" :
+ 		TR(MORSE_TOOL_TITLE, "Morse"));
+@@ -9959,3 +10031,3 @@ static void signal_tools_select(uint16_t i, bool hold)
+ 	i = (uint16_t)(signal_tools_count() - i);
+-	ui_push(i == 1 ? SCR_POCSAG : i == 2 ? SCR_AIS : i == 3 ? SCR_ACARS : SCR_MORSE, 0);
++	ui_push(i == 1 ? SCR_POCSAG : i == 2 ? SCR_AIS : i == 3 ? SCR_VDL2 : i == 4 ? SCR_ACARS : SCR_MORSE, 0);
+ #endif
+@@ -12569,2 +12641,4 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
+ 	[SCR_POCSAG_MSG] = &pocsag_msg_screen,
++	[SCR_VDL2] = &vdl2_screen,
++	[SCR_VDL2_MSG] = &vdl2_msg_screen,
+ #endif
+diff --git a/core/ui/ui_nav.h b/core/ui/ui_nav.h
+index c078132..b618c13 100644
+--- a/core/ui/ui_nav.h
++++ b/core/ui/ui_nav.h
+@@ -70,3 +70,3 @@ typedef enum {
+ 	SCR_MORSE,
+-	SCR_ACARS, SCR_ACARS_MSG, SCR_AIS, SCR_AIS_SHIP, SCR_POCSAG, SCR_POCSAG_MSG,
++	SCR_ACARS, SCR_ACARS_MSG, SCR_AIS, SCR_AIS_SHIP, SCR_POCSAG, SCR_POCSAG_MSG, SCR_VDL2, SCR_VDL2_MSG,
+ #endif
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index 95bde04..446ab80 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -1976,2 +1976,10 @@ bool radio_pocsag_get(uint16_t id, radio_acars_t *out)
+ void radio_pocsag_keep_empty(bool keep) { pocsag_empty = keep; }
++static radio_acars_t vdl2_kept[RADIO_ACARS_KEPT];
++static bool vdl2_empty;
++bool radio_vdl2_get(uint16_t id, radio_acars_t *out)
++{
++	*out = vdl2_kept[id % RADIO_ACARS_KEPT];
++	return id != 0 && out->id == id;
++}
++void radio_vdl2_keep_empty(bool keep) { vdl2_empty = keep; }
+ static ais_station_t ais_kept[RADIO_AIS_KEPT];	// the last one heard first
+@@ -2026,2 +2034,3 @@ void radio_req_cw(uint8_t command, uint8_t wpm, uint16_t pitch)
+ 	case CW_RX_POCSAG:
++	case CW_RX_VDL2:
+ 		view.cw.refused = (view.am || radio_am_channel(&view.ch)) != (command == CW_RX_ACARS) || view.scan ||
+@@ -2030,3 +2039,3 @@ void radio_req_cw(uint8_t command, uint8_t wpm, uint16_t pitch)
+ 		view.cw.data_mode = !view.cw.active ? RADIO_DATA_OFF : command == CW_RX_ACARS ? RADIO_DATA_ACARS :
+-			command == CW_RX_AIS ? RADIO_DATA_AIS : RADIO_DATA_POCSAG;
++			command == CW_RX_AIS ? RADIO_DATA_AIS : command == CW_RX_POCSAG ? RADIO_DATA_POCSAG : RADIO_DATA_VDL2;
+ 		view.cw.data_ok = view.cw.data_bad = 0;
+@@ -4023,10 +4032,11 @@ static bool run_token(char *t, char *err, size_t len)
+ 	}
+-	if ((strcmp(t, "acars") == 0 || strcmp(t, "page") == 0) && arg != NULL) {	// a message received, _ for a space
+-		bool page = t[0] == 'p';
+-		if (view.cw.data_mode != (page ? RADIO_DATA_POCSAG : RADIO_DATA_ACARS))
++	if ((strcmp(t, "acars") == 0 || strcmp(t, "page") == 0 || strcmp(t, "vdl2") == 0) && arg != NULL) {
++		// a message received, _ for a space
++		bool page = t[0] == 'p', vdl2 = t[0] == 'v';
++		if (view.cw.data_mode != (page ? RADIO_DATA_POCSAG : vdl2 ? RADIO_DATA_VDL2 : RADIO_DATA_ACARS))
+ 			return false;
+ 		view.cw.data_ok++;
+-		if (strlen(arg) > RADIO_ACARS_BODY || (page ? pocsag_empty : acars_empty)) {
+-			uint16_t *last = page ? &view.cw.pocsag_last : &view.cw.acars_last;
+-			radio_acars_t *m = &(page ? pocsag_kept : acars_kept)[++*last % RADIO_ACARS_KEPT];
++		if (strlen(arg) > RADIO_ACARS_BODY || (page ? pocsag_empty : vdl2 ? vdl2_empty : acars_empty)) {
++			uint16_t *last = page ? &view.cw.pocsag_last : vdl2 ? &view.cw.vdl2_last : &view.cw.acars_last;
++			radio_acars_t *m = &(page ? pocsag_kept : vdl2 ? vdl2_kept : acars_kept)[++*last % RADIO_ACARS_KEPT];
+ 			memset(m, 0, sizeof *m);
+diff --git a/tests/host/uiSignalToolsTest.c b/tests/host/uiSignalToolsTest.c
+index 5262306..723abb1 100644
+--- a/tests/host/uiSignalToolsTest.c
++++ b/tests/host/uiSignalToolsTest.c
+@@ -444,2 +444,22 @@ static void pocsag_test(const sim_geom_t *screen)
+ 
++// VDL2: the ACARS it carries, kept and opened as ACARS's; 1 tunes its common channel, in FM
++static void vdl2_test(const sim_geom_t *screen)
++{
++	const ui_scr_def_t *list = ui_scr[SCR_VDL2], *msg = ui_scr[SCR_VDL2_MSG];
++	ui_item_t item = {0};
++	sim_reset(screen, SIM_MAP_K);
++	uint16_t before = sim_view()->cw.vdl2_last;
++	ui_push(SCR_VDL2, 0);
++	CHECK(!sim_view()->cw.data_mode && strcmp(list->body(), "Press 1, stop scan") == 0);
++	CHECK(run("1") && sim_view()->ch.rx_hz == RADIO_VDL2 && sim_view()->cw.data_mode == RADIO_DATA_VDL2);
++	CHECK(run("vdl2:.EC-MLD_H1_POS_N4252.8W00826.1"));
++	CHECK(sim_view()->cw.vdl2_last == before + 1u && list->count() >= 1);
++	list->item(0, &item);
++	CHECK(strcmp(item.label, "EC-MLD") == 0 && strncmp(item.value, "H1 ", 3) == 0);
++	CHECK(run("ok expect:screen=vdl2-msg") && strcmp(msg->title(), "EC-MLD") == 0 && msg->count() >= 1);
++	msg->item(0, &item);
++	CHECK(strncmp(item.label, "POS N4252", 9) == 0);
++	CHECK(run("back expect:screen=vdl2 back") && !sim_view()->cw.data_mode && sim_rec.tx_count == 0);
++}
++
+ #if CONFIG_DTMF_MEMORY
+@@ -580,2 +600,3 @@ int main(void)
+ #endif
++	vdl2_test(screen);
+ 	signal_tools_access_test(screen);

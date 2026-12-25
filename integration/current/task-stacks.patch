@@ -1,0 +1,16 @@
+diff --git a/boards/dm32/freertos_board.h b/boards/dm32/freertos_board.h
+index 30ab0d6..e36da64 100644
+--- a/boards/dm32/freertos_board.h
++++ b/boards/dm32/freertos_board.h
+@@ -14,7 +14,10 @@
+ #if CONFIG_P25 && CONFIG_NXDN && CONFIG_YSF
+ // Keep the full YSF image's LTO startup path inside the static stack margin.
+ #define START_TASK_STACK        704
+-#define configTOTAL_HEAP_SIZE   (32 * 1024 + 512 + 4 * (START_TASK_STACK - 640))
++// Fork: the modem task gets 16 words more (make stack-check): its patches deepen the P25 receive path by a few bytes;
++// the heap grows by the same 64 bytes
++#define DMR_TASK_STACK          528
++#define configTOTAL_HEAP_SIZE   (32 * 1024 + 512 + 4 * (START_TASK_STACK - 640) + 4 * (DMR_TASK_STACK - 512))
+ #else
+ // Smaller digital-mode sets can use larger task frames after LTO.
+ // Add space for those stacks while keeping the same heap headroom.

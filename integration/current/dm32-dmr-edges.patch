@@ -1,0 +1,71 @@
+diff --git a/boards/dm32/af_bias.h b/boards/dm32/af_bias.h
+new file mode 100644
+index 0000000..b080457
+--- /dev/null
++++ b/boards/dm32/af_bias.h
+@@ -0,0 +1,25 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 The RadioFoundry Authors
++// DAC C, the bias of the modem's AF ADC (its N input), by mode, RF section and band (radio_dm32.c rx_tune).
++// Table-free, so a host test can check it. Measurements: hardware-dm32.md 8.10 (RadioFoundry PR #2127)
++#ifndef DM32_AF_BIAS_H
++#define DM32_AF_BIAS_H
++
++#include <stdbool.h>
++#include <stdint.h>
++
++#define DM32_DAC_C_INIT		0x06E2u	// at start-up and in FM
++
++// DMR on UHF, the classic RF section: an on-channel carrier's AF level with the no-carrier level, so a burst followed by
++// no carrier keeps its last symbols. VHF keeps the start-up level: with this one its best carrier offset moved to -1 kHz
++// and weak calls lost more frames. A board that shares this file without a measurement of its own sets its start-up level
++#ifndef BOARD_DMR_DAC_C
++#define BOARD_DMR_DAC_C		0x0728u
++#endif
++
++static inline uint16_t dm32_dac_c(bool dmr, bool rf_b, bool uhf)
++{
++	return dmr && !rf_b && uhf ? (uint16_t)BOARD_DMR_DAC_C : (uint16_t)DM32_DAC_C_INIT;
++}
++
++#endif
+diff --git a/boards/dm32/radio_dm32.c b/boards/dm32/radio_dm32.c
+index 92cb559..a7c6669 100644
+--- a/boards/dm32/radio_dm32.c
++++ b/boards/dm32/radio_dm32.c
+@@ -11,2 +11,3 @@
+ #include "pins.h"
++#include "af_bias.h"
+ #include "platform.h"
+@@ -24,3 +25,2 @@
+ 
+-#define DAC_C_INIT		0x06E2u
+ 
+@@ -542,3 +542,3 @@ static void init(void)
+ 	modem.tx_pre_on = TX_PRE_ON;
+-	hrc_modem_analog_init(DAC_C_INIT);
++	hrc_modem_analog_init(DM32_DAC_C_INIT);
+ 	pa_off();
+@@ -603,2 +603,3 @@ static void set_mode(radio_mode_t m)
+ 		fd6818_set_mode(&fd, FD6818_MODE_FM);
++		DAC_DATA_C = dm32_dac_c(false, rf_b, false);
+ 		hrc7000_fm_idle(&modem);
+@@ -629,2 +630,3 @@ static bool rx_tune(uint32_t hz, radio_bw_t bw, const subtone_t *tone, bool am,
+ 	} else if (mode == RADIO_MODE_DMR) {
++		DAC_DATA_C = dm32_dac_c(true, rf_b, hz >= UHF_FROM_HZ);
+ 		fd6818_set_freq(&fd, synth_hz(hz));
+diff --git a/drivers/rf/fd6818/fd6818.c b/drivers/rf/fd6818/fd6818.c
+index 118083c..f4f13af 100644
+--- a/drivers/rf/fd6818/fd6818.c
++++ b/drivers/rf/fd6818/fd6818.c
+@@ -43,5 +43,9 @@ static const regval_t fm_table[] = {
+ 
++// 0x7E in DMR, bits 5:3 the TX DC filter at 120 Hz (100): at 15 Hz (111) every burst's key-up step was still settling
++// 4-7 ms in and flipped bits of its first voice frame; bypassed (000) the modem's DC went on air (RadioFoundry PR #2127)
++#define DMR_7E		0xB027u
++
+ static const regval_t dmr_table[] = {
+ 	{ 0x47, 0x0000 }, { 0x30, 0x0000 }, { 0x30, 0x0000 }, { 0x13, 0x037E }, { 0x47, 0x0140 }, { 0x48, 0xBBBF },
+-	{ 0x7E, 0xB03F }, { 0x2B, 0x0700 }, { 0x43, 0x4048 }, { 0x78, 0x6968 }, { 0x30, 0x0000 }, { 0x32, 0x0244 },
++	{ 0x7E, DMR_7E }, { 0x2B, 0x0700 }, { 0x43, 0x4048 }, { 0x78, 0x6968 }, { 0x30, 0x0000 }, { 0x32, 0x0244 },
+ 	{ 0x37, 0x1F1F }, { 0x30, 0x0000 }, { 0x30, 0xBFF1 }, { 0x47, 0x0140 }, { 0x3F, 0x0000 }, { 0x47, 0x0140 },

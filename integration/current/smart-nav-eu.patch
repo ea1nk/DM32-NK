@@ -1,0 +1,957 @@
+diff --git a/config/features.mk b/config/features.mk
+index 817f3545..e0c1066c 100644
+--- a/config/features.mk
++++ b/config/features.mk
+@@ -385,7 +385,9 @@ CONFIG_GPS_UTM ?= $(CONFIG_GPS_SKY)
+ 
+ 
+ CONFIG_RTC ?= n
+-FEATURES := RTC USB_SERIAL_REQUEST FM SUBTONE TONE_SCAN DMR DMR_CRC_DIAG DMR_PRIVACY DMR_TALKER_ALIAS DMR_GPS DMR_SMS DMR_TMS DMR_ARS DMR_LRRP DMR_SIGNALING DMR_EMERGENCY DMR_ROAMING DMR_TRUNK DMR_TRUNK_TX DMR_TRUNK_SUPL DMR_TRUNK_GW VOICE_CAPTURE DMR_REPLAY DMR_IP_GATEWAY ZONE_SHARE DMR_UDP_COMPRESS NET_TCP NET_KISS NET_HTTP NET_HTTP_GZIP NET_WEBCTL NET_RIGCTL NET_APRSIS NET_USRP MDNS TFTP TFTP_IDDB IDDB_COMPACT DMR_CONTROL_STATION SNMP SFR SFR_DUALPATH_RX SFR_CWID TASK_STACKS \
++# Smart Navigation: a compass page to an APRS station, a Group Monitor member, a ship, or a Backtrack point (needs GPS_SKY, APRS_RX)
++CONFIG_SMART_NAV ?= n
++FEATURES := RTC SMART_NAV USB_SERIAL_REQUEST FM SUBTONE TONE_SCAN DMR DMR_CRC_DIAG DMR_PRIVACY DMR_TALKER_ALIAS DMR_GPS DMR_SMS DMR_TMS DMR_ARS DMR_LRRP DMR_SIGNALING DMR_EMERGENCY DMR_ROAMING DMR_TRUNK DMR_TRUNK_TX DMR_TRUNK_SUPL DMR_TRUNK_GW VOICE_CAPTURE DMR_REPLAY DMR_IP_GATEWAY ZONE_SHARE DMR_UDP_COMPRESS NET_TCP NET_KISS NET_HTTP NET_HTTP_GZIP NET_WEBCTL NET_RIGCTL NET_APRSIS NET_USRP MDNS TFTP TFTP_IDDB IDDB_COMPACT DMR_CONTROL_STATION SNMP SFR SFR_DUALPATH_RX SFR_CWID TASK_STACKS \
+ 	USB HOSTLINK USB_NETWORK NET_PPP HOTSPOT HOTSPOT_SPLIT DEBUGLINK CPS_OPENFW CPS_FAST VFO VFO_FM VFO_DMR DIAG BACKLIGHT_TEST FONT_XL FONT_AA FONT_BIG LANG_ES LANG_IT LANG_FR LANG_ZH LANG_DEFAULT_ES LANG_DEFAULT_IT LANG_DEFAULT_FR LANG_DEFAULT_ZH UI_COLOR UI_SETTINGS STARTUP_PIN SCAN DUAL_WATCH BEEP DIGITAL_RX_TRIM FM_TX_TONES DTMF \
+ 	RX_EXT RX_EXT_ON AIR_AES VOX REF_TRIM BATTERY_SAVE VIBRATE GPS AUDIO_PROBE STUB_ENTRY NAND_STORAGE CRASH_LOG CRASH_SCREEN CRASH_REPORT WATCHDOG FAULT_TRACE AM_RX BCAST_FM SPLASH_IMAGE APRS APRS_AFSK APRS_DMR APRS_RX APRS_IGATE GPS_SKY GPS_UTM KEY_ASSIGN CHANNEL_LIST CHANNEL_EDIT ZONE_EDIT CONTACT_EDIT VOLUME_BAR P25 P25_TRUNK P25_DES NXDN NXDN_SCRAMBLER DPMR_TX YSF M17 DSTAR TETRA AIR_RAW UI_KAWAII MDC1200
+ 
+diff --git a/core/codeplug/codeplug_kv.h b/core/codeplug/codeplug_kv.h
+index 59e43a8b..194558fc 100644
+--- a/core/codeplug/codeplug_kv.h
++++ b/core/codeplug/codeplug_kv.h
+@@ -44,6 +44,7 @@
+ #define CODEPLUG_KEY_DSTAR_SUFFIX 0x000Bu	// up to four printable MYCALL suffix bytes
+ #define CODEPLUG_KEY_DSTAR_MSGS 0x000Cu	// D-STAR TX message memories: version 1, the active one, 5 x 20 bytes (ui_svc.h)
+ #define CODEPLUG_KEY_DSTAR_OPTS 0x000Du	// u8: D-STAR options, DSTAR_OPT_* (radio_dstar.h)
++#define CODEPLUG_KEY_BACKTRACK 0x000Eu	// Smart Navigation's three points: 3 latitudes then 3 longitudes, int32 little-endian (ui_backtrack_t)
+ #define CODEPLUG_KEY_ZONE_PRIORITY 0x1E00u	// little-endian channel number, keyed by physical zone slot
+ #define CODEPLUG_KEY_ZONE_TAG	0x1D00u		// reserved: per-zone mode records, 0x1D00 + zone (0x1D00-0x1DFF)
+ 
+diff --git a/core/config.h b/core/config.h
+index 5bdd2267..61c04346 100644
+--- a/core/config.h
++++ b/core/config.h
+@@ -13,6 +13,9 @@
+ #ifndef CONFIG_RTC
+ #define CONFIG_RTC 0
+ #endif
++#ifndef CONFIG_SMART_NAV
++#define CONFIG_SMART_NAV 0
++#endif
+ #ifndef CONFIG_FM
+ #define CONFIG_FM			1
+ #endif
+@@ -662,6 +665,9 @@
+ #if CONFIG_GPS_UTM && !CONFIG_GPS_SKY
+ #error "CONFIG_GPS_UTM needs CONFIG_GPS_SKY"
+ #endif
++#if CONFIG_SMART_NAV && !(CONFIG_GPS_SKY && CONFIG_APRS_RX)
++#error "CONFIG_SMART_NAV needs CONFIG_GPS_SKY and CONFIG_APRS_RX"
++#endif
+ #if CONFIG_P25_TRUNK && !CONFIG_P25
+ #error "CONFIG_P25_TRUNK needs CONFIG_P25"
+ #endif
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index d9442c01..c847ff53 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -1078,7 +1078,7 @@ msgctxt "APRS_SYMBOL_WEATHER"
+ msgid "Weather station"
+ msgstr "Estación meteo"
+ 
+-#: core/ui/ui_aprs.c core/ui/ui_menus.c
++#: core/ui/ui_aprs.c core/ui/ui_gps.c core/ui/ui_menus.c
+ msgctxt "TOAST_BUSY_SAVING"
+ msgid "Busy saving: try again"
+ msgstr "Todavía guardando: reintenta"
+@@ -1323,7 +1323,7 @@ msgctxt "APRS_DIAG_LAST_FRAME"
+ msgid "Last AX.25 frame"
+ msgstr ""
+ 
+-#: core/ui/ui_aprs.c core/ui/ui_menus.c core/ui/ui_screens.c
++#: core/ui/ui_aprs.c core/ui/ui_gps.c core/ui/ui_menus.c core/ui/ui_screens.c
+ msgctxt "HINT_BACK"
+ msgid "Back"
+ msgstr "Atrás"
+@@ -2038,6 +2038,56 @@ msgctxt "GPS_RTC_UNVERIFIED"
+ msgid "Unverified"
+ msgstr "Sin verificar"
+ 
++#: core/ui/ui_gps.c
++msgctxt "NAV_TITLE"
++msgid "Compass"
++msgstr "Brújula"
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_HEADING_UP"
++msgid "Heading up"
++msgstr "Rumbo arriba"
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_NORTH_UP"
++msgid "North up"
++msgstr "Norte arriba"
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_NO_TARGET_POS"
++msgid "No position for it yet"
++msgstr "Aún sin su posición"
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_NO_OWN_POS"
++msgid "No position of ours yet"
++msgstr "Aún sin posición propia"
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_POINT_EMPTY"
++msgid "Empty"
++msgstr "Vacío"
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_POINT_SAVED"
++msgid "Saved"
++msgstr "Guardado"
++
++#: core/ui/ui_gps.c core/ui/ui_menus.c
++msgctxt "NO_CURRENT_GPS_FIX"
++msgid "No current GPS fix"
++msgstr "Sin posición GPS actual"
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_BACKTRACK"
++msgid "Backtrack"
++msgstr "Regreso"
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_HINT_BACKTRACK"
++msgid "OK go  Hold OK save"
++msgstr "OK ir  Mant OK guarda"
++
+ #: core/ui/ui_gps.c
+ msgctxt "GPS_WHY_NO_GPS_OR_OFF"
+ msgid "No GPS, or it is off"
+@@ -2048,6 +2098,11 @@ msgctxt "GPS_FIX_SETTINGS_LOCATION"
+ msgid "Settings > Location"
+ msgstr "Ajustes > Ubicación"
+ 
++#: core/ui/ui_gps.c
++msgctxt "GPS_HINT_NAV"
++msgid "Up Down page  OK Backtrack"
++msgstr "Arr/Ab página  OK Regreso"
++
+ #: core/ui/ui_gps.c core/ui/ui_tetra.c
+ msgctxt "GPS_HINT"
+ msgid "Up Down page  Back"
+@@ -6228,11 +6283,6 @@ msgctxt "GPS_POSITION_SAVED"
+ msgid "GPS position saved"
+ msgstr "Posición GPS guardada"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "NO_CURRENT_GPS_FIX"
+-msgid "No current GPS fix"
+-msgstr "Sin posición GPS actual"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_TOAST_SAVED_AS_YOU_CHANGE"
+ msgid "Settings are saved as you change them"
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index 9491daab..4eab25a1 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -1078,7 +1078,7 @@ msgctxt "APRS_SYMBOL_WEATHER"
+ msgid "Weather station"
+ msgstr "Station météo"
+ 
+-#: core/ui/ui_aprs.c core/ui/ui_menus.c
++#: core/ui/ui_aprs.c core/ui/ui_gps.c core/ui/ui_menus.c
+ msgctxt "TOAST_BUSY_SAVING"
+ msgid "Busy saving: try again"
+ msgstr "Sauvegarde en cours"
+@@ -1323,7 +1323,7 @@ msgctxt "APRS_DIAG_LAST_FRAME"
+ msgid "Last AX.25 frame"
+ msgstr ""
+ 
+-#: core/ui/ui_aprs.c core/ui/ui_menus.c core/ui/ui_screens.c
++#: core/ui/ui_aprs.c core/ui/ui_gps.c core/ui/ui_menus.c core/ui/ui_screens.c
+ msgctxt "HINT_BACK"
+ msgid "Back"
+ msgstr "Retour"
+@@ -2038,6 +2038,56 @@ msgctxt "GPS_RTC_UNVERIFIED"
+ msgid "Unverified"
+ msgstr ""
+ 
++#: core/ui/ui_gps.c
++msgctxt "NAV_TITLE"
++msgid "Compass"
++msgstr ""
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_HEADING_UP"
++msgid "Heading up"
++msgstr ""
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_NORTH_UP"
++msgid "North up"
++msgstr ""
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_NO_TARGET_POS"
++msgid "No position for it yet"
++msgstr ""
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_NO_OWN_POS"
++msgid "No position of ours yet"
++msgstr ""
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_POINT_EMPTY"
++msgid "Empty"
++msgstr ""
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_POINT_SAVED"
++msgid "Saved"
++msgstr ""
++
++#: core/ui/ui_gps.c core/ui/ui_menus.c
++msgctxt "NO_CURRENT_GPS_FIX"
++msgid "No current GPS fix"
++msgstr "Pas de position GPS actuelle"
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_BACKTRACK"
++msgid "Backtrack"
++msgstr ""
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_HINT_BACKTRACK"
++msgid "OK go  Hold OK save"
++msgstr ""
++
+ #: core/ui/ui_gps.c
+ msgctxt "GPS_WHY_NO_GPS_OR_OFF"
+ msgid "No GPS, or it is off"
+@@ -2048,6 +2098,11 @@ msgctxt "GPS_FIX_SETTINGS_LOCATION"
+ msgid "Settings > Location"
+ msgstr "Param. > Position"
+ 
++#: core/ui/ui_gps.c
++msgctxt "GPS_HINT_NAV"
++msgid "Up Down page  OK Backtrack"
++msgstr ""
++
+ #: core/ui/ui_gps.c core/ui/ui_tetra.c
+ msgctxt "GPS_HINT"
+ msgid "Up Down page  Back"
+@@ -6228,11 +6283,6 @@ msgctxt "GPS_POSITION_SAVED"
+ msgid "GPS position saved"
+ msgstr "Position GPS enregistrée"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "NO_CURRENT_GPS_FIX"
+-msgid "No current GPS fix"
+-msgstr "Pas de position GPS actuelle"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_TOAST_SAVED_AS_YOU_CHANGE"
+ msgid "Settings are saved as you change them"
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index 7a76f4f6..4ecc4c0a 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -1078,7 +1078,7 @@ msgctxt "APRS_SYMBOL_WEATHER"
+ msgid "Weather station"
+ msgstr "Stazione meteo"
+ 
+-#: core/ui/ui_aprs.c core/ui/ui_menus.c
++#: core/ui/ui_aprs.c core/ui/ui_gps.c core/ui/ui_menus.c
+ msgctxt "TOAST_BUSY_SAVING"
+ msgid "Busy saving: try again"
+ msgstr "Salvataggio in corso: riprova"
+@@ -1323,7 +1323,7 @@ msgctxt "APRS_DIAG_LAST_FRAME"
+ msgid "Last AX.25 frame"
+ msgstr ""
+ 
+-#: core/ui/ui_aprs.c core/ui/ui_menus.c core/ui/ui_screens.c
++#: core/ui/ui_aprs.c core/ui/ui_gps.c core/ui/ui_menus.c core/ui/ui_screens.c
+ msgctxt "HINT_BACK"
+ msgid "Back"
+ msgstr "Indietro"
+@@ -2038,6 +2038,56 @@ msgctxt "GPS_RTC_UNVERIFIED"
+ msgid "Unverified"
+ msgstr ""
+ 
++#: core/ui/ui_gps.c
++msgctxt "NAV_TITLE"
++msgid "Compass"
++msgstr ""
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_HEADING_UP"
++msgid "Heading up"
++msgstr ""
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_NORTH_UP"
++msgid "North up"
++msgstr ""
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_NO_TARGET_POS"
++msgid "No position for it yet"
++msgstr ""
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_NO_OWN_POS"
++msgid "No position of ours yet"
++msgstr ""
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_POINT_EMPTY"
++msgid "Empty"
++msgstr ""
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_POINT_SAVED"
++msgid "Saved"
++msgstr ""
++
++#: core/ui/ui_gps.c core/ui/ui_menus.c
++msgctxt "NO_CURRENT_GPS_FIX"
++msgid "No current GPS fix"
++msgstr "Nessun fix GPS attuale"
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_BACKTRACK"
++msgid "Backtrack"
++msgstr ""
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_HINT_BACKTRACK"
++msgid "OK go  Hold OK save"
++msgstr ""
++
+ #: core/ui/ui_gps.c
+ msgctxt "GPS_WHY_NO_GPS_OR_OFF"
+ msgid "No GPS, or it is off"
+@@ -2048,6 +2098,11 @@ msgctxt "GPS_FIX_SETTINGS_LOCATION"
+ msgid "Settings > Location"
+ msgstr "Impostazioni > Posizione"
+ 
++#: core/ui/ui_gps.c
++msgctxt "GPS_HINT_NAV"
++msgid "Up Down page  OK Backtrack"
++msgstr ""
++
+ #: core/ui/ui_gps.c core/ui/ui_tetra.c
+ msgctxt "GPS_HINT"
+ msgid "Up Down page  Back"
+@@ -6228,11 +6283,6 @@ msgctxt "GPS_POSITION_SAVED"
+ msgid "GPS position saved"
+ msgstr "Posizione GPS salvata"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "NO_CURRENT_GPS_FIX"
+-msgid "No current GPS fix"
+-msgstr "Nessun fix GPS attuale"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_TOAST_SAVED_AS_YOU_CHANGE"
+ msgid "Settings are saved as you change them"
+diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
+index afbbdf7a..abf9acc9 100644
+--- a/core/ui/lang/zh.po
++++ b/core/ui/lang/zh.po
+@@ -1080,7 +1080,7 @@ msgctxt "APRS_SYMBOL_WEATHER"
+ msgid "Weather station"
+ msgstr ""
+ 
+-#: core/ui/ui_aprs.c core/ui/ui_menus.c
++#: core/ui/ui_aprs.c core/ui/ui_gps.c core/ui/ui_menus.c
+ msgctxt "TOAST_BUSY_SAVING"
+ msgid "Busy saving: try again"
+ msgstr "正在保存：请重试"
+@@ -1325,7 +1325,7 @@ msgctxt "APRS_DIAG_LAST_FRAME"
+ msgid "Last AX.25 frame"
+ msgstr ""
+ 
+-#: core/ui/ui_aprs.c core/ui/ui_menus.c core/ui/ui_screens.c
++#: core/ui/ui_aprs.c core/ui/ui_gps.c core/ui/ui_menus.c core/ui/ui_screens.c
+ msgctxt "HINT_BACK"
+ msgid "Back"
+ msgstr "返回"
+@@ -2040,6 +2040,56 @@ msgctxt "GPS_RTC_UNVERIFIED"
+ msgid "Unverified"
+ msgstr ""
+ 
++#: core/ui/ui_gps.c
++msgctxt "NAV_TITLE"
++msgid "Compass"
++msgstr ""
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_HEADING_UP"
++msgid "Heading up"
++msgstr ""
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_NORTH_UP"
++msgid "North up"
++msgstr ""
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_NO_TARGET_POS"
++msgid "No position for it yet"
++msgstr ""
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_NO_OWN_POS"
++msgid "No position of ours yet"
++msgstr ""
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_POINT_EMPTY"
++msgid "Empty"
++msgstr ""
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_POINT_SAVED"
++msgid "Saved"
++msgstr ""
++
++#: core/ui/ui_gps.c core/ui/ui_menus.c
++msgctxt "NO_CURRENT_GPS_FIX"
++msgid "No current GPS fix"
++msgstr "当前无 GPS 定位"
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_BACKTRACK"
++msgid "Backtrack"
++msgstr ""
++
++#: core/ui/ui_gps.c
++msgctxt "NAV_HINT_BACKTRACK"
++msgid "OK go  Hold OK save"
++msgstr ""
++
+ #: core/ui/ui_gps.c
+ msgctxt "GPS_WHY_NO_GPS_OR_OFF"
+ msgid "No GPS, or it is off"
+@@ -2050,6 +2100,11 @@ msgctxt "GPS_FIX_SETTINGS_LOCATION"
+ msgid "Settings > Location"
+ msgstr "设置 > 位置"
+ 
++#: core/ui/ui_gps.c
++msgctxt "GPS_HINT_NAV"
++msgid "Up Down page  OK Backtrack"
++msgstr ""
++
+ #: core/ui/ui_gps.c core/ui/ui_tetra.c
+ msgctxt "GPS_HINT"
+ msgid "Up Down page  Back"
+@@ -6230,11 +6285,6 @@ msgctxt "GPS_POSITION_SAVED"
+ msgid "GPS position saved"
+ msgstr "GPS 位置已保存"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "NO_CURRENT_GPS_FIX"
+-msgid "No current GPS fix"
+-msgstr "当前无 GPS 定位"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_TOAST_SAVED_AS_YOU_CHANGE"
+ msgid "Settings are saved as you change them"
+diff --git a/core/ui/ui_aprs.c b/core/ui/ui_aprs.c
+index e97cce6e..de44a49e 100644
+--- a/core/ui/ui_aprs.c
++++ b/core/ui/ui_aprs.c
+@@ -958,6 +958,21 @@ static void station_select(uint16_t i, bool hold)
+ 		ui_aprs_compose(station_call);
+ 	}
+ }
++#if CONFIG_SMART_NAV
++// The compass on it, its position looked up again by callsign at each draw
++static bool station_nav_src(char *name, size_t cap, int32_t *lat, int32_t *lon)
++{
++	aprs_station_t s;
++	str_copy(name, cap, station_call);
++	if (!ui_svc_aprs_station_find(station_call, &s) || !s.has_pos)
++		return false;
++	*lat = s.lat;
++	*lon = s.lon;
++	return true;
++}
++
++static bool station_key(const input_event_t *ev) { return ui_compass_key(ev, station_nav_src); }
++#endif
+ #else
+ static uint16_t station_count(void) { return 1; }
+ static void station_item(uint16_t i, ui_item_t *it)
+@@ -986,4 +1001,7 @@ const ui_scr_def_t ui_aprs_station_screen = {
+ 	.name = "aprs-station", .flags = SF_LIST | SF_FIELD, .prefix = TRN(APRS_TITLE_HEARD, "Heard"),
+ 	.hint = TRN(HINT_OK_CHOOSE_BACK, "OK choose  Back"),
+ 	.count = station_count, .item = station_item, .select = station_select, .title = station_title,
++#if CONFIG_SMART_NAV && CONFIG_APRS_RX
++	.key = station_key,
++#endif
+ };
+diff --git a/core/ui/ui_gps.c b/core/ui/ui_gps.c
+index 99e7d4b6..c0995ec6 100644
+--- a/core/ui/ui_gps.c
++++ b/core/ui/ui_gps.c
+@@ -13,6 +13,9 @@
+ #include "utm.h"
+ #endif
+ #include "ui_nav.h"
++#if CONFIG_SMART_NAV
++#include "ui_svc_aprs.h"	// ui_svc_range_to
++#endif
+ #include "fmt.h"
+ #include "i18n.h"
+ 
+@@ -610,6 +613,184 @@ static void draw_rtc(int *y)
+ }
+ #endif
+ 
++#if CONFIG_SMART_NAV
++// --- Smart Navigation (Yaesu's): an arrow to a target with its distance. There is no magnetic compass: moving, the
++// GPS course is up (heading up); standing still, north is up. The source is asked again at every draw ---
++#define NAV_MOVING_KMH	3u	// slower than this, the GPS course wanders: north up
++
++static ui_compass_src_t nav_src;
++
++void ui_compass_open(ui_compass_src_t src)
++{
++	nav_src = src;
++	ui_push(SCR_COMPASS, 0);
++}
++
++bool ui_compass_key(const input_event_t *ev, ui_compass_src_t src)
++{
++	if (ev->gesture != GESTURE_PRESS || (ev->action != ACT_NAV_LEFT && ev->action != ACT_NAV_RIGHT))
++		return false;
++	ui_compass_open(src);
++	return true;
++}
++
++// The point at `deg` (clockwise from up) and `d` pixels from the center
++static void polar(int cx, int cy, int deg, int d, int *x, int *y)
++{
++	*x = cx + d * isin(deg) / 256;
++	*y = cy - d * isin(deg + 90) / 256;
++}
++
++// A line `w` pixels thick
++static void stroke(int x0, int y0, int x1, int y1, int w, color_t c)
++{
++	int dx = x1 - x0, dy = y1 - y0;
++	int n = dx < 0 ? -dx : dx, ny = dy < 0 ? -dy : dy;
++	if (ny > n)
++		n = ny;
++	for (int i = 0; i <= n; i++) {
++		int x = x0 + (n ? dx * i / n : 0), y = y0 + (n ? dy * i / n : 0);
++		gfx_fill(x - w / 2, y - w / 2, w, w, c);
++	}
++}
++
++static void compass_draw(void)
++{
++	char name[16] = "";
++	int32_t lat = 0, lon = 0;
++	bool known = nav_src != NULL && nav_src(name, sizeof name, &lat, &lon);
++	gfx_clear(ui_col.bg);
++	int y = ui_draw_top(ui_view(), &ui_st, TR(NAV_TITLE, "Compass"), name) + 2;
++	ui_position_t p;
++	bool moving = ui_svc_position(&p) && p.fix && p.course != 0xFFFFu && p.speed_kmh != 0xFFFFu &&
++		p.speed_kmh >= NAV_MOVING_KMH;
++	int up = moving ? p.course : 0;
++	uint32_t m = 0;
++	uint16_t deg = 0;
++	bool range = known && ui_svc_range_to(lat, lon, &m, &deg);
++	const font_t *big = ui_layout.large, *sm = ui_layout.small;
++	int w = gfx_width(), h = ui_layout.hint_y - y - big->h - sm->h - 6;
++	int r = (h < w ? h : w) / 2 - 2;
++	int cx = w / 2, cy = y + r + 1;
++	circle(cx, cy, r, ui_col.line);
++	for (int a = 0; a < 360; a += 30) {
++		int x0, y0, x1, y1;
++		polar(cx, cy, a - up, r, &x0, &y0);
++		polar(cx, cy, a - up, r - (a % 90 ? 3 : 6), &x1, &y1);
++		stroke(x0, y0, x1, y1, 1, ui_col.line);
++	}
++	static const char card[4][2] = { "N", "E", "S", "W" };
++	for (int k = 0; k < 4; k++) {
++		int tx, ty;
++		polar(cx, cy, k * 90 - up, r - 8 - sm->h / 2, &tx, &ty);
++		gfx_text(sm, tx - gfx_text_width(sm, card[k]) / 2, ty - sm->h / 2, card[k], k ? ui_col.dim : ui_col.warn);
++	}
++	if (range) {
++		int a = deg - up, tx, ty, bx, by, hx, hy;
++		polar(cx, cy, a, r - 10 - sm->h, &tx, &ty);
++		polar(cx, cy, a + 180, r / 3, &bx, &by);
++		stroke(bx, by, tx, ty, 3, ui_col.rx);
++		for (int side = -1; side <= 1; side += 2) {
++			polar(tx, ty, a + 180 + side * 30, r / 4, &hx, &hy);
++			stroke(tx, ty, hx, hy, 3, ui_col.rx);
++		}
++	}
++	disc(cx, cy, 3, ui_col.fg);
++	char t[32];
++	sbuf_t b;
++	sb_init(&b, t, sizeof t);
++	int ty = cy + r + 3;
++	if (range) {
++		sb_range(&b, m, deg);
++		gfx_text(big, (w - gfx_text_width(big, t)) / 2, ty, t, ui_col.fg);
++		sb_init(&b, t, sizeof t);
++		sb_u32(&b, deg, 1);
++		sb_str(&b, GLYPH_DEGREE "  ");
++		sb_str(&b, moving ? TR(NAV_HEADING_UP, "Heading up") : TR(NAV_NORTH_UP, "North up"));
++	} else {
++		sb_str(&b, !known ? TR(NAV_NO_TARGET_POS, "No position for it yet") :
++			TR(NAV_NO_OWN_POS, "No position of ours yet"));
++	}
++	gfx_text(sm, (w - gfx_text_width(sm, t)) / 2, ty + (range ? big->h + 2 : 0), t, range ? ui_col.dim : ui_col.warn);
++	ui_draw_bottom(&ui_st, TR(HINT_BACK, "Back"));
++	ui_draw_banner(&ui_st);
++}
++
++static bool compass_key(const input_event_t *ev)
++{
++	if (ev->gesture == GESTURE_PRESS && (ev->action == ACT_NAV_LEFT || ev->action == ACT_NAV_RIGHT)) {
++		ui_pop();	// P1 / P2 back to the details, as they came
++		return true;
++	}
++	return false;
++}
++
++const ui_scr_def_t ui_compass_screen = {
++	.name = "compass", .key = compass_key, .draw = compass_draw,
++};
++
++// --- Backtrack: three points saved where we are, to be guided back to them (Yaesu's star, L1, L2). OK points the
++// compass at one, OK held saves the GPS position in it ---
++static const char *const bt_names[UI_BACKTRACK_POINTS] = { "*", "L1", "L2" };
++static uint8_t bt_point;
++
++static bool bt_src(char *name, size_t cap, int32_t *lat, int32_t *lon)
++{
++	ui_backtrack_t bt;
++	str_copy(name, cap, bt_names[bt_point]);
++	ui_svc_backtrack(&bt, false);
++	*lat = bt.lat_e7[bt_point];
++	*lon = bt.lon_e7[bt_point];
++	return *lat != 0 || *lon != 0;
++}
++
++static uint16_t bt_count(void) { return UI_BACKTRACK_POINTS; }
++
++static void bt_item(uint16_t i, ui_item_t *it)
++{
++	ui_backtrack_t bt;
++	ui_svc_backtrack(&bt, false);
++	str_copy(it->label, sizeof it->label, bt_names[i]);
++	sbuf_t b;
++	sb_init(&b, it->value, sizeof it->value);
++	uint32_t m;
++	uint16_t deg;
++	if (!bt.lat_e7[i] && !bt.lon_e7[i])
++		sb_str(&b, TR(NAV_POINT_EMPTY, "Empty"));
++	else if (ui_svc_range_to(bt.lat_e7[i], bt.lon_e7[i], &m, &deg))
++		sb_range(&b, m, deg);
++	else
++		sb_str(&b, TR(NAV_POINT_SAVED, "Saved"));
++}
++
++static void bt_select(uint16_t i, bool hold)
++{
++	if (i >= UI_BACKTRACK_POINTS)
++		return;
++	bt_point = (uint8_t)i;
++	if (!hold) {
++		ui_compass_open(bt_src);
++		return;
++	}
++	ui_position_t p;
++	ui_backtrack_t bt;
++	if (!ui_svc_position(&p) || !p.fix) {
++		ui_toast(TR(NO_CURRENT_GPS_FIX, "No current GPS fix"));
++		return;
++	}
++	ui_svc_backtrack(&bt, false);
++	bt.lat_e7[i] = p.lat_e7;
++	bt.lon_e7[i] = p.lon_e7;
++	ui_toast(ui_svc_backtrack(&bt, true) ? TR(NAV_POINT_SAVED, "Saved") : TR(TOAST_BUSY_SAVING, "Busy saving: try again"));
++}
++
++const ui_scr_def_t ui_backtrack_screen = {
++	.name = "backtrack", .flags = SF_LIST, .prefix = TRN(NAV_BACKTRACK, "Backtrack"),
++	.hint = TRN(NAV_HINT_BACKTRACK, "OK go  Hold OK save"),
++	.count = bt_count, .item = bt_item, .select = bt_select,
++};
++#endif
++
+ static void gps_draw(void)
+ {
+ 	ui_position_t p;
+@@ -633,13 +814,23 @@ static void gps_draw(void)
+ 		default: draw_status(&p, y); break;
+ 		}
+ 	}
++#if CONFIG_SMART_NAV
++	ui_draw_bottom(&ui_st, TR(GPS_HINT_NAV, "Up Down page  OK Backtrack"));
++#else
+ 	ui_draw_bottom(&ui_st, TR(GPS_HINT, "Up Down page  Back"));
++#endif
+ 	ui_draw_banner(&ui_st);
+ }
+ 
+ static bool gps_key(const input_event_t *ev)
+ {
+ 	int dir = 0;
++#if CONFIG_SMART_NAV
++	if (ev->gesture == GESTURE_PRESS && ev->action == ACT_SELECT) {
++		ui_push(SCR_BACKTRACK, 0);
++		return true;
++	}
++#endif
+ 	if (ev->action == ACT_ENC_STEP) {
+ 		dir = ev->value > 0 ? 1 : ev->value < 0 ? -1 : 0;
+ 	} else if (ev->gesture == GESTURE_PRESS || ev->gesture == GESTURE_REPEAT) {
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index 1c777f9c..efa702c3 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -108,6 +108,9 @@ extern const ui_scr_def_t ui_aprs_frame_screen, ui_aprs_scope_screen, ui_aprs_so
+ extern const ui_scr_def_t ui_fixed_pos_screen;	// ui_position.c
+ #endif
+ extern const ui_scr_def_t ui_gps_screen;	// ui_gps.c
++#if CONFIG_SMART_NAV
++extern const ui_scr_def_t ui_compass_screen, ui_backtrack_screen;	// ui_gps.c
++#endif
+ #if CONFIG_SATELLITE_TLE
+ extern const ui_scr_def_t ui_satellite_screen;	// ui_satellite.c
+ extern const ui_scr_def_t ui_satellite_passes_screen;	// ui_satellite.c
+@@ -697,9 +700,31 @@ static void gm_member_select(uint16_t i, bool hold)
+ 
+ static const char *gm_member_title(void) { return gm_s.call; }
+ 
++#if CONFIG_SMART_NAV
++// The compass on it: its last position, looked up again by its callsign as new beacons come
++static bool gm_nav_src(char *name, size_t cap, int32_t *lat, int32_t *lon)
++{
++	radio_ysf_gm_t g;
++	for (unsigned i = 0; radio_ysf_gm_get(i, &g); i++)
++		if (strcmp(g.call, gm_s.call) == 0) {
++			gm_s = g;
++			break;
++		}
++	str_copy(name, cap, gm_s.call);
++	*lat = gm_s.lat_e7;
++	*lon = gm_s.lon_e7;
++	return gm_s.position;
++}
++
++static bool gm_member_key(const input_event_t *ev) { return ui_compass_key(ev, gm_nav_src); }
++#endif
++
+ static const ui_scr_def_t gm_member_screen = {
+ 	.name = "ysf-gm-member", .flags = SF_LIST, .hint = TRN(HINT_BACK, "Back"),
+ 	.title = gm_member_title, .count = gm_member_count, .item = gm_member_item, .select = gm_member_select,
++#if CONFIG_SMART_NAV
++	.key = gm_member_key,
++#endif
+ };
+ #endif
+ 
+@@ -10128,9 +10153,25 @@ static const char *ais_ship_body(void)
+ 	return text;
+ }
+ 
++#if CONFIG_SMART_NAV
++static bool ais_nav_src(char *name, size_t cap, int32_t *lat, int32_t *lon)
++{
++	radio_ais_get(ais_s.mmsi, &ais_s);	// where it is now
++	ais_name(name, cap);
++	*lat = ais_s.lat_e7;
++	*lon = ais_s.lon_e7;
++	return ais_s.lat_e7 != AIS_NO_POS;
++}
++
++static bool ais_ship_key(const input_event_t *ev) { return ui_compass_key(ev, ais_nav_src); }
++#endif
++
+ static const ui_scr_def_t ais_ship_screen = {
+ 	.name = "ais-ship", .flags = SF_LIST, .hint = TRN(HINT_BACK, "Back"),
+ 	.title = ais_ship_title, .body = ais_ship_body, .count = ais_ship_count, .item = ais_ship_item,
++#if CONFIG_SMART_NAV
++	.key = ais_ship_key,
++#endif
+ };
+ 
+ // --- POCSAG (pager messages, as the amateurs' DAPNET): on while the screen is open ---
+@@ -13312,6 +13353,9 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
+ #endif
+ #if CONFIG_GPS_SKY
+ 	[SCR_GPS] = &ui_gps_screen,
++#if CONFIG_SMART_NAV
++	[SCR_COMPASS] = &ui_compass_screen, [SCR_BACKTRACK] = &ui_backtrack_screen,
++#endif
+ #if CONFIG_RSSI_GRAPH
+ 	[SCR_RSSI_GRAPH] = &ui_rssi_graph_screen,
+ #endif
+diff --git a/core/ui/ui_nav.h b/core/ui/ui_nav.h
+index 939576dd..fdf018bc 100644
+--- a/core/ui/ui_nav.h
++++ b/core/ui/ui_nav.h
+@@ -38,6 +38,10 @@ typedef enum {
+ 	SCR_DMR_ID,			// the radio's own DMR ID (Settings > My radio)
+ 	SCR_REF_TRIM,			// the reference trim (Settings > Advanced > Freq trim)
+ 	SCR_GPS,			// Tools > Position's pages (CONFIG_GPS_SKY): status, sky, signal, grid
++#if CONFIG_SMART_NAV
++	SCR_COMPASS,			// Smart Navigation: an arrow to a station, a ship or a saved point (ui_compass_open)
++	SCR_BACKTRACK,			// the three points saved to come back to (OK on Tools > Position)
++#endif
+ 	SCR_CONTACT_EDIT,		// the contact editor (CONFIG_CONTACT_EDIT): a new contact, from ui_target
+ 	SCR_LANGUAGE,			// Settings > Display > Language: every language, those not built dimmed
+ 	SCR_CP_FOREIGN,			// another firmware's codeplug: what the first edit does with it (ui_svc_codeplug_answer)
+@@ -202,6 +206,14 @@ void ui_backlight_hold(int16_t percent);
+ #endif
+ void ui_go_home(void);
+ void ui_toast(const char *text);
++#if CONFIG_SMART_NAV
++// Smart Navigation (Yaesu's): a compass page pointing at a target. The source gives its name, and its position when
++// known (false: none yet); the page asks again at every draw, so a station that moves is followed
++typedef bool (*ui_compass_src_t)(char *name, size_t cap, int32_t *lat_e7, int32_t *lon_e7);
++void ui_compass_open(ui_compass_src_t src);
++// For a station's details: P1 / P2 open the compass on it (true: used)
++bool ui_compass_key(const input_event_t *ev, ui_compass_src_t src);
++#endif
+ #if CONFIG_DSTAR
+ void ui_dstar_reply_toggle(void);	// D-STAR quick reply: to the last caller, or off again
+ void ui_dstar_reply_to(const char *call);	// D-STAR quick reply to this callsign (from the log)
+diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
+index 48ef5cfb..7ec8e162 100644
+--- a/core/ui/ui_svc.h
++++ b/core/ui/ui_svc.h
+@@ -303,6 +303,15 @@ typedef struct {
+ 	uint32_t utc_date;	// GPS RMC ddmmyy, 0 unknown
+ } ui_position_t;
+ bool ui_svc_position(ui_position_t *out);	// false: no GPS on this radio (or off)
++#if CONFIG_SMART_NAV
++// Backtrack's points (Yaesu's star, L1 and L2): latitude and longitude in 1e-7 degree, both 0 = not set. Read, or saved
++// (a storage job: false when one is still running)
++#define UI_BACKTRACK_POINTS	3u
++typedef struct {
++	int32_t lat_e7[UI_BACKTRACK_POINTS], lon_e7[UI_BACKTRACK_POINTS];
++} ui_backtrack_t;
++bool ui_svc_backtrack(ui_backtrack_t *b, bool save);
++#endif
+ #if CONFIG_GPS && CONFIG_POSITION && CONFIG_SATELLITE_TLE
+ bool ui_svc_position_save_gps(void);	// save the current fresh board fix as the fixed-position fallback
+ #endif
+diff --git a/core/ui/ui_svc_storage.c b/core/ui/ui_svc_storage.c
+index b601c065..f0a72b37 100644
+--- a/core/ui/ui_svc_storage.c
++++ b/core/ui/ui_svc_storage.c
+@@ -1462,6 +1462,31 @@ static bool dstar_options_post(uint8_t opts)
+ 	return storage_job_post(dstar_opts_job, NULL);
+ }
+ 
++#if CONFIG_SMART_NAV
++static ui_backtrack_t pending_backtrack;
++
++static void backtrack_job(void *ctx)
++{
++	(void)ctx;
++	// The record is the struct as it is: int32 little-endian on every radio, the latitudes then the longitudes
++	if (!codeplug_kv_set(CODEPLUG_KEY_BACKTRACK, &pending_backtrack, sizeof pending_backtrack))
++		save_failed(TRN(STORE_ERR_CODEPLUG_WRITE, "Couldn't write the codeplug: not saved"));
++}
++
++bool ui_svc_backtrack(ui_backtrack_t *bt, bool save)
++{
++	if (save) {
++		if (job_busy())
++			return false;
++		pending_backtrack = *bt;
++		return storage_job_post(backtrack_job, NULL);
++	}
++	if (codeplug_kv_get(CODEPLUG_KEY_BACKTRACK, bt, sizeof *bt) != (int)sizeof *bt)
++		memset(bt, 0, sizeof *bt);	// none saved yet
++	return true;
++}
++#endif
++
+ #define DSTAR_MSGS_LEN	(2u + DSTAR_MSG_MEMS * DSTAR_MESSAGE_CHARS)
+ static ui_dstar_msgs_t pending_dstar_msgs;
+ 
+diff --git a/tests/host/Makefile b/tests/host/Makefile
+index aa7fe139..17ac0121 100644
+--- a/tests/host/Makefile
++++ b/tests/host/Makefile
+@@ -914,7 +914,7 @@ $(shell python3 $(ROOT)/tools/gen_about.py $(ROOT)/AUTHORS $(ROOT)/platform/stm3
+ UIFLAGS := -std=gnu99 -Wall -Wextra -Wno-unused-parameter -Wshadow -g $(COVFLAGS) $(SANFLAGS) -I$(CORE) -I$(ROOT)/hal -I. -Iout/gen \
+            '-DGFX_FB_BYTES=(320u*320u*2u)' -DGFX_MAX_ROWS=320 -DCONFIG_FONT_XL=1 -DFONT_BOTH -DGFX_INDEXED=1 -DGFX_FIT_TRACE
+ UIDEPS  := $(UIAPP) $(ABOUT_H) $(LANG_H) $(wildcard $(CORE)/ui/*.h $(CORE)/ui/fonts/*.inc sim/ui_sim.h)
+-uiFlowTest: UIFLAGS += -DCONFIG_M17=1
++uiFlowTest: UIFLAGS += -DCONFIG_M17=1 -DCONFIG_SMART_NAV=1
+ TESTS   += uiFlowTest uiFlowTestNoColor uiFlowTestNxdnScrambler uiSim
+ 
+ # The integer UTM projection and the iMet coordinates against the same in double
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index d218ab6c..5f517354 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -1633,6 +1633,18 @@ static void changed(void)
+ 	serial++;
+ }
+ 
++#if CONFIG_SMART_NAV
++static ui_backtrack_t sim_backtrack;
++bool ui_svc_backtrack(ui_backtrack_t *b, bool save)	// in RAM, as the radio's would read back
++{
++	if (save)
++		sim_backtrack = *b;
++	else
++		*b = sim_backtrack;
++	return true;
++}
++#endif
++
+ #if CONFIG_DSTAR
+ static ui_dstar_msgs_t sim_dstar_msgs = { .active = DSTAR_MSG_NONE };
+ bool ui_svc_dstar_msgs(ui_dstar_msgs_t *m, bool save)	// in RAM, as the radio's would read back
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index 9aa1144b..4200127e 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -1545,6 +1545,13 @@ static const flow_t flows[] = {
+ 	{ "G GPS clock page", "ok 6 2", "up", "shows=2026-11-23", 1, false },
+ 	{ "G GPS grid page", "ok 6 2", "4", "shows=FN42li", 1, false },
+ 	{ "G GPS pages wrap", "ok 6 2", "up down", "shows=Status", 2, false },
++#if CONFIG_SMART_NAV
++	// Smart Navigation (ui_gps.c): OK on the GPS pages opens Backtrack; OK held saves the fix, OK points the compass
++	{ "N Backtrack from the GPS pages", "ok 6 2", "ok", "screen=backtrack shows=Empty", 1, false },
++	{ "N Backtrack saves a point", "ok 6 2 ok", "long:ok", "screen=backtrack toast=Saved", 1, false },
++	{ "N Backtrack compass on an empty point", "ok 6 2 ok down", "ok", "screen=compass shows=No_position_for_it_yet", 1, false },
++	{ "N Backtrack compass back", "ok 6 2 ok ok", "back", "screen=backtrack", 1, false },
++#endif
+ 	{ "A KISS on USB", "ok 6 " SIM_TOOLS_APRS, "up up up ok", "aprs_kiss=1", 4, false },
+ #if CONFIG_APRS_RX
+ 	{ "A mute APRS audio", "ok 6 " SIM_TOOLS_APRS " up up up up", "ok",
+@@ -3863,8 +3870,14 @@ static void zone_vfo_stop_checks(void)
+ 		{ SIM_MAP_M, "gps:on right right right right expect:screen=gps down expect:shows=Sky right "
+ 			     "expect:screen=aprs-heard left expect:screen=gps back expect:screen=home expect:vfo=1" },
+ 		// A station opened from the stop keeps the arrows as they are there; Back and the arrows go on
++#if CONFIG_SMART_NAV
++		// ... except that P1 / P2 there turn to the compass on the station and back (Smart Navigation)
++		{ SIM_MAP_M, "left ok expect:screen=aprs-station right expect:screen=compass left expect:screen=aprs-station back "
++			     "expect:screen=aprs-heard right expect:screen=home expect:zone=0" },
++#else
+ 		{ SIM_MAP_M, "left ok expect:screen=aprs-station right expect:screen=aprs-station back "
+ 			     "expect:screen=aprs-heard right expect:screen=home expect:zone=0" },
++#endif
+ 		// The GPS pages opened from the menu: the arrows page as before
+ 		{ SIM_MAP_M, "gps:on ok 6 2 expect:screen=gps right expect:screen=gps expect:shows=Sky" },
+ 	};

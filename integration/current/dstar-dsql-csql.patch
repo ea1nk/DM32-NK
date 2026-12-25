@@ -1,0 +1,781 @@
+diff --git a/core/dstar/dv_engine.c b/core/dstar/dv_engine.c
+index c4402a77..3a153dcb 100644
+--- a/core/dstar/dv_engine.c
++++ b/core/dstar/dv_engine.c
+@@ -87,7 +87,7 @@ static void fill(void *ctx)
+ 				dstar_frame_encode(frame, voice, slow, e->seq);
+ 				if (++e->seq == DSTAR_SUPERFRAME_FRAMES) {
+ 				e->seq = 0;
+-				unsigned capacity = e->tx_data.message[0] ? 30u : 50u;
++				unsigned capacity = dstar_slow_capacity(&e->tx_data);
+ 				if (!e->data_cycle || e->data_cycle * capacity < e->tx_data.dprs_len)
+ 					e->data_cycle++;
+ 			}
+diff --git a/core/dstar/dv_frame.c b/core/dstar/dv_frame.c
+index cc6042a9..1066cc14 100644
+--- a/core/dstar/dv_frame.c
++++ b/core/dstar/dv_frame.c
+@@ -111,12 +111,27 @@ uint8_t dstar_dprs_packet(uint8_t out[DSTAR_DPRS_BYTES], const uint8_t call[8],
+ 	return (uint8_t)n;
+ }
+ 
++unsigned dstar_slow_capacity(const dstar_tx_data_t *data)
++{
++	return (10u - (data->message[0] ? 4u : 0u) - (data->csql ? 1u : 0u)) * 5u;
++}
++
+ void dstar_slow_tx(const uint8_t header[DSTAR_HEADER_WITH_FCS], const dstar_tx_data_t *data,
+ 	uint8_t sequence, uint8_t cycle, uint8_t slow[DSTAR_SLOW_DATA_BYTES])
+ {
++	if (data->csql && sequence && sequence < DSTAR_SUPERFRAME_FRAMES) {
++		if (sequence <= 2u) {	// the code's block (EA1NK, 2026-12-24)
++			uint8_t code = (uint8_t)(data->csql - 1u);
++			uint8_t bcd = (uint8_t)(((code / 10u) << 4) | (code % 10u));
++			uint8_t block[6] = { DSTAR_SLOW_CSQL, bcd, bcd, 0x66, 0x66, 0x66 };
++			memcpy(slow, block + (sequence == 1u ? 0u : 3u), DSTAR_SLOW_DATA_BYTES);
++			return;
++		}
++		sequence = (uint8_t)(sequence - 2u);	// the rest one block later: as without the code, a block fewer
++	}
+ 	bool text = data->message[0] != '\0';
+ 	unsigned text_blocks = text ? 4u : 0u;
+-	unsigned capacity = (10u - text_blocks) * 5u;
++	unsigned capacity = dstar_slow_capacity(data);
+ 	// Send text and GPS first, then use the remaining superframes for the call header.
+ 	if ((!text && !data->dprs_len) || (cycle != 0 && cycle * capacity >= data->dprs_len)) {
+ 		dstar_slow_header(header, sequence, slow);
+diff --git a/core/dstar/dv_frame.h b/core/dstar/dv_frame.h
+index 046a7807..beb425c3 100644
+--- a/core/dstar/dv_frame.h
++++ b/core/dstar/dv_frame.h
+@@ -21,8 +21,15 @@ typedef struct {
+ 	char message[DSTAR_MESSAGE_CHARS + 1];
+ 	uint8_t dprs[DSTAR_DPRS_BYTES];
+ 	uint8_t dprs_len;
++	uint8_t csql;	// the digital code squelch's code + 1 (JARL 6.5: 00-99 sent), 0 = none
+ } dstar_tx_data_t;
+ 
++// JARL 6.5: the code squelch block, mini-header 0xC2 and the code twice in BCD (the repeat is its check value),
++// in the first data block after each sync; the other slow data moves one block on
++#define DSTAR_SLOW_CSQL	0xC2u
++// The D-PRS bytes a superframe carries after the code and the message
++unsigned dstar_slow_capacity(const dstar_tx_data_t *data);
++
+ #define DSTAR_FLAG_REPEATER 0x40u
+ 
+ // Raw header: three flag bytes, RPT2, RPT1, UR, MY, and the four-byte MY suffix.
+diff --git a/core/dstar/dv_stream.c b/core/dstar/dv_stream.c
+index 22bb36d2..0ae2679a 100644
+--- a/core/dstar/dv_stream.c
++++ b/core/dstar/dv_stream.c
+@@ -118,8 +118,16 @@ static void receive_slow(dstar_stream_t *r)
+ 	}
+ 	uint8_t type = r->slow_first[0];
+ 	r->slow_first[0] = 0;
++	if (sequence == 2u) {	// JARL 6.5: the code squelch's block, the code twice in BCD (EA1NK, 2026-12-24)
++		uint8_t c = r->slow_first[1];
++		r->code_block = type == DSTAR_SLOW_CSQL;
++		if (r->code_block && c == r->slow_first[2] && (c >> 4) < 10u && (c & 15u) < 10u && r->ops.code)
++			r->ops.code((uint8_t)((c >> 4) * 10u + (c & 15u)), r->ctx);
++		if (r->code_block)
++			return;
++	}
+ 	if (r->late && r->ops.late_header && (type & 0xF0u) == 0x50u) {
+-		unsigned offset = ((sequence - 2u) / 2u) * 5u;
++		unsigned offset = ((sequence - 2u) / 2u - (r->code_block ? 1u : 0u)) * 5u;
+ 		unsigned remaining = sizeof r->slow_header - r->header_used;
+ 		unsigned count = remaining < 5u ? remaining : 5u;
+ 		if (offset != r->header_used || !count || (type & 0x0Fu) != count) {
+@@ -261,6 +269,7 @@ void dstar_stream_bit(dstar_stream_t *r, unsigned bit)
+ 		r->since_sync = r->pos = 0;
+ 		r->message_mask = r->slow_first[0] = 0;
+ 		r->header_used = 0;
++		r->code_block = false;
+ 		memset(r->frame, 0, DSTAR_FRAME_BYTES);
+ 		return;
+ 	}
+diff --git a/core/dstar/dv_stream.h b/core/dstar/dv_stream.h
+index 8f42bc23..10b7e01d 100644
+--- a/core/dstar/dv_stream.h
++++ b/core/dstar/dv_stream.h
+@@ -25,6 +25,8 @@ typedef struct {
+ 	void (*message)(const char text[DSTAR_MESSAGE_CHARS + 1], void *ctx);
+ 	void (*data)(const uint8_t *line, unsigned length, void *ctx);
+ 	void (*late_header)(const dstar_header_t *header, void *ctx);
++	// JARL 6.5: the code squelch's code (00-99) heard after a sync; optional
++	void (*code)(uint8_t code, void *ctx);
+ } dstar_stream_ops_t;
+ 
+ typedef struct {
+@@ -34,6 +36,7 @@ typedef struct {
+ 	uint16_t pos, since_sync;
+ 	uint8_t used, state;
+ 	bool invert, late;
++	bool code_block;	// this superframe opened with the code squelch's block: the rest is one block on
+ 	uint8_t message_mask, slow_first[3];
+ 	uint8_t header_used, slow_header[DSTAR_HEADER_WITH_FCS];
+ 	char message[DSTAR_MESSAGE_CHARS + 1];
+diff --git a/core/dstar/radio_dstar.c b/core/dstar/radio_dstar.c
+index 29ae9b71..aba84a69 100644
+--- a/core/dstar/radio_dstar.c
++++ b/core/dstar/radio_dstar.c
+@@ -66,6 +66,10 @@ typedef struct {
+ 	// Automatic reply: a call to us heard (auto_heard), its MY, due from its end (auto_ms); auto_left counts the
+ 	// silent voice frames of our reply (modem task)
+ 	bool auto_heard, auto_due;
++	// The digital squelch (DSQL by our callsign, CSQL by the code): the call's audio passes once it opens; pocket_seq
++	// counts the calls that opened it with pocket beep on
++	bool sq_open;
++	uint8_t pocket_seq;
+ 	uint8_t auto_from[8], auto_left;
+ 	uint32_t auto_ms;
+ 	uint32_t message_version;
+@@ -108,7 +112,22 @@ uint8_t radio_dstar_options(void)
+ 
+ void radio_dstar_set_options(uint8_t opts)
+ {
+-	__atomic_store_n(&options, (uint8_t)(opts & (DSTAR_OPT_FM_DETECT | DSTAR_OPT_AUTO_REPLY)), __ATOMIC_RELEASE);
++	if ((opts & DSTAR_OPT_DSQL) && (opts & DSTAR_OPT_CSQL))
++		opts &= (uint8_t)~DSTAR_OPT_CSQL;	// one squelch at a time
++	__atomic_store_n(&options, (uint8_t)(opts & (DSTAR_OPT_FM_DETECT | DSTAR_OPT_AUTO_REPLY | DSTAR_OPT_DSQL |
++		DSTAR_OPT_CSQL | DSTAR_OPT_POCKET)), __ATOMIC_RELEASE);
++}
++
++static uint8_t csql_code;
++
++uint8_t radio_dstar_csql_code(void)
++{
++	return __atomic_load_n(&csql_code, __ATOMIC_ACQUIRE);
++}
++
++void radio_dstar_set_csql_code(uint8_t code)
++{
++	__atomic_store_n(&csql_code, code < 100u ? code : 0u, __ATOMIC_RELEASE);
+ }
+ #ifdef HAL_VOCODER_WINDOW
+ static void *stack_top;
+@@ -290,10 +309,13 @@ static void trimmed(char out[9], const uint8_t *in)
+ 	memcpy(out, in + first, end - first);
+ }
+ 
++static void dsql_header(dstar_radio_t *r, const dstar_header_t *header);
++
+ static void late_header(const dstar_header_t *header, void *ctx)
+ {
+ 	dstar_radio_t *r = ctx;
+ 	receive_source(r, header);
++	dsql_header(r, header);
+ 	char text[DSTAR_MESSAGE_CHARS + 1];
+ 	for (unsigned i = 0; i < sizeof text; i++)
+ 		text[i] = LOAD(r->message[i]);
+@@ -301,6 +323,31 @@ static void late_header(const dstar_header_t *header, void *ctx)
+ 		receive_message(text, r);
+ }
+ 
++// The digital squelch opens: the audio from here on, and pocket beep's notice when it is on (EA1NK, 2026-12-24: the
++// ID-92's DSQL, CSQL and pocket beep)
++static void sq_opens(dstar_radio_t *r)
++{
++	if (LOAD(r->sq_open))
++		return;
++	STORE(r->sq_open, true);
++	if (radio_dstar_options() & DSTAR_OPT_POCKET)
++		STORE(r->pocket_seq, (uint8_t)(LOAD(r->pocket_seq) + 1u));
++}
++
++// DSQL: a header whose UR is our callsign opens it
++static void dsql_header(dstar_radio_t *r, const dstar_header_t *header)
++{
++	if ((radio_dstar_options() & DSTAR_OPT_DSQL) && header && auto_my[0] != ' ' && !memcmp(header->ur, auto_my, 8))
++		sq_opens(r);
++}
++
++static void receive_code(uint8_t code, void *ctx)
++{
++	dstar_radio_t *r = ctx;
++	if ((radio_dstar_options() & DSTAR_OPT_CSQL) && code == radio_dstar_csql_code())
++		sq_opens(r);
++}
++
+ static void start(const dstar_header_t *header, void *ctx)
+ {
+ 	dstar_radio_t *r = ctx;
+@@ -314,6 +361,9 @@ static void start(const dstar_header_t *header, void *ctx)
+ 		for (unsigned i = 0; i < 8; i++)
+ 			STORE(r->auto_from[i], printable(header->my[i]));
+ 	STORE(r->auto_heard, heard);
++	// No digital squelch: open at once; DSQL by this header (a late entry by the repeated one), CSQL by the code
++	STORE(r->sq_open, !(radio_dstar_options() & (DSTAR_OPT_DSQL | DSTAR_OPT_CSQL)));
++	dsql_header(r, header);
+ 	receive_message(NULL, r);
+ 	STORE(r->call, (uint8_t)(LOAD(r->call) + 1u));
+ }
+@@ -321,7 +371,8 @@ static void start(const dstar_header_t *header, void *ctx)
+ static void voice(const uint8_t frame[DSTAR_VOICE_BYTES], void *ctx)
+ {
+ 	dstar_radio_t *r = ctx;
+-	put(&r->rx, LOAD(r->call), frame);
++	if (LOAD(r->sq_open))	// closed: the call shows, its audio doesn't play
++		put(&r->rx, LOAD(r->call), frame);
+ }
+ 
+ static void end(void *ctx)
+@@ -549,9 +600,12 @@ static bool my_call(uint8_t dst[8])
+ void radio_dstar_init(const hal_audio_t *a)
+ {
+ 	audio = a;
+-	uint8_t o = 0;
+-	if (codeplug_kv_get(CODEPLUG_KEY_DSTAR_OPTS, &o, 1) == 1)
+-		radio_dstar_set_options(o);
++	uint8_t o[2] = {0, 0};	// the options, then the CSQL code (a one-byte record from before has no code: 00)
++	int n = codeplug_kv_get(CODEPLUG_KEY_DSTAR_OPTS, o, sizeof o);
++	if (n >= 1)
++		radio_dstar_set_options(o[0]);
++	if (n >= 2)
++		radio_dstar_set_csql_code(o[1]);
+ }
+ 
+ bool radio_dstar_fits(void)
+@@ -574,7 +628,7 @@ void radio_dstar_begin(void)
+ {
+ 	static const dstar_engine_hooks_t hooks = {
+ 		.rx = { .start = start, .voice = voice, .end = end, .message = receive_message, .data = receive_data,
+-			.late_header = late_header },
++			.late_header = late_header, .code = receive_code },
+ 		.tx_voice = tx_voice,
+ 	};
+ 	radio_dstar_end();
+@@ -718,6 +772,8 @@ bool radio_dstar_poll(radio_dstar_view_t *view)
+ 		trimmed(v.reply_to, reply_ur);
+ 	v.tx_flags = radio_dstar_tx_flags();
+ 	if (r) {
++		v.pocket_seq = LOAD(r->pocket_seq);
++		v.sq_closed = v.rx && !LOAD(r->sq_open);
+ 		uint8_t b[8];
+ 		v.flags = LOAD(r->rx_flags);
+ 		for (unsigned i = 0; i < 8; i++) b[i] = LOAD(r->rx_ur[i]);
+@@ -784,6 +840,7 @@ static void tx_data(dstar_radio_t *r)
+ 	STORE(r->tx_eq_mode, dstar_tx_eq_from_stored(settings.dstar_tx_eq));
+ #endif
+ 	dstar_tx_data_t *data = &r->engine.tx_data;
++	data->csql = (radio_dstar_options() & DSTAR_OPT_CSQL) ? (uint8_t)(radio_dstar_csql_code() + 1u) : 0u;
+ 	dstar_message_read(data->message);
+ 	unsigned length = 0;
+ 	for (; data->message[length]; length++) {
+diff --git a/core/dstar/radio_dstar.h b/core/dstar/radio_dstar.h
+index ba06a4e4..26016771 100644
+--- a/core/dstar/radio_dstar.h
++++ b/core/dstar/radio_dstar.h
+@@ -31,6 +31,10 @@ typedef struct {
+ 	// Quick reply (Icom's RX->CS): the URCALL PTT sends for now in place of the channel's, empty when none
+ 	char reply_to[9];
+ 	uint8_t tx_flags;	// what our calls set in flag 1: DSTAR_FLAG_EMERGENCY, DSTAR_FLAG_BREAK_IN
++	// Pocket beep: counts up with each call that opened the digital squelch (DSQL or CSQL); sq_closed: a call heard
++	// that the digital squelch keeps silent
++	uint8_t pocket_seq;
++	bool sq_closed;
+ } radio_dstar_view_t;
+ 
+ typedef struct {
+@@ -66,6 +70,12 @@ void radio_dstar_set_tx_flags(uint8_t flags);
+ // storage job, the codeplug) from Modes > D-STAR
+ #define DSTAR_OPT_FM_DETECT	0x01u	// an FM signal on a D-STAR channel is heard in FM until it ends
+ #define DSTAR_OPT_AUTO_REPLY	0x02u	// an individual call to us is answered with our message
++#define DSTAR_OPT_DSQL		0x04u	// digital callsign squelch: only calls whose UR is our callsign play
++#define DSTAR_OPT_CSQL		0x08u	// digital code squelch: only calls with our code play; ours carry it (JARL 6.5)
++#define DSTAR_OPT_POCKET	0x10u	// pocket beep: a call that opens DSQL or CSQL is announced until a key
++// The CSQL code, 00-99, kept with the options (CODEPLUG_KEY_DSTAR_OPTS's second byte)
++uint8_t radio_dstar_csql_code(void);
++void radio_dstar_set_csql_code(uint8_t code);
+ uint8_t radio_dstar_options(void);
+ void radio_dstar_set_options(uint8_t opts);
+ // Automatic reply (DSTAR_OPT_AUTO_REPLY): a call to our callsign answered DSTAR_AUTO_REPLY_MS after it ends, on the
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index 24583c43..62561872 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -53,6 +53,16 @@ msgctxt "CPLUG_TOAST_NOT_SAVED"
+ msgid "Not saved"
+ msgstr "No guardado"
+ 
++#: core/ui/ui_app.c
++msgctxt "DSTAR_POCKET_CALLED"
++msgid "Called by "
++msgstr "Te llama "
++
++#: core/ui/ui_app.c
++msgctxt "HINT_BACK_CLEARS"
++msgid "Back clears"
++msgstr "Atrás lo quita"
++
+ #: core/ui/ui_app.c
+ msgctxt "DSTAR_REPLY_UNRELAYABLE"
+ msgid "Repeater: can't relay"
+@@ -5928,6 +5938,21 @@ msgctxt "DSTAR_SET_AUTO_REPLY"
+ msgid "Auto reply"
+ msgstr "Respuesta automática"
+ 
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_DSQ"
++msgid "Digital squelch"
++msgstr "Silenciador digital"
++
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_CSQL_CODE"
++msgid "CSQL code"
++msgstr "Código CSQL"
++
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_POCKET"
++msgid "Pocket beep"
++msgstr "Pocket beep"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_DPRS_PTT"
+ msgid "D-PRS on PTT"
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index 351a0f3c..cf94fa41 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -53,6 +53,16 @@ msgctxt "CPLUG_TOAST_NOT_SAVED"
+ msgid "Not saved"
+ msgstr "Non enregistré"
+ 
++#: core/ui/ui_app.c
++msgctxt "DSTAR_POCKET_CALLED"
++msgid "Called by "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "HINT_BACK_CLEARS"
++msgid "Back clears"
++msgstr ""
++
+ #: core/ui/ui_app.c
+ msgctxt "DSTAR_REPLY_UNRELAYABLE"
+ msgid "Repeater: can't relay"
+@@ -5928,6 +5938,21 @@ msgctxt "DSTAR_SET_AUTO_REPLY"
+ msgid "Auto reply"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_DSQ"
++msgid "Digital squelch"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_CSQL_CODE"
++msgid "CSQL code"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_POCKET"
++msgid "Pocket beep"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_DPRS_PTT"
+ msgid "D-PRS on PTT"
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index c9250f3b..6de17b67 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -53,6 +53,16 @@ msgctxt "CPLUG_TOAST_NOT_SAVED"
+ msgid "Not saved"
+ msgstr "Non salvato"
+ 
++#: core/ui/ui_app.c
++msgctxt "DSTAR_POCKET_CALLED"
++msgid "Called by "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "HINT_BACK_CLEARS"
++msgid "Back clears"
++msgstr ""
++
+ #: core/ui/ui_app.c
+ msgctxt "DSTAR_REPLY_UNRELAYABLE"
+ msgid "Repeater: can't relay"
+@@ -5928,6 +5938,21 @@ msgctxt "DSTAR_SET_AUTO_REPLY"
+ msgid "Auto reply"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_DSQ"
++msgid "Digital squelch"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_CSQL_CODE"
++msgid "CSQL code"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_POCKET"
++msgid "Pocket beep"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_DPRS_PTT"
+ msgid "D-PRS on PTT"
+diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
+index 0e4e9195..2658203a 100644
+--- a/core/ui/lang/zh.po
++++ b/core/ui/lang/zh.po
+@@ -55,6 +55,16 @@ msgctxt "CPLUG_TOAST_NOT_SAVED"
+ msgid "Not saved"
+ msgstr "未保存"
+ 
++#: core/ui/ui_app.c
++msgctxt "DSTAR_POCKET_CALLED"
++msgid "Called by "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "HINT_BACK_CLEARS"
++msgid "Back clears"
++msgstr ""
++
+ #: core/ui/ui_app.c
+ msgctxt "DSTAR_REPLY_UNRELAYABLE"
+ msgid "Repeater: can't relay"
+@@ -5930,6 +5940,21 @@ msgctxt "DSTAR_SET_AUTO_REPLY"
+ msgid "Auto reply"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_DSQ"
++msgid "Digital squelch"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_CSQL_CODE"
++msgid "CSQL code"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_POCKET"
++msgid "Pocket beep"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_DPRS_PTT"
+ msgid "D-PRS on PTT"
+diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
+index f840722a..50ff8a1a 100644
+--- a/core/ui/ui_app.c
++++ b/core/ui/ui_app.c
+@@ -591,10 +591,56 @@ static void recent_text_update(const radio_view_t *v)
+ #if CONFIG_DSTAR
+ // D-STAR notices from the headers heard (JARL STD 6.0 4.1.1 c): a repeater's or gateway's answer to our call, once
+ // per answer, and an emergency call, once per call (EA1NK, 2026-12-24)
++static void banner(uint8_t kind, bool warn, uint32_t id, const char *title, const char *text);
++static void vibrate(uint8_t vibe);
++
++// Pocket beep (the ID-92's): a call that opened the digital squelch is announced by a banner, kept until BACK, and a
++// beep every POCKET_BEEP_MS for POCKET_MS
++#define POCKET_BEEP_MS	5000u
++#define POCKET_MS	30000u
++static void dstar_pocket(const radio_view_t *v)
++{
++	static uint8_t seen;
++	static bool started, ringing;
++	static uint32_t since, beeped;
++	if (!started || v->ch.mode != RADIO_MODE_DSTAR) {	// a new engine counts from 0 again
++		started = true;
++		seen = v->dstar.pocket_seq;
++		ringing = false;
++		return;
++	}
++	if (v->dstar.pocket_seq != seen) {
++		seen = v->dstar.pocket_seq;
++		char title[UI_BANNER_TEXT];
++		sbuf_t b;
++		sb_init(&b, title, sizeof title);
++		sb_str(&b, TR(DSTAR_POCKET_CALLED, "Called by "));
++		sb_str(&b, v->dstar.source[0] ? v->dstar.source : "?");
++		banner(UI_BANNER_INFO, false, 0, title, TR(HINT_BACK_CLEARS, "Back clears"));
++		ui_st.banner.hold = true;
++		ringing = true;
++		since = beeped = now;
++		ui_svc_beep(UI_BEEP_CALL_ALERT);
++		vibrate(UI_VIBE_CALL);
++		return;
++	}
++	if (!ringing)
++		return;
++	if (ui_st.banner.kind != UI_BANNER_INFO || now - since >= POCKET_MS) {
++		ringing = false;	// cleared with BACK, or its time is over
++		return;
++	}
++	if (now - beeped >= POCKET_BEEP_MS) {
++		beeped = now;
++		ui_svc_beep(UI_BEEP_CALL_ALERT);
++	}
++}
++
+ static void dstar_notices(const radio_view_t *v)
+ {
+ 	static uint8_t seen_reply;
+ 	static bool emergency_told;
++	dstar_pocket(v);
+ 	if (v->ch.mode != RADIO_MODE_DSTAR)
+ 		return;
+ 	if (v->dstar.reply == 0)
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index fc6d7618..b0366412 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -11157,6 +11157,8 @@ static const set_item_t s_mode_dmr[] = {
+ };
+ #define MODE_DSTAR	CONFIG_DSTAR
+ #if MODE_DSTAR
++static const int16_t v_dstar_dsq[] = { 0, 1, 2 };
++static const tr_id_t n_dstar_dsq[] = { TRN(VALUE_OFF, "Off"), TRX(VALUE_DSQL, "DSQL"), TRX(VALUE_CSQL, "CSQL") };
+ static const set_item_t s_mode_dstar[] = {
+ 	ACTION(TRN(MODES_ROW_MY_CALLSIGN, "My callsign"), "D-STAR MYCALL radio name identity", SA_ID_MYCALL),
+ 	ACTION(TRN(MODES_ROW_MY_SUFFIX, "My suffix"), "D-STAR callsign suffix identity", SA_ID_DSTAR),
+@@ -11173,6 +11175,10 @@ static const set_item_t s_mode_dstar[] = {
+ 	TOGGLE(TRN(DSTAR_SET_FM_DETECT, "FM detect"), "D-STAR hear analog FM auto detect", UI_SET_DSTAR_FM_DETECT),
+ 	// An individual call to us answered on its own with our TX message (the ID-92's AUTO REPLY)
+ 	TOGGLE(TRN(DSTAR_SET_AUTO_REPLY, "Auto reply"), "D-STAR automatic answer reply", UI_SET_DSTAR_AUTO_REPLY),
++	// The ID-92's digital squelch: DSQL opens for calls to our callsign, CSQL for our code (sent with our calls)
++	LIST(TRN(DSTAR_SET_DSQ, "Digital squelch"), "D-STAR DSQL CSQL squelch", UI_SET_DSTAR_DSQ, v_dstar_dsq, n_dstar_dsq),
++	NUMBER(TRN(DSTAR_SET_CSQL_CODE, "CSQL code"), "D-STAR code squelch", UI_SET_DSTAR_CSQL_CODE, 0, 99, 1, NULL),
++	TOGGLE(TRN(DSTAR_SET_POCKET, "Pocket beep"), "D-STAR called alert beep", UI_SET_DSTAR_POCKET),
+ #if CONFIG_APRS && CONFIG_POSITION
+ 	TOGGLE(TRN(SET_LABEL_DPRS_PTT, "D-PRS on PTT"), "D-STAR APRS position", UI_SET_DSTAR_DPRS),
+ #endif
+diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
+index 59986256..7eb5be25 100644
+--- a/core/ui/ui_svc.h
++++ b/core/ui/ui_svc.h
+@@ -547,6 +547,9 @@ typedef enum {
+ 	UI_SET_DSTAR_BK,	// D-STAR: our calls with the break-in flag, 0 / 1, RAM only
+ 	UI_SET_DSTAR_FM_DETECT,	// D-STAR: an FM signal on a D-STAR channel heard in FM, 0 / 1 (DSTAR_OPT_FM_DETECT)
+ 	UI_SET_DSTAR_AUTO_REPLY,	// D-STAR: an individual call answered with our message, 0 / 1 (DSTAR_OPT_AUTO_REPLY)
++	UI_SET_DSTAR_DSQ,	// D-STAR digital squelch: 0 off, 1 DSQL (our callsign), 2 CSQL (the code)
++	UI_SET_DSTAR_CSQL_CODE,	// D-STAR: the CSQL code, 0-99
++	UI_SET_DSTAR_POCKET,	// D-STAR: pocket beep, 0 / 1 (DSTAR_OPT_POCKET)
+ 	UI_SET_UTC_OFFSET,	// local time's offset east of UTC in minutes, -720..840 by 15 (settings_t.utc_quarters; CONFIG_RTC)
+ 	UI_SET_COUNT
+ } ui_setting_t;
+diff --git a/core/ui/ui_svc_storage.c b/core/ui/ui_svc_storage.c
+index 2c4ed839..95a2def4 100644
+--- a/core/ui/ui_svc_storage.c
++++ b/core/ui/ui_svc_storage.c
+@@ -169,6 +169,7 @@ static bool dpmr_wide_post(void);
+ #endif
+ #if CONFIG_DSTAR
+ static bool dstar_options_post(uint8_t opts);	// D-STAR's options (below, with its message memories)
++static bool job_busy(void);
+ #endif
+ 
+ #if CONFIG_NXDN
+@@ -194,6 +195,12 @@ int32_t ui_svc_setting_get(uint8_t id)
+ 		return (radio_dstar_options() & DSTAR_OPT_FM_DETECT) != 0;
+ 	if (id == UI_SET_DSTAR_AUTO_REPLY)
+ 		return (radio_dstar_options() & DSTAR_OPT_AUTO_REPLY) != 0;
++	if (id == UI_SET_DSTAR_DSQ)
++		return (radio_dstar_options() & DSTAR_OPT_DSQL) ? 1 : (radio_dstar_options() & DSTAR_OPT_CSQL) ? 2 : 0;
++	if (id == UI_SET_DSTAR_CSQL_CODE)
++		return radio_dstar_csql_code();
++	if (id == UI_SET_DSTAR_POCKET)
++		return (radio_dstar_options() & DSTAR_OPT_POCKET) != 0;
+ 	if (id == UI_SET_DSTAR_EMR)
+ 		return (radio_dstar_tx_flags() & DSTAR_FLAG_EMERGENCY) != 0;
+ 	if (id == UI_SET_DSTAR_BK)
+@@ -601,9 +608,20 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
+ #endif
+ 	switch (id) {
+ #if CONFIG_DSTAR
++	case UI_SET_DSTAR_DSQ: {
++		uint8_t o = (uint8_t)(radio_dstar_options() & ~(DSTAR_OPT_DSQL | DSTAR_OPT_CSQL));
++		return dstar_options_post(value == 1 ? (uint8_t)(o | DSTAR_OPT_DSQL) : value == 2 ? (uint8_t)(o | DSTAR_OPT_CSQL) : o);
++	}
++	case UI_SET_DSTAR_CSQL_CODE:
++		if (value < 0 || value > 99 || job_busy())
++			return false;
++		radio_dstar_set_csql_code((uint8_t)value);
++		return dstar_options_post(radio_dstar_options());
+ 	case UI_SET_DSTAR_FM_DETECT:
++	case UI_SET_DSTAR_POCKET:
+ 	case UI_SET_DSTAR_AUTO_REPLY: {
+-		uint8_t bit = id == UI_SET_DSTAR_FM_DETECT ? DSTAR_OPT_FM_DETECT : DSTAR_OPT_AUTO_REPLY;
++		uint8_t bit = id == UI_SET_DSTAR_FM_DETECT ? DSTAR_OPT_FM_DETECT : id == UI_SET_DSTAR_POCKET ?
++			DSTAR_OPT_POCKET : DSTAR_OPT_AUTO_REPLY;
+ 		uint8_t o = radio_dstar_options();
+ 		return dstar_options_post(value ? (uint8_t)(o | bit) : (uint8_t)(o & ~bit));
+ 	}
+@@ -1430,7 +1448,8 @@ static uint8_t pending_dstar_opts;
+ static void dstar_opts_job(void *ctx)
+ {
+ 	(void)ctx;
+-	if (!codeplug_kv_set(CODEPLUG_KEY_DSTAR_OPTS, &pending_dstar_opts, 1))
++	uint8_t b[2] = { pending_dstar_opts, radio_dstar_csql_code() };	// the options, then the CSQL code
++	if (!codeplug_kv_set(CODEPLUG_KEY_DSTAR_OPTS, b, sizeof b))
+ 		save_failed(TRN(STORE_ERR_CODEPLUG_WRITE, "Couldn't write the codeplug: not saved"));
+ }
+ 
+diff --git a/tests/host/dstarLateHeaderTest.c b/tests/host/dstarLateHeaderTest.c
+index 7439b84a..4ce3ddfc 100644
+--- a/tests/host/dstarLateHeaderTest.c
++++ b/tests/host/dstarLateHeaderTest.c
+@@ -8,7 +8,8 @@
+ static const dstar_header_t expected = {
+ 	.my = "N0CALL  ", .ur = "CQCQCQ  ", .rpt1 = "DIRECT  ", .rpt2 = "DIRECT  ", .suffix = "TEST",
+ };
+-static unsigned starts, late_headers, messages;
++static unsigned starts, late_headers, messages, codes;
++static int code = -1;
+ 
+ static void start(const dstar_header_t *header, void *ctx)
+ {
+@@ -31,9 +32,16 @@ static void message(const char *text, void *ctx)
+ 	messages++;
+ }
+ 
+-static void send_cycle(dstar_stream_t *receiver, uint8_t *raw, unsigned cycle)
++static void heard_code(uint8_t c, void *ctx)
++{
++	(void)ctx;
++	code = c;
++	codes++;
++}
++
++static void send_cycle_csql(dstar_stream_t *receiver, uint8_t *raw, unsigned cycle, uint8_t csql)
+ {
+-	const dstar_tx_data_t data = { .message = "TEST MESSAGE        " };
++	const dstar_tx_data_t data = { .message = "TEST MESSAGE        ", .csql = csql };
+ 	const uint8_t voice[DSTAR_VOICE_BYTES] = {0};
+ 	for (unsigned seq = 0; seq < DSTAR_SUPERFRAME_FRAMES; seq++) {
+ 		uint8_t pcm[DSTAR_FRAME_BYTES], slow[DSTAR_SLOW_DATA_BYTES];
+@@ -44,6 +52,11 @@ static void send_cycle(dstar_stream_t *receiver, uint8_t *raw, unsigned cycle)
+ 	}
+ }
+ 
++static void send_cycle(dstar_stream_t *receiver, uint8_t *raw, unsigned cycle)
++{
++	send_cycle_csql(receiver, raw, cycle, 0);
++}
++
+ int main(void)
+ {
+ 	const dstar_stream_ops_t ops = { .start = start, .message = message, .late_header = late_header };
+@@ -61,6 +74,16 @@ int main(void)
+ 	assert(starts == 1 && late_headers == 1 && !messages);
+ 	send_cycle(&receiver, raw, 1);
+ 	assert(starts == 1 && late_headers == 1 && !messages);
+-	puts("D-STAR late entry, CRC rejection and all route fields passed");
++	// JARL 6.5: with the code squelch's block first in each superframe (code 23 sent as C2 23 23), the code is heard
++	// and the repeated header, one block later, still gives the late entry (EA1NK, 2026-12-24)
++	const dstar_stream_ops_t csql_ops = { .start = start, .message = message, .late_header = late_header,
++		.code = heard_code };
++	dstar_stream_init(&receiver, &csql_ops, NULL);
++	starts = late_headers = 0;
++	send_cycle_csql(&receiver, raw, 0, 24);
++	send_cycle_csql(&receiver, raw, 1, 24);
++	send_cycle_csql(&receiver, raw, 1, 24);
++	assert(late_headers == 1 && codes >= 2 && code == 23);
++	puts("D-STAR late entry, CRC rejection and all route fields passed; code squelch heard, late entry with it");
+ 	return 0;
+ }
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index 86fabf0d..dbd08336 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -14756,8 +14756,11 @@ static struct {
+ 	unsigned frames;
+ 	uint64_t energy;
+ 	uint32_t voice_hash;
++	int code;	// the CSQL code heard last (JARL 6.5), -1 none
+ } dstar_far;
+ 
++static void dstar_far_code(uint8_t code, void *ctx) { (void)ctx; dstar_far.code = code; }
++
+ static void dstar_far_start(const dstar_header_t *header, void *ctx)
+ {
+ 	(void)ctx;
+@@ -14844,7 +14847,8 @@ static void test_dstar_msgs(void)
+ 
+ static void test_dstar_memory(void)
+ {
+-	static const dstar_engine_hooks_t hooks = { .rx = { dstar_far_start, dstar_far_voice, dstar_far_end } };
++	static const dstar_engine_hooks_t hooks = { .rx = { dstar_far_start, dstar_far_voice, dstar_far_end,
++		.code = dstar_far_code } };
+ 	static dstar_engine_t far;
+ 	const codeplug_tag_t tag = { .kind = CODEPLUG_KIND_DSTAR, .system = CODEPLUG_SYSTEM_NONE, .flags = CODEPLUG_TAG_TX };
+ 	static const uint8_t route[] = "REF030CLZL2CWA BZL2CWA G";
+@@ -15270,6 +15274,57 @@ static void test_dstar_memory(void)
+ 			CHECK((dstar_far.header.flags[0] & DSTAR_FLAG_RESULT) == (before.flags[0] & DSTAR_FLAG_RESULT) &&
+ 			      !memcmp(dstar_far.header.ur, before.ur, 8));
+ 		}
++		// Digital squelch (Modes > D-STAR, the ID-92's): CSQL sends our code after each sync and opens only for it, DSQL
++		// opens only for calls to our callsign, and pocket beep counts the calls that opened it; the call still shows
++		{
++			dstar_far.code = -1;
++			CHECK(ui_svc_setting_set(UI_SET_DSTAR_CSQL_CODE, 23));
++			storage_job_poll();
++			CHECK(ui_svc_setting_set(UI_SET_DSTAR_DSQ, 2));
++			storage_job_poll();
++			CHECK(ui_svc_setting_set(UI_SET_DSTAR_POCKET, 1));
++			storage_job_poll();
++			CHECK(ui_svc_setting_get(UI_SET_DSTAR_DSQ) == 2 && ui_svc_setting_get(UI_SET_DSTAR_CSQL_CODE) == 23 &&
++			      ui_svc_setting_get(UI_SET_DSTAR_POCKET) == 1);
++			uint8_t kept[2] = {0, 0};
++			CHECK(codeplug_kv_get(CODEPLUG_KEY_DSTAR_OPTS, kept, 2) == 2 && kept[1] == 23 &&
++			      (kept[0] & DSTAR_OPT_CSQL) && (kept[0] & DSTAR_OPT_POCKET));
++			air_session_tx_clear(&far.session);
++			req(RREQ_PTT, 1);
++			run(800);
++			req(RREQ_PTT, 0);
++			run(500);
++			CHECK(dstar_far.code == 23);	// our call carries the code
++			static const struct { int dsq; uint8_t csql; bool to_us, opens; } calls[] = {
++				{ 2, 0, false, false },		// CSQL, a call with no code
++				{ 2, 13, false, false },	// CSQL, code 12
++				{ 2, 24, false, true },		// CSQL, our code 23
++				{ 1, 0, false, false },		// DSQL, a call to someone else
++				{ 1, 0, true, true },		// DSQL, a call to our callsign
++				{ 0, 0, false, true },		// off: every call
++			};
++			for (unsigned i = 0; i < sizeof calls / sizeof calls[0]; i++) {
++				CHECK(ui_svc_setting_set(UI_SET_DSTAR_DSQ, calls[i].dsq));
++				storage_job_poll();
++				dstar_header_t h = reply;
++				if (calls[i].to_us)
++					memcpy(h.ur, before.my, 8);
++				uint8_t pocket = sm.view.dstar.pocket_seq;
++				air_session_tx_clear(&far.session);
++				far.tx_data.csql = calls[i].csql;
++				CHECK(dstar_engine_prime(&far, &h) && air_session_tx_go(&far.session));
++				run(900);
++				CHECK(sm.view.dstar.rx && sm.view.dstar.sq_closed == !calls[i].opens &&
++				      sm.view.dstar.played == calls[i].opens);
++				dstar_engine_stop(&far);
++				run(500);
++				// pocket beep: a call that opened DSQL or CSQL, not every call with the squelch off
++				CHECK(sm.view.dstar.pocket_seq == (uint8_t)(pocket + (calls[i].opens && calls[i].dsq ? 1 : 0)));
++			}
++			far.tx_data.csql = 0;
++			CHECK(ui_svc_setting_set(UI_SET_DSTAR_POCKET, 0));
++			storage_job_poll();
++		}
+ 		// The far station's call again, so the checks below find it as they expect (ended, DONE)
+ 		air_session_tx_clear(&far.session);
+ 		CHECK(dstar_engine_prime(&far, &reply) && air_session_tx_go(&far.session));
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index efabff6c..9aa1144b 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -1226,6 +1226,9 @@ static const flow_t flows[] = {
+ 	{ "S D-STAR emergency transmit", DSTAR_TX_MESSAGE " down", "ok", "focus=Emergency_(EMR)", 1, false },
+ 	{ "S D-STAR FM detect", DSTAR_TX_MESSAGE " down down down", "ok", "focus=FM_detect", 1, false },
+ 	{ "S D-STAR auto reply", DSTAR_TX_MESSAGE " down down down down", "ok", "focus=Auto_reply", 1, false },
++	{ "S D-STAR digital squelch DSQL", DSTAR_TX_MESSAGE " down down down down down", "ok", "focus=Digital_squelch", 1, false },
++	{ "S D-STAR CSQL code", DSTAR_TX_MESSAGE " down down down down down down", "ok", "focus=CSQL_code", 1, false },
++	{ "S D-STAR pocket beep", DSTAR_TX_MESSAGE " down down down down down down down", "ok", "focus=Pocket_beep", 1, false },
+ 	{ "S D-STAR tone low cut", DSTAR_TONE " ok", "ok", "focus=TX_tone shows=Low_cut", 1, false },
+ 	{ "S D-STAR tone bright", DSTAR_TONE " ok ok", "ok", "focus=TX_tone shows=Bright", 1, false },
+ 	{ "S D-STAR tone returns to Treble", DSTAR_TONE " ok ok ok", "ok", "focus=TX_tone shows=Treble", 1, false },

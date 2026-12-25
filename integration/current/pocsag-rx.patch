@@ -1,0 +1,796 @@
+diff --git a/core/radio/radio.h b/core/radio/radio.h
+index f27d1513..318310af 100644
+--- a/core/radio/radio.h
++++ b/core/radio/radio.h
+@@ -565,6 +565,7 @@ typedef struct {
+ 		uint8_t wpm, tx_deny;
+ 		uint8_t data_mode;	// a data receiver is on: RADIO_DATA_x
+ 		uint16_t acars_last;	// the newest ACARS message kept (radio_acars_get), 0 = none since start-up
++		uint16_t pocsag_last;	// the same of POCSAG (radio_pocsag_get)
+ 		uint16_t data_ok, data_bad;	// blocks received and damaged since the session began
+ 		bool active, preview, evidence, refused, key_armed, rf_tx, rf_envelope;
+ 	} cw;
+@@ -766,10 +767,11 @@ enum {
+ 	CW_CONFIG, CW_RX_START, CW_RX_STOP, CW_PREVIEW_CQ, CW_PREVIEW_CALL, CW_PREVIEW_73,
+ 	CW_KEY_DOWN, CW_KEY_UP, CW_PREVIEW_TEXT, CW_CANCEL, CW_KEY_ARM,
+ 	CW_SEND_CQ, CW_SEND_CALL, CW_SEND_73, CW_SEND_TEXT, CW_RX_RF_START,
+-	CW_RX_ACARS, CW_RX_AIS
++	CW_RX_ACARS, CW_RX_AIS, CW_RX_POCSAG
+ };
+ void radio_req_cw(uint8_t action, uint8_t wpm, uint16_t pitch_hz);
+-enum { RADIO_DATA_OFF, RADIO_DATA_ACARS, RADIO_DATA_AIS };
++enum { RADIO_DATA_OFF, RADIO_DATA_ACARS, RADIO_DATA_AIS, RADIO_DATA_POCSAG };
++#define RADIO_DAPNET		439987500u	// amateur paging in Europe
+ #define RADIO_AIS_1		161975000u	// the two channels of AIS
+ #define RADIO_AIS_2		162025000u
+ #define RADIO_AIS_KEPT		16u
+@@ -784,12 +786,15 @@ void radio_ais_both(bool on);
+ typedef struct {
+ 	uint32_t ms;		// hal_millis() when it was received
+ 	uint16_t id;		// 1 for the first one kept, then one more each
+-	char text[RADIO_ACARS_TEXT];	// "ADDRESS LB text": the aircraft's 7 characters, the label's 2
++	char text[RADIO_ACARS_TEXT];	// "ADDRESS LB text": the aircraft's 7 characters, the label's 2. A page:
++					// "NNNNNNN Fr text": its number, function A - D, rate 5, 1 or 2 (512, 1200, 2400)
+ } radio_acars_t;
+ // One of the last RADIO_ACARS_KEPT messages (ids up to view.cw.acars_last); false: no longer kept. For the UI task
+ bool radio_acars_get(uint16_t id, radio_acars_t *out);
++bool radio_pocsag_get(uint16_t id, radio_acars_t *out);
+ // Keep messages without text as well (link tests, acknowledgments). Off at start-up: they are only counted
+ void radio_acars_keep_empty(bool keep);
++void radio_pocsag_keep_empty(bool keep);
+ bool radio_req_cw_text(const char *text, uint8_t len, uint8_t wpm, uint16_t pitch_hz);
+ bool radio_req_cw_send_text(const char *text, uint8_t len, uint8_t wpm, uint16_t pitch_hz);
+ #endif
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index 3d6708c7..8aa1cce0 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -11506,10 +11506,11 @@ static void monitor_tick(radio_sm_t *sm, uint32_t now_ms)
+ #endif
+ 
+ #if CONFIG_CW
+-// The decoders of the Phase 2 build's data RX (experimental/data-rx); only ACARS is called here, the rest isn't linked
++// The decoders of the Phase 2 build's data RX (experimental/data-rx): what isn't called here isn't linked
+ #pragma GCC diagnostic push
+ #pragma GCC diagnostic ignored "-Wunused-function"
+ #include "radio/acars_rx.h"
++#include "radio/pocsag_rx.h"
+ #pragma GCC diagnostic pop
+ #define CW_ENVELOPE_DBM (-105)
+ #define CW_AUDIO_STALL_MS 160u
+@@ -11533,6 +11534,8 @@ static void data_rx_reset(radio_sm_t *sm)
+ {
+ 	if (sm->view.cw.data_mode == RADIO_DATA_AIS)
+ 		ais_reset(sm->data_rx);
++	else if (sm->view.cw.data_mode == RADIO_DATA_POCSAG)
++		pocsag_reset(sm->data_rx);
+ 	else
+ 		acars_reset(sm->data_rx);
+ }
+@@ -11577,44 +11580,50 @@ static bool cw_tool_available(const radio_sm_t *sm)
+ 	return cw_channel_ok(sm, 0);
+ }
+ 
+-static radio_acars_t acars_kept[RADIO_ACARS_KEPT];
+-static volatile uint8_t acars_writes;
+-static volatile bool acars_empty;	// keep messages without text as well
++// The messages kept, of ACARS and of POCSAG
++enum { KEPT_ACARS, KEPT_POCSAG, KEPT_KINDS };
++static radio_acars_t text_kept[KEPT_KINDS][RADIO_ACARS_KEPT];
++static volatile uint8_t text_writes;
++static volatile bool text_empty[KEPT_KINDS];	// keep messages without text as well
+ 
+-void radio_acars_keep_empty(bool keep) { acars_empty = keep; }
++void radio_acars_keep_empty(bool keep) { text_empty[KEPT_ACARS] = keep; }
++void radio_pocsag_keep_empty(bool keep) { text_empty[KEPT_POCSAG] = keep; }
+ 
+-static void acars_keep(radio_sm_t *sm, const data_text_t *t, uint32_t now_ms)
++static void text_keep(radio_sm_t *sm, unsigned kind, const data_text_t *t, uint32_t now_ms)
+ {
+-	_Static_assert(sizeof t->s == RADIO_ACARS_TEXT, "ACARS text");
+-	sm->view.cw.data_ok++;
++	_Static_assert(sizeof t->s == RADIO_ACARS_TEXT, "message text");
++	uint16_t *last = kind == KEPT_ACARS ? &sm->view.cw.acars_last : &sm->view.cw.pocsag_last;
+ 	changed(sm);
+ 	uint8_t i = RADIO_ACARS_BODY;
+ 	while (i < t->len && t->s[i] == ' ')
+ 		i++;
+-	if (i >= t->len && !acars_empty)
++	if (i >= t->len && !text_empty[kind])
+ 		return;
+-	if (++sm->view.cw.acars_last == 0)
+-		sm->view.cw.acars_last = 1;
+-	radio_acars_t *m = &acars_kept[sm->view.cw.acars_last % RADIO_ACARS_KEPT];
++	if (++*last == 0)
++		*last = 1;
++	radio_acars_t *m = &text_kept[kind][*last % RADIO_ACARS_KEPT];
+ 	m->ms = now_ms;
+-	m->id = sm->view.cw.acars_last;
++	m->id = *last;
+ 	memcpy(m->text, t->s, sizeof m->text);
+ 	__asm__ volatile ("" : : : "memory");
+-	acars_writes++;
++	text_writes++;
+ }
+ 
+-bool radio_acars_get(uint16_t id, radio_acars_t *out)
++static bool text_get(unsigned kind, uint16_t id, radio_acars_t *out)
+ {
+ 	uint8_t before;
+ 	do {	// the radio task has the higher priority: a copy it broke into is made again
+-		before = acars_writes;
++		before = text_writes;
+ 		__asm__ volatile ("" : : : "memory");
+-		*out = acars_kept[id % RADIO_ACARS_KEPT];
++		*out = text_kept[kind][id % RADIO_ACARS_KEPT];
+ 		__asm__ volatile ("" : : : "memory");
+-	} while (before != acars_writes);
++	} while (before != text_writes);
+ 	return id != 0 && out->id == id;
+ }
+ 
++bool radio_acars_get(uint16_t id, radio_acars_t *out) { return text_get(KEPT_ACARS, id, out); }
++bool radio_pocsag_get(uint16_t id, radio_acars_t *out) { return text_get(KEPT_POCSAG, id, out); }
++
+ // The blocks damaged among these samples: the address, the label and the start of text came through, the rest didn't
+ static unsigned acars_feed(acars_rx_t *r, const int16_t *pcm, unsigned n)
+ {
+@@ -11722,6 +11731,25 @@ static void ais_feed(radio_sm_t *sm, ais_rx_t *r, const int16_t *pcm, unsigned n
+ 	changed(sm);
+ }
+ 
++static void pocsag_feed(radio_sm_t *sm, pocsag_rx_t *r, const int16_t *pcm, unsigned n, uint32_t now_ms)
++{
++	uint16_t good = r->good, bad = r->bad;
++	for (unsigned i = 0; i < n; i++) {
++		uint8_t sequence = r->last.sequence;
++		pocsag_sample(r, pcm[i]);
++		if (r->last.sequence != sequence)
++			text_keep(sm, KEPT_POCSAG, &r->last, now_ms);
++	}
++	sm->view.cw.data_ok += (uint16_t)(r->good - good);
++	sm->view.cw.data_bad += (uint16_t)(r->bad - bad);
++}
++
++typedef union {		// one at a time
++	acars_rx_t acars;
++	ais_rx_t ais;
++	pocsag_rx_t pocsag;
++} data_scratch_t;
++
+ static bool capture_start(radio_sm_t *sm, unsigned mode)
+ {
+ 	const hal_afsk_t *h = board.afsk;
+@@ -11731,19 +11759,18 @@ static bool capture_start(radio_sm_t *sm, unsigned mode)
+ 		return false;
+ #if RADIO_MDC_RX
+ 	// Same loan as MDC-1200. Both owners have stopped before this point.
+-	_Static_assert(sizeof(acars_rx_t) <= sizeof(afsk_demod_t), "Data RX scratch size");
+-	_Static_assert(sizeof(ais_rx_t) <= sizeof(acars_rx_t), "AIS scratch size");
+-	_Static_assert(_Alignof(acars_rx_t) <= _Alignof(afsk_demod_t), "Data RX alignment");
++	_Static_assert(sizeof(data_scratch_t) <= sizeof(afsk_demod_t), "Data RX scratch size");
++	_Static_assert(_Alignof(data_scratch_t) <= _Alignof(afsk_demod_t), "Data RX alignment");
+ 	size_t size;
+-	acars_rx_t *r = aprs_rx_scratch(&size);
++	data_scratch_t *r = aprs_rx_scratch(&size);
+ 	if (!r || size < sizeof(*r))
+ 		return false;
+ #else
+-	static acars_rx_t standalone;
+-	acars_rx_t *r = &standalone;
++	static data_scratch_t standalone;
++	data_scratch_t *r = &standalone;
+ #endif
+-	bool ais = mode == RADIO_DATA_AIS;
+-	if (!h->rx_data_start(ais ? AIS_RATE : 8000u, ais))
++	bool flat = mode != RADIO_DATA_ACARS;	// the discriminator itself
++	if (!h->rx_data_start(flat ? AIS_RATE : 8000u, flat))
+ 		return false;
+ 	memset(r, 0, sizeof(*r));
+ 	sm->data_rx = r;
+@@ -11884,7 +11911,8 @@ void radio_sm_cw_send_text(radio_sm_t *sm, const char *text, uint8_t len, uint32
+ static void cw_tool_request(radio_sm_t *sm, uint32_t control, uint32_t now_ms)
+ {
+ 	uint8_t action = (uint8_t)control;
+-	unsigned mode = action == CW_RX_ACARS ? RADIO_DATA_ACARS : action == CW_RX_AIS ? RADIO_DATA_AIS : RADIO_DATA_OFF;
++	unsigned mode = action == CW_RX_ACARS ? RADIO_DATA_ACARS : action == CW_RX_AIS ? RADIO_DATA_AIS :
++			action == CW_RX_POCSAG ? RADIO_DATA_POCSAG : RADIO_DATA_OFF;
+ 	if (sm->data_rx && action != CW_CANCEL && action != CW_RX_STOP)
+ 		return;
+ 	if (sm->view.cw.rf_tx && (uint8_t)control != CW_CANCEL)
+@@ -11899,6 +11927,7 @@ static void cw_tool_request(radio_sm_t *sm, uint32_t control, uint32_t now_ms)
+ 	case CW_RX_RF_START:
+ 	case CW_RX_ACARS:
+ 	case CW_RX_AIS:
++	case CW_RX_POCSAG:
+ 		if (cw_channel_ok(sm, mode) && !sm->view.cw.preview && !sm->cw_audio_guard) {
+ 			cw_receive_stop(sm);
+ 			sm->view.cw.key_armed = false;
+@@ -12046,7 +12075,7 @@ static void cw_receive_audio(radio_sm_t *sm, uint32_t now_ms)
+ 	}
+ 	int16_t samples[CW_AUDIO_BLOCK];
+ 	// Bound work even if a provider keeps producing samples while we drain it.
+-	for (unsigned budget = sm->view.cw.data_mode == RADIO_DATA_AIS ? 2048 : 1024; budget != 0;) {
++	for (unsigned budget = sm->view.cw.data_mode >= RADIO_DATA_AIS ? 2048 : 1024; budget != 0;) {
+ 		uint16_t max = budget < CW_AUDIO_BLOCK ? (uint16_t)budget : CW_AUDIO_BLOCK;
+ 		uint16_t n = h->rx_read(samples, max);
+ 		if (h->rx_discontinuity != NULL && h->rx_discontinuity()) {
+@@ -12069,6 +12098,10 @@ static void cw_receive_audio(radio_sm_t *sm, uint32_t now_ms)
+ 			ais_feed(sm, sm->data_rx, samples, n, now_ms);
+ 			continue;
+ 		}
++		if (sm->data_rx && sm->view.cw.data_mode == RADIO_DATA_POCSAG) {
++			pocsag_feed(sm, sm->data_rx, samples, n, now_ms);
++			continue;
++		}
+ 		if (sm->data_rx) {
+ 			acars_rx_t *r = sm->data_rx;
+ 			uint8_t sequence = r->last.sequence;
+@@ -12077,8 +12110,10 @@ static void cw_receive_audio(radio_sm_t *sm, uint32_t now_ms)
+ 				sm->view.cw.data_bad += (uint16_t)bad;
+ 				changed(sm);
+ 			}
+-			if (r->last.sequence != sequence)
+-				acars_keep(sm, &r->last, now_ms);
++			if (r->last.sequence != sequence) {
++				sm->view.cw.data_ok++;
++				text_keep(sm, KEPT_ACARS, &r->last, now_ms);
++			}
+ 			continue;
+ 		}
+ 		for (uint16_t i = 0; i < n; i++) {
+diff --git a/core/radio/radio_task.c b/core/radio/radio_task.c
+index fcd0b79b..7fc8cb84 100644
+--- a/core/radio/radio_task.c
++++ b/core/radio/radio_task.c
+@@ -799,7 +799,7 @@ static int32_t cw_control(uint8_t action, uint8_t wpm, uint16_t pitch_hz)
+ 
+ void radio_req_cw(uint8_t action, uint8_t wpm, uint16_t pitch_hz)
+ {
+-	if (action != CW_PREVIEW_TEXT && action != CW_SEND_TEXT && action <= CW_RX_AIS)
++	if (action != CW_PREVIEW_TEXT && action != CW_SEND_TEXT && action <= CW_RX_POCSAG)
+ 		post(RREQ_CW_TOOL, cw_control(action, wpm, pitch_hz), pdMS_TO_TICKS(50));
+ }
+ 
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index 6224295b..54ee19fc 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -4707,6 +4707,16 @@ msgctxt "AIS_DEST"
+ msgid "To"
+ msgstr "Destino"
+ 
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_DENIED"
++msgid "Press 1, stop scan"
++msgstr "Pulse 1, sin escaneo"
++
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_HINT"
++msgid "1 DAPNET  0 Empty"
++msgstr "1 DAPNET  0 Vacíos"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SIGNAL_TOOLS_TITLE"
+ msgid "Signal tools"
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index 35d99fb0..78bb6090 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -4707,6 +4707,16 @@ msgctxt "AIS_DEST"
+ msgid "To"
+ msgstr "Vers"
+ 
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_DENIED"
++msgid "Press 1, stop scan"
++msgstr "Tapez 1, sans balayage"
++
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_HINT"
++msgid "1 DAPNET  0 Empty"
++msgstr "1 DAPNET  0 Vides"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SIGNAL_TOOLS_TITLE"
+ msgid "Signal tools"
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index 879b0e59..8e47d28f 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -4707,6 +4707,16 @@ msgctxt "AIS_DEST"
+ msgid "To"
+ msgstr "Per"
+ 
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_DENIED"
++msgid "Press 1, stop scan"
++msgstr "Premi 1, ferma scansione"
++
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_HINT"
++msgid "1 DAPNET  0 Empty"
++msgstr "1 DAPNET  0 Vuoti"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SIGNAL_TOOLS_TITLE"
+ msgid "Signal tools"
+diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
+index d38c2770..b9d80af6 100644
+--- a/core/ui/lang/zh.po
++++ b/core/ui/lang/zh.po
+@@ -4709,6 +4709,16 @@ msgctxt "AIS_DEST"
+ msgid "To"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_DENIED"
++msgid "Press 1, stop scan"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_HINT"
++msgid "1 DAPNET  0 Empty"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "SIGNAL_TOOLS_TITLE"
+ msgid "Signal tools"
+diff --git a/core/ui/ui_find.c b/core/ui/ui_find.c
+index ea980bf1..a22c7f18 100644
+--- a/core/ui/ui_find.c
++++ b/core/ui/ui_find.c
+@@ -46,6 +46,7 @@ static const struct {
+ #if CONFIG_CW
+ 	{ TRX(ACARS_TITLE, "ACARS"), "aircraft airband data messages", SCR_ACARS },
+ 	{ TRX(AIS_TITLE, "AIS"), "ships marine vessels mmsi", SCR_AIS },
++	{ TRX(POCSAG_TITLE, "POCSAG"), "pager paging dapnet messages", SCR_POCSAG },
+ 	{ TRN(MORSE_TOOL_TITLE, "Morse"), "cw telegraph practice", SCR_MORSE },
+ #endif
+ 	{ TRX(WORD_VFO, "VFO"), NULL, SCR_ZONES },
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index a9a922e1..196c522b 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -8084,7 +8084,7 @@ static bool mixed_rx_start(void)
+ // Internal tool IDs stay independent of the shortcuts assigned to visible rows.
+ enum { T_SCAN, T_POSITION, T_HOTSPOT, T_USB_NET, T_SFR, T_ROAM, T_DIAG, T_APRS, T_BATTERY, T_ZONE_OFFER,
+        T_ZONE_SCAN, T_RX_EXT, T_VFO_SCAN_LOW, T_VFO_SCAN_HIGH, T_TONE_SCAN, T_RSSI_GRAPH, T_MONITOR_SCAN, T_CW,
+-       T_SATELLITE, T_NXDN_CHMAP, T_FREQ_COPY, T_ACARS, T_AIS, T_DTMF, T_COUNT };
++       T_SATELLITE, T_NXDN_CHMAP, T_FREQ_COPY, T_ACARS, T_AIS, T_POCSAG, T_DTMF, T_COUNT };
+ 
+ // Defined with the generic settings groups below; appended to Tools so every existing tool keeps its number
+ #if CONFIG_SCAN && CONFIG_UI_SETTINGS
+@@ -8117,7 +8117,7 @@ static bool tool_shown(uint16_t i)
+ 		return false;
+ #endif
+ 	}
+-	if (i == T_CW || i == T_ACARS || i == T_AIS) {
++	if (i == T_CW || i == T_ACARS || i == T_AIS || i == T_POCSAG) {
+ #if CONFIG_CW
+ 		return true;
+ #else
+@@ -8194,6 +8194,7 @@ static void tools_item(uint16_t row, ui_item_t *it)
+ 		[T_CW] = TRN(MORSE_TOOL_TITLE, "Morse"),
+ 		[T_ACARS] = TRX(ACARS_TITLE, "ACARS"),
+ 		[T_AIS] = TRX(AIS_TITLE, "AIS"),
++		[T_POCSAG] = TRX(POCSAG_TITLE, "POCSAG"),
+ #endif
+ #if CONFIG_SATELLITE_TLE
+ 		[T_SATELLITE] = TRN(SATELLITE_2, "Satellite"),
+@@ -8350,6 +8351,7 @@ static void tools_select(uint16_t row, bool hold)
+ 	case T_CW: ui_push(SCR_MORSE, 0); break;
+ 	case T_ACARS: ui_push(SCR_ACARS, 0); break;
+ 	case T_AIS: ui_push(SCR_AIS, 0); break;
++	case T_POCSAG: ui_push(SCR_POCSAG, 0); break;
+ #endif
+ 	case T_POSITION:
+ #if CONFIG_GPS && CONFIG_APRS_RX
+@@ -9135,6 +9137,13 @@ static void morse_leave(void) { radio_req_cw(CW_CANCEL, morse_speed, morse_pitch
+ // The last messages, newest first, under the frequency, the signal and how many came through; OK opens one whole.
+ // 1-4 tune the frequencies used in Europe, 0 keeps or drops the messages without text
+ static radio_acars_t acars_msg;		// the one being drawn, or open
++static bool acars_page;			// it is a POCSAG page
++
++static bool acars_load(bool page, uint16_t id)
++{
++	acars_page = page;
++	return page ? radio_pocsag_get(id, &acars_msg) : radio_acars_get(id, &acars_msg);
++}
+ 
+ // The message's own text, past the sequence number and flight its first ten characters are from an aircraft
+ // ("M50AIB12AB": a letter, two digits, a letter, the airline and four more); *flight then points to the flight
+@@ -9142,12 +9151,14 @@ static const char *acars_parse(const char **flight)
+ {
+ 	const char *t = acars_msg.text + RADIO_ACARS_BODY;
+ 	*flight = NULL;
+-	for (unsigned i = 0; i < 10u; i++) {
++	for (unsigned i = 0; i < 10u && !acars_page; i++) {
+ 		char c = t[i];
+ 		bool digit = c >= '0' && c <= '9', letter = c >= 'A' && c <= 'Z';
+ 		if (i == 0 || i == 3 ? !letter : i < 3 || i == 6 || i == 7 ? !digit : !digit && !letter)
+ 			return t;
+ 	}
++	if (acars_page)
++		return t;
+ 	*flight = t + 4;
+ 	return t + 10;
+ }
+@@ -9218,7 +9229,7 @@ static const char *acars_body(void) { return data_body(TR(ACARS_DENIED, "Tune AM
+ 
+ static void acars_item(uint16_t i, ui_item_t *it)
+ {
+-	if (!radio_acars_get((uint16_t)(ui_view()->cw.acars_last - i), &acars_msg))
++	if (!acars_load(false, (uint16_t)(ui_view()->cw.acars_last - i)))
+ 		return;
+ 	acars_name(it->label, sizeof it->label);
+ 	sbuf_t b;
+@@ -9230,7 +9241,9 @@ static void acars_item(uint16_t i, ui_item_t *it)
+ static void acars_select(uint16_t i, bool hold)
+ {
+ 	(void)hold;
+-	ui_push(SCR_ACARS_MSG, (uint16_t)(ui_view()->cw.acars_last - i));
++	uint16_t id = (uint16_t)(ui_view()->cw.acars_last - i);
++	if (acars_load(false, id))
++		ui_push(SCR_ACARS_MSG, id);
+ }
+ 
+ static void acars_enter(void) { radio_req_cw(CW_RX_ACARS, 0, 0); }
+@@ -9299,7 +9312,7 @@ static bool acars_line(uint16_t i, char *out, size_t cap)
+ static uint16_t acars_msg_count(void)
+ {
+ 	if (acars_msg.id != ui_frame()->arg)	// stays open when newer ones have taken its place
+-		radio_acars_get(ui_frame()->arg, &acars_msg);
++		acars_load(ui_frame()->scr == SCR_POCSAG_MSG, ui_frame()->arg);
+ 	char line[sizeof ((ui_item_t *)0)->label];
+ 	uint16_t n = 0;
+ 	while (acars_line(n, line, sizeof line))
+@@ -9563,6 +9576,85 @@ static const ui_scr_def_t ais_ship_screen = {
+ 	.title = ais_ship_title, .body = ais_ship_body, .count = ais_ship_count, .item = ais_ship_item,
+ };
+ 
++// --- POCSAG (pager messages, as the amateurs' DAPNET): on while the screen is open ---
++// The last messages by their text, newest first; OK opens one, under its number. 1 tunes DAPNET's frequency, 0 keeps or
++// drops the pages without text. Kept, opened and wrapped as ACARS's
++static uint16_t pocsag_count(void)
++{
++	uint16_t n = ui_view()->cw.pocsag_last;
++	return n < RADIO_ACARS_KEPT ? n : RADIO_ACARS_KEPT;
++}
++
++static const char *pocsag_body(void) { return data_body(TR(POCSAG_DENIED, "Press 1, stop scan")); }
++
++static void pocsag_item(uint16_t i, ui_item_t *it)
++{
++	if (!acars_load(true, (uint16_t)(ui_view()->cw.pocsag_last - i)))
++		return;
++	if (!acars_line(0, it->label, sizeof it->label)) {	// a tone page: its number
++		acars_name(it->label, sizeof it->label);
++	} else {
++		str_copy(it->label, sizeof it->label, acars_msg.text + RADIO_ACARS_BODY);
++		it->flags |= UI_ITEM_PREVIEW;
++	}
++	ui_sb_age(it->value, sizeof it->value, ui_st.now_ms - acars_msg.ms);
++}
++
++static void pocsag_select(uint16_t i, bool hold)
++{
++	(void)hold;
++	uint16_t id = (uint16_t)(ui_view()->cw.pocsag_last - i);
++	if (acars_load(true, id))
++		ui_push(SCR_POCSAG_MSG, id);
++}
++
++static void pocsag_enter(void) { radio_req_cw(CW_RX_POCSAG, 0, 0); }
++
++static bool pocsag_key(const input_event_t *ev)
++{
++	static bool empty;
++	if (ev->gesture != GESTURE_PRESS)
++		return false;
++	if (ev->action == ACT_DIGIT_0) {
++		empty = !empty;
++		radio_pocsag_keep_empty(empty);
++		ui_toast(empty ? TR(ACARS_EMPTY_ON, "Messages without text: on") :
++			TR(ACARS_EMPTY_OFF, "Messages without text: off"));
++	} else if (ev->action == ACT_DIGIT_0 + 1) {
++		data_tune(RADIO_DAPNET, CW_RX_POCSAG);
++	} else if (ev->action == ACT_SELECT && !ui_view()->cw.data_mode) {	// refused, or the channel changed: try again
++		pocsag_enter();
++	} else {
++		return false;
++	}
++	return true;
++}
++
++static const ui_scr_def_t pocsag_screen = {
++	.name = "pocsag", .flags = SF_LIST, .prefix = TRX(POCSAG_TITLE, "POCSAG"),
++	.hint = TRN(POCSAG_HINT, "1 DAPNET  0 Empty"), .empty = TRN(ACARS_NONE, "No message yet"),
++	.body = pocsag_body, .count = pocsag_count, .item = pocsag_item, .select = pocsag_select, .key = pocsag_key,
++	.enter = pocsag_enter, .leave = acars_leave,
++};
++
++// "D 1200 bit/s  14s ago"
++static const char *pocsag_msg_body(void)
++{
++	static char text[48];
++	sbuf_t b;
++	sb_init(&b, text, sizeof text);
++	sb_chr(&b, acars_msg.text[8]);
++	sb_str(&b, acars_msg.text[9] == '5' ? " 512 bit/s  " : acars_msg.text[9] == '1' ? " 1200 bit/s  " : " 2400 bit/s  ");
++	sb_age_long(&b, ui_st.now_ms - acars_msg.ms);
++	return text;
++}
++
++static const ui_scr_def_t pocsag_msg_screen = {
++	.name = "pocsag-msg", .flags = SF_LIST, .hint = TRN(HINT_BACK, "Back"),
++	.empty = TRN(ACARS_NO_TEXT, "No text"), .title = acars_msg_title, .body = pocsag_msg_body,
++	.count = acars_msg_count, .item = acars_msg_item,
++};
++
+ static const ui_scr_def_t morse_screen = {
+ 	.name = "morse", .flags = SF_LIST | SF_FIELD, .prefix = TRN(MORSE_TOOL_TITLE, "Morse"),
+ 	.hint = TRN(HINT_BACK, "Back"), .body = morse_body, .count = morse_count, .item = morse_item,
+@@ -9574,9 +9666,9 @@ static const ui_scr_def_t morse_screen = {
+ static uint16_t signal_tools_count(void)
+ {
+ #if CONFIG_MONITOR_SCAN && CONFIG_CW
+-	return 4;
++	return 5;
+ #elif CONFIG_CW
+-	return 3;
++	return 4;
+ #else
+ 	return 1;
+ #endif
+@@ -9592,7 +9684,8 @@ static void signal_tools_item(uint16_t i, ui_item_t *it)
+ #endif
+ #if CONFIG_CW
+ 	i = (uint16_t)(signal_tools_count() - i);
+-	str_copy(it->label, sizeof it->label, i == 1 ? "AIS" : i == 2 ? "ACARS" : TR(MORSE_TOOL_TITLE, "Morse"));
++	str_copy(it->label, sizeof it->label, i == 1 ? "POCSAG" : i == 2 ? "AIS" : i == 3 ? "ACARS" :
++		TR(MORSE_TOOL_TITLE, "Morse"));
+ #endif
+ }
+ 
+@@ -9607,7 +9700,7 @@ static void signal_tools_select(uint16_t i, bool hold)
+ #endif
+ #if CONFIG_CW
+ 	i = (uint16_t)(signal_tools_count() - i);
+-	ui_push(i == 1 ? SCR_AIS : i == 2 ? SCR_ACARS : SCR_MORSE, 0);
++	ui_push(i == 1 ? SCR_POCSAG : i == 2 ? SCR_AIS : i == 3 ? SCR_ACARS : SCR_MORSE, 0);
+ #endif
+ }
+ 
+@@ -12001,6 +12094,8 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
+ 	[SCR_ACARS_MSG] = &acars_msg_screen,
+ 	[SCR_AIS] = &ais_screen,
+ 	[SCR_AIS_SHIP] = &ais_ship_screen,
++	[SCR_POCSAG] = &pocsag_screen,
++	[SCR_POCSAG_MSG] = &pocsag_msg_screen,
+ #endif
+ #if CONFIG_MONITOR_SCAN || CONFIG_CW
+ 	[SCR_SIGNAL_TOOLS] = &signal_tools_screen,
+diff --git a/core/ui/ui_nav.h b/core/ui/ui_nav.h
+index b3af0b7a..f345b6e0 100644
+--- a/core/ui/ui_nav.h
++++ b/core/ui/ui_nav.h
+@@ -68,7 +68,7 @@ typedef enum {
+ #endif
+ #if CONFIG_CW
+ 	SCR_MORSE,
+-	SCR_ACARS, SCR_ACARS_MSG, SCR_AIS, SCR_AIS_SHIP,
++	SCR_ACARS, SCR_ACARS_MSG, SCR_AIS, SCR_AIS_SHIP, SCR_POCSAG, SCR_POCSAG_MSG,
+ #endif
+ #if CONFIG_MONITOR_SCAN || CONFIG_CW
+ 	SCR_SIGNAL_TOOLS,
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index 3c195159..00fd6d55 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -15320,6 +15320,79 @@ static void test_ais(void)
+ 	CHECK(!fm_capture && !sm.data_rx && !sm.view.cw.data_mode && hw.tx_calls == tx);
+ }
+ 
++static uint32_t pocsag_code(uint32_t w)
++{
++	uint32_t r = w << 11, v = r;
++	for (int i = 31; i > 10; i--)
++		if (v >> i & 1u)
++			v ^= 0xed200000u >> (31 - i);
++	r |= v;
++	return r | (uint32_t)__builtin_parity(r);
++}
++
++// A page to number 8 x n (the first frame), function D, 1200 bit/s, as the discriminator gives it at 32 kHz
++static void pocsag_burst(uint32_t n, const char *text, uint32_t damage)
++{
++	uint32_t words[34] = { 0x7cd215d8u, pocsag_code(n << 2 | 3u) }, data = 0;
++	unsigned k = 0, w = 2, len = (unsigned)strlen(text) * 7u;
++	for (unsigned i = 0; i < len || k != 0; i++) {
++		data = data << 1 | (i < len ? (uint32_t)text[i / 7u] >> i % 7u & 1u : 0);
++		if (++k == 20) {
++			words[w++] = pocsag_code(1u << 20 | data) ^ damage;
++			data = k = 0;
++		}
++	}
++	while (w < 17)
++		words[w++] = 0x7a89c197u;
++	words[w++] = 0x7cd215d8u;
++	while (w < 34)
++		words[w++] = 0x7a89c197u;
++	fm_pos = fm_count = 0;
++	for (unsigned t = 0; t * 3u < (576u + 34u * 32u) * 80u; t++) {
++		unsigned b = t * 3u / 80u, bit = b < 576u ? ~b & 1u : words[(b - 576u) / 32u] >> (31u - (b - 576u) % 32u) & 1u;
++		fm_samples[fm_count++] = (int16_t)(500 + (bit ? -6000 : 6000));
++		if (fm_count == 256u) {
++			now += 8u;
++			radio_sm_poll(&sm, now);
++			radio_sm_tick(&sm, now);
++			fm_pos = fm_count = 0;
++		}
++	}
++	now = (now + 4u) / 5u * 5u;
++}
++
++static void test_pocsag(void)
++{
++	radio_acars_t m;
++	setup_codeplug();
++	start();
++	int tx = hw.tx_calls;
++	uint16_t acars = sm.view.cw.acars_last;
++	sm.view.am = true;
++	req(RREQ_CW_TOOL, CW_RX_POCSAG);	// not on AM
++	CHECK(!fm_capture && sm.view.cw.refused);
++	sm.view.am = false;
++	req(RREQ_CW_TOOL, CW_RX_POCSAG);
++	CHECK(fm_capture && sm.view.cw.data_mode == RADIO_DATA_POCSAG && data_flat && data_rate == 32000);
++	pocsag_burst(250015, "EA1NK: test page", 0);
++	CHECK(sm.view.cw.data_ok == 1 && sm.view.cw.data_bad == 0 && sm.view.cw.pocsag_last == 1);
++	CHECK(radio_pocsag_get(1, &m) && strcmp(m.text, "2000120 D1 EA1NK: test page") == 0);
++	pocsag_burst(250015, "EA1NK: test page", 0x00d50800);	// nothing of it to read
++	CHECK(sm.view.cw.data_ok == 1 && sm.view.cw.pocsag_last == 1);
++	pocsag_burst(1, "", 0);	// a tone page: kept only when asked to
++	CHECK(sm.view.cw.data_ok == 2 && sm.view.cw.pocsag_last == 1);
++	radio_pocsag_keep_empty(true);
++	pocsag_burst(1, "", 0);
++	CHECK(sm.view.cw.pocsag_last == 2 && radio_pocsag_get(2, &m) && strcmp(m.text, "0000008 D1 ") == 0);
++	radio_pocsag_keep_empty(false);
++	CHECK(sm.view.cw.acars_last == acars && !radio_acars_get((uint16_t)(acars + 1u), &m));	// apart from ACARS's
++	req(RREQ_PTT, 1);
++	req(RREQ_PTT, 0);
++	CHECK(fm_capture && hw.tx_calls == tx);
++	req(RREQ_CW_TOOL, CW_RX_STOP);
++	CHECK(!fm_capture && !sm.data_rx && !sm.view.cw.data_mode);
++}
++
+ static void test_cw_audio_receive(void)
+ {
+ 	static const uint8_t speeds[] = { 5, 20, 40 };
+@@ -15588,6 +15661,7 @@ int main(int argc, char **argv)
+ 	test_cw_tool();
+ 	test_acars();
+ 	test_ais();
++	test_pocsag();
+ 	test_cw_audio_receive();
+ 	test_cw_rf();
+ #endif
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index 1496af65..2ffcef39 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -1917,6 +1917,14 @@ void radio_req_monitor_scan(uint8_t command)
+ #if CONFIG_CW
+ static radio_acars_t acars_kept[RADIO_ACARS_KEPT];
+ static bool acars_empty;
++static radio_acars_t pocsag_kept[RADIO_ACARS_KEPT];
++static bool pocsag_empty;
++bool radio_pocsag_get(uint16_t id, radio_acars_t *out)
++{
++	*out = pocsag_kept[id % RADIO_ACARS_KEPT];
++	return id != 0 && out->id == id;
++}
++void radio_pocsag_keep_empty(bool keep) { pocsag_empty = keep; }
+ static ais_station_t ais_kept[RADIO_AIS_KEPT];	// the last one heard first
+ static uint8_t ais_n;
+ uint8_t radio_ais_list(uint32_t mmsi[RADIO_AIS_KEPT])
+@@ -1966,10 +1974,12 @@ void radio_req_cw(uint8_t command, uint8_t wpm, uint16_t pitch)
+ 	case CW_RX_STOP: view.cw.refused = view.cw.active = false; view.cw.data_mode = 0; break;
+ 	case CW_RX_ACARS:
+ 	case CW_RX_AIS:
++	case CW_RX_POCSAG:
+ 		view.cw.refused = (view.am || radio_am_channel(&view.ch)) != (command == CW_RX_ACARS) || view.scan ||
+ 			view.ch.mode != RADIO_MODE_FM;
+ 		view.cw.active = !view.cw.refused;
+-		view.cw.data_mode = !view.cw.active ? RADIO_DATA_OFF : command == CW_RX_ACARS ? RADIO_DATA_ACARS : RADIO_DATA_AIS;
++		view.cw.data_mode = !view.cw.active ? RADIO_DATA_OFF : command == CW_RX_ACARS ? RADIO_DATA_ACARS :
++			command == CW_RX_AIS ? RADIO_DATA_AIS : RADIO_DATA_POCSAG;
+ 		view.cw.data_ok = view.cw.data_bad = 0;
+ 		break;
+ 	case CW_PREVIEW_CQ:
+@@ -3916,14 +3926,16 @@ static bool run_token(char *t, char *err, size_t len)
+ 		advance(100);
+ 		return true;
+ 	}
+-	if (strcmp(t, "acars") == 0 && arg != NULL) {	// a message received, _ for a space
+-		if (!view.cw.data_mode)
++	if ((strcmp(t, "acars") == 0 || strcmp(t, "page") == 0) && arg != NULL) {	// a message received, _ for a space
++		bool page = t[0] == 'p';
++		if (view.cw.data_mode != (page ? RADIO_DATA_POCSAG : RADIO_DATA_ACARS))
+ 			return false;
+ 		view.cw.data_ok++;
+-		if (strlen(arg) > RADIO_ACARS_BODY || acars_empty) {
+-			radio_acars_t *m = &acars_kept[++view.cw.acars_last % RADIO_ACARS_KEPT];
++		if (strlen(arg) > RADIO_ACARS_BODY || (page ? pocsag_empty : acars_empty)) {
++			uint16_t *last = page ? &view.cw.pocsag_last : &view.cw.acars_last;
++			radio_acars_t *m = &(page ? pocsag_kept : acars_kept)[++*last % RADIO_ACARS_KEPT];
+ 			memset(m, 0, sizeof *m);
+-			m->id = view.cw.acars_last;
++			m->id = *last;
+ 			m->ms = now_ms;
+ 			strncpy(m->text, arg, sizeof m->text - 1u);
+ 			for (char *c = m->text; *c; c++)
+diff --git a/tests/host/uiSignalToolsTest.c b/tests/host/uiSignalToolsTest.c
+index 7e9cd152..c2cf2961 100644
+--- a/tests/host/uiSignalToolsTest.c
++++ b/tests/host/uiSignalToolsTest.c
+@@ -297,7 +297,7 @@ static void signal_tools_access_test(const sim_geom_t *screen)
+ 	sim_reset(screen, SIM_MAP_K);
+ 	ui_push(SCR_TOOLS, 0);
+ 	const ui_scr_def_t *tools = ui_scr[SCR_TOOLS];
+-	bool have_scan = false, have_morse = false, have_acars = false, have_ais = false;
++	bool have_scan = false, have_morse = false, have_acars = false, have_ais = false, have_pocsag = false;
+ 	for (uint16_t i = 0; i < tools->count(); i++) {
+ 		ui_item_t item = {0};
+ 		tools->item(i, &item);
+@@ -305,8 +305,9 @@ static void signal_tools_access_test(const sim_geom_t *screen)
+ 		have_morse |= strcmp(item.label, "Morse") == 0;
+ 		have_acars |= strcmp(item.label, "ACARS") == 0;
+ 		have_ais |= strcmp(item.label, "AIS") == 0;
++		have_pocsag |= strcmp(item.label, "POCSAG") == 0;
+ 	}
+-	CHECK(have_scan && have_morse && have_acars && have_ais);
++	CHECK(have_scan && have_morse && have_acars && have_ais && have_pocsag);
+ }
+ 
+ // On while its screen is open, only on AM; the last messages, each whole in lines that break between words
+@@ -417,6 +418,30 @@ static void ais_test(const sim_geom_t *screen)
+ 	CHECK(run("back") && !sim_view()->cw.data_mode && sim_rec.tx_count == 0);
+ }
+ 
++// The pages by their text, apart from ACARS's messages
++static void pocsag_test(const sim_geom_t *screen)
++{
++	const ui_scr_def_t *list = ui_scr[SCR_POCSAG], *msg = ui_scr[SCR_POCSAG_MSG];
++	ui_item_t item = {0};
++	sim_reset(screen, SIM_MAP_K);
++	uint16_t before = sim_view()->cw.pocsag_last;
++	ui_push(SCR_POCSAG, 0);
++	CHECK(!sim_view()->cw.data_mode && strcmp(list->body(), "Press 1, stop scan") == 0);
++	CHECK(run("1") && sim_view()->ch.rx_hz == RADIO_DAPNET && sim_view()->cw.data_mode == RADIO_DATA_POCSAG);
++	CHECK(run("page:2000123_D1_M50AIB12AB_is_not_a_flight_in_a_page:_it_stays_whole_73"));
++	CHECK(sim_view()->cw.pocsag_last == before + 1u && list->count() >= 1);
++	list->item(0, &item);
++	CHECK(strncmp(item.label, "M50AIB12AB is not", 17) == 0 && (item.flags & UI_ITEM_PREVIEW) != 0);
++	CHECK(run("page:0000008_B5_") && sim_view()->cw.pocsag_last == before + 1u);	// a tone page: after 0 only
++	CHECK(run("0 page:0000008_B5_ ok expect:screen=pocsag-msg") && msg->count() == 0);
++	CHECK(strcmp(msg->title(), "0000008") == 0 && strncmp(msg->body(), "B 512 bit/s", 11) == 0);
++	CHECK(run("back 0 down ok expect:screen=pocsag-msg") && strcmp(msg->title(), "2000123") == 0);
++	CHECK(strncmp(msg->body(), "D 1200 bit/s", 12) == 0 && msg->count() > 1);
++	msg->item(0, &item);
++	CHECK(strncmp(item.label, "M50AIB12AB is", 13) == 0);
++	CHECK(run("back expect:screen=pocsag back") && !sim_view()->cw.data_mode && sim_rec.tx_count == 0);
++}
++
+ #if CONFIG_DTMF_MEMORY
+ static uint8_t selected_slot;
+ void radio_req_dtmf_memory(uint8_t slot) { selected_slot = slot; }
+@@ -517,6 +542,7 @@ int main(void)
+ 	signal_tools_access_test(screen);
+ 	acars_test(screen);
+ 	ais_test(screen);
++	pocsag_test(screen);
+ 	frequency_copy_test(screen);
+ 	monitor_rx_bands_test(screen);
+ 	monitor_analog_test(screen);

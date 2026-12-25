@@ -1,0 +1,290 @@
+diff --git a/core/radio/radio_nxdn.c b/core/radio/radio_nxdn.c
+index 1d85cb72..3ab2e2df 100644
+--- a/core/radio/radio_nxdn.c
++++ b/core/radio/radio_nxdn.c
+@@ -357,12 +357,13 @@ static uint32_t dpmr_typed(uint32_t typed, bool csf)
+ }
+ 
+ // PTT on a dPMR VFO or channel without a block of its own: the radio-wide addresses and code (Settings > Modes >
+-// dPMR). False: no own address set
+-static bool dpmr_radio_wide(uint32_t tx_hz, dpmr_tx_t *t)
++// dPMR), and its addressing (csf). False: no own address set
++static bool dpmr_radio_wide(uint32_t tx_hz, dpmr_tx_t *t, bool *csf)
+ {
+ 	uint8_t b[DPMR_WIDE_LEN];
+ 	dpmr_wide_t w;
+ 	dpmr_wide_decode(b, codeplug_mode_settings(CODEPLUG_KIND_DPMR, b, sizeof b), &w);
++	*csf = w.csf;
+ 	t->own = dpmr_typed(w.own, w.csf);
+ 	t->dst = dpmr_typed(w.dst, w.csf);
+ 	t->code = w.code != DPMR_CODE_AUTO ? w.code : dpmr_446_code(tx_hz, w.csf);
+@@ -387,8 +388,13 @@ static void params_channel(const channel_t *ch, uint16_t number, nxdn_engine_cfg
+ 			c->dpmr_call = (dpmr_tx_t){ .own = dc.own, .dst = dc.dst, .code = dc.code != DPMR_CODE_AUTO ?
+ 				dc.code : dpmr_446_code(ch->tx_hz, dc.csf) };
+ 			c->dpmr_can_tx = dc.dst != 0 && c->dpmr_call.code != DPMR_CC_NONE;
+-		} else if (loaded == 0 && dpmr_radio_wide(ch->tx_hz, &c->dpmr_call)) {	// no block: the radio's
+-			c->dpmr_can_tx = c->dpmr_call.dst != 0 && c->dpmr_call.code != DPMR_CC_NONE;
++		} else if (loaded == 0) {	// no block: the radio's
++			bool csf = false;
++			if (dpmr_radio_wide(ch->tx_hz, &c->dpmr_call, &csf))
++				c->dpmr_can_tx = c->dpmr_call.dst != 0 && c->dpmr_call.code != DPMR_CC_NONE;
++			// For the screens only: an open admission hears every call whatever these say (dpmr_admitted)
++			c->dpmr.csf = csf;
++			c->dpmr.own = c->dpmr_call.own;
+ 		}
+ 		return;
+ 	}
+@@ -906,8 +912,8 @@ bool radio_nxdn_poll(radio_nxdn_view_t *v)
+ 			if (n.dst != 0 && !group)
+ 				n.flags |= RADIO_NXDN_UNIT;
+ 			n.emergency = ev.rx_active && ev.dpmr.emergency;
+-			// What PTT calls, for the screens
+-			if (eng->cfg.dpmr_can_tx)
++			// What PTT calls, for the screens: shown even while PTT is refused (a code missing), so the setup shows
++			if (eng->cfg.dpmr_call.dst != 0)
+ 				(void)dpmr_address_text(eng->cfg.dpmr_call.dst, eng->cfg.dpmr.csf, n.talk_name);
+ 			(void)dpmr_address_text(eng->cfg.dpmr.own, eng->cfg.dpmr.csf, n.own_name);
+ 		}
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index c398494c..482df040 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -6808,6 +6808,21 @@ msgctxt "HW_FIX_SETTINGS_PATH"
+ msgid "Settings>Advanced>Hardware"
+ msgstr "Ajustes>Avanzado>Hardware"
+ 
++#: core/ui/ui_screens.c
++msgctxt "DENY_WHY_DPMR_NO_ID"
++msgid "dPMR: no own ID"
++msgstr "dPMR: sin ID propio"
++
++#: core/ui/ui_screens.c
++msgctxt "DENY_WHY_DPMR_NO_DST"
++msgid "dPMR: no destination"
++msgstr "dPMR: sin destino"
++
++#: core/ui/ui_screens.c
++msgctxt "DENY_WHY_DPMR_AUTO_CODE"
++msgid "Auto code: PMR446 only"
++msgstr "Cód. auto: solo PMR446"
++
+ #: core/ui/ui_screens.c
+ msgctxt "DENY_WHY_BANDS"
+ msgid "Bands "
+@@ -6855,7 +6870,7 @@ msgstr "Modo hotspot: sin PTT"
+ 
+ #: core/ui/ui_screens.c
+ msgctxt "DENY_WHY_DPMR_SETUP"
+-msgid "dPMR: ID or code missing"
++msgid "dPMR: ID/code missing"
+ msgstr "dPMR: falta ID o código"
+ 
+ #: core/ui/ui_screens.c
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index a08b0044..22303e0c 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -6808,6 +6808,21 @@ msgctxt "HW_FIX_SETTINGS_PATH"
+ msgid "Settings>Advanced>Hardware"
+ msgstr "Paramètres>Avancé>Matériel"
+ 
++#: core/ui/ui_screens.c
++msgctxt "DENY_WHY_DPMR_NO_ID"
++msgid "dPMR: no own ID"
++msgstr ""
++
++#: core/ui/ui_screens.c
++msgctxt "DENY_WHY_DPMR_NO_DST"
++msgid "dPMR: no destination"
++msgstr ""
++
++#: core/ui/ui_screens.c
++msgctxt "DENY_WHY_DPMR_AUTO_CODE"
++msgid "Auto code: PMR446 only"
++msgstr ""
++
+ #: core/ui/ui_screens.c
+ msgctxt "DENY_WHY_BANDS"
+ msgid "Bands "
+@@ -6855,7 +6870,7 @@ msgstr "Mode Hotspot: PTT off"
+ 
+ #: core/ui/ui_screens.c
+ msgctxt "DENY_WHY_DPMR_SETUP"
+-msgid "dPMR: ID or code missing"
++msgid "dPMR: ID/code missing"
+ msgstr "dPMR : ID ou code manquant"
+ 
+ #: core/ui/ui_screens.c
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index 108b8c17..bacb02c1 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -6808,6 +6808,21 @@ msgctxt "HW_FIX_SETTINGS_PATH"
+ msgid "Settings>Advanced>Hardware"
+ msgstr "Impostazioni>Avanzate>Hardware"
+ 
++#: core/ui/ui_screens.c
++msgctxt "DENY_WHY_DPMR_NO_ID"
++msgid "dPMR: no own ID"
++msgstr ""
++
++#: core/ui/ui_screens.c
++msgctxt "DENY_WHY_DPMR_NO_DST"
++msgid "dPMR: no destination"
++msgstr ""
++
++#: core/ui/ui_screens.c
++msgctxt "DENY_WHY_DPMR_AUTO_CODE"
++msgid "Auto code: PMR446 only"
++msgstr ""
++
+ #: core/ui/ui_screens.c
+ msgctxt "DENY_WHY_BANDS"
+ msgid "Bands "
+@@ -6855,7 +6870,7 @@ msgstr "Modo hotspot: PTT off"
+ 
+ #: core/ui/ui_screens.c
+ msgctxt "DENY_WHY_DPMR_SETUP"
+-msgid "dPMR: ID or code missing"
++msgid "dPMR: ID/code missing"
+ msgstr "dPMR: manca ID o codice"
+ 
+ #: core/ui/ui_screens.c
+diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
+index d5a73e86..9ebfcc27 100644
+--- a/core/ui/lang/zh.po
++++ b/core/ui/lang/zh.po
+@@ -6810,6 +6810,21 @@ msgctxt "HW_FIX_SETTINGS_PATH"
+ msgid "Settings>Advanced>Hardware"
+ msgstr "设置>高级>Hardware"
+ 
++#: core/ui/ui_screens.c
++msgctxt "DENY_WHY_DPMR_NO_ID"
++msgid "dPMR: no own ID"
++msgstr ""
++
++#: core/ui/ui_screens.c
++msgctxt "DENY_WHY_DPMR_NO_DST"
++msgid "dPMR: no destination"
++msgstr ""
++
++#: core/ui/ui_screens.c
++msgctxt "DENY_WHY_DPMR_AUTO_CODE"
++msgid "Auto code: PMR446 only"
++msgstr ""
++
+ #: core/ui/ui_screens.c
+ msgctxt "DENY_WHY_BANDS"
+ msgid "Bands "
+@@ -6857,7 +6872,7 @@ msgstr "热点模式：PTT 关闭"
+ 
+ #: core/ui/ui_screens.c
+ msgctxt "DENY_WHY_DPMR_SETUP"
+-msgid "dPMR: ID or code missing"
++msgid "dPMR: ID/code missing"
+ msgstr ""
+ 
+ #: core/ui/ui_screens.c
+diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
+index f405efe5..e3c0a5dd 100644
+--- a/core/ui/ui_screens.c
++++ b/core/ui/ui_screens.c
+@@ -18,6 +18,9 @@
+ #include "radio/radio_am.h"
+ #include "radio/scan.h"	// SCAN_ZONE
+ #include "codeplug/codeplug_modes.h"	// channel kinds: the mode word
++#if CONFIG_NXDN
++#include "nxdn/dpmr_air.h"	// dpmr_446_code: why a dPMR VFO can't transmit
++#endif
+ #if CONFIG_SPLASH_IMAGE
+ #include "codeplug/codeplug_kv.h"
+ #include "storage/storage.h"
+@@ -2759,6 +2762,24 @@ static const char *hwopt_action(void)
+ 	return TR(HW_FIX_SETTINGS_PATH, "Settings>Advanced>Hardware");
+ }
+ 
++#if CONFIG_NXDN
++// What a dPMR VFO lacks to transmit, from the radio-wide settings (Settings > Modes > dPMR): its own ID, a destination,
++// or a code (automatic gives one only on the dPMR446 channels). NULL: nothing that the VFO's settings say
++static const char *dpmr_vfo_missing(const radio_view_t *v)
++{
++	if (!v->vfo || v->ch.kind != CODEPLUG_KIND_DPMR)
++		return NULL;
++	if (ui_svc_setting_get(UI_SET_DPMR_OWN) == 0)
++		return TR(DENY_WHY_DPMR_NO_ID, "dPMR: no own ID");
++	if (ui_svc_setting_get(UI_SET_DPMR_DST) == 0)
++		return TR(DENY_WHY_DPMR_NO_DST, "dPMR: no destination");
++	if (ui_svc_setting_get(UI_SET_DPMR_CODE) < 0 &&
++	    dpmr_446_code(radio_tx_frequency(v), ui_svc_setting_get(UI_SET_DPMR_CSF) != 0) == DPMR_CC_NONE)
++		return TR(DENY_WHY_DPMR_AUTO_CODE, "Auto code: PMR446 only");
++	return NULL;
++}
++#endif
++
+ static const char *deny_reason(const radio_view_t *v, char *buf, size_t len)
+ {
+ 	sbuf_t b;
+@@ -2789,10 +2810,15 @@ static const char *deny_reason(const radio_view_t *v, char *buf, size_t len)
+ 	case TXDENY_NO_REPEATER: sb_str(&b, TR(DENY_WHY_NO_REPEATER, "No repeater answered")); break;
+ 	case TXDENY_REJECTED: sb_str(&b, TR(DENY_WHY_MODEM_REFUSED, "Modem refused to send")); break;
+ 	case TXDENY_HOTSPOT: sb_str(&b, TR(DENY_WHY_HOTSPOT_MODE, "Hotspot mode: PTT off")); break;
+-	case TXDENY_NO_ID:
+-		sb_str(&b, v->ch.kind == CODEPLUG_KIND_DPMR ? TR(DENY_WHY_DPMR_SETUP, "dPMR: ID or code missing") :
++	case TXDENY_NO_ID: {
++		const char *why = NULL;
++#if CONFIG_NXDN
++		why = dpmr_vfo_missing(v);
++#endif
++		sb_str(&b, why != NULL ? why : v->ch.kind == CODEPLUG_KIND_DPMR ? TR(DENY_WHY_DPMR_SETUP, "dPMR: ID/code missing") :
+ 			TR(DENY_WHY_NO_DMR_ID, "No DMR ID in codeplug"));
+ 		break;
++	}
+ 	case TXDENY_AM:
+ 		sb_str(&b, v->vfo_am ? TR(DENY_WHY_AIR_NO_TX, "This mode: receive only") :
+ 			TR(WHY_AIR_BAND_RX_ONLY, "Air band: receive only"));
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index bc4154cd..a9fbb93e 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -10753,6 +10753,18 @@ static void test_dpmr_vfo_mode(void)
+ 	run(600);
+ 	req(RREQ_PTT, 0);
+ 	run(1000);
++	CHECK(strcmp(sm.view.nxdn.talk_name, "5") == 0 && strcmp(sm.view.nxdn.own_name, "12") == 0);
++	// Off the dPMR446 channels the automatic code gives none: PTT is refused, and the screens still show what it calls
++	req(RREQ_VFO_SET, 433475000);
++	run(200);
++	keyed = (int)hw.tx_calls;
++	req(RREQ_PTT, 1);
++	CHECK(sm.view.state == RS_TX_DENIED && sm.view.tx_deny == TXDENY_NO_ID && (int)hw.tx_calls == keyed);
++	req(RREQ_PTT, 0);
++	run(200);
++	CHECK(sm.view.ch.kind == CODEPLUG_KIND_DPMR && strcmp(sm.view.nxdn.talk_name, "5") == 0);
++	req(RREQ_VFO_SET, 446103125);
++	run(200);
+ 	// NXDN48 from it: the kind goes, the variant is NXDN's again
+ 	radio_req_vfo_mode(RADIO_MODE_NXDN, VFO_VARIANT_FIRST);
+ 	run(200);
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index 7d57de9f..a5b4dddf 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -4156,6 +4156,18 @@ static bool run_token(char *t, char *err, size_t len)
+ 		advance(200);
+ 		return true;
+ 	}
++	if (strcmp(t, "denyid") == 0) {	// PTT refused for a missing ID: denyid[:OWN,DST] sets the radio-wide dPMR addresses first
++		if (arg != NULL) {
++			ui_svc_setting_set(UI_SET_DPMR_OWN, atoi(arg));
++			const char *c = strchr(arg, ',');
++			ui_svc_setting_set(UI_SET_DPMR_DST, c != NULL ? atoi(c + 1) : 0);
++		}
++		view.state = RS_TX_DENIED;
++		view.tx_deny = TXDENY_NO_ID;
++		changed();
++		advance(200);
++		return true;
++	}
+ 	if (strcmp(t, "timeout") == 0) {	// the TX timeout cuts the transmission off while PTT is still held
+ 		if (view.state == RS_TX) {
+ 			view.state = RS_TX_DENIED;

@@ -1,0 +1,23 @@
+diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
+index b09d1a5c..f840722a 100644
+--- a/core/ui/ui_app.c
++++ b/core/ui/ui_app.c
+@@ -3868,6 +3868,7 @@ __attribute__((noinline)) static void knob_tick(const radio_view_t *v)
+ #endif
+ 
+ #if CONFIG_RTC
++#define RTC_FIRST_DAY	20454u	// 2026-01-01, in days since 1970
+ // The clock (lyra's RTC work, 4b267dd, ported 2026-12-24): the radio's RTC read once a second, set from the GPS's UTC when
+ // it is off by more than 2 s; with no RTC the GPS time goes on counting. Home shows the local minute (UTC offset).
+ // noinline: its locals stay out of the tick's frame
+@@ -3881,7 +3882,9 @@ static __attribute__((noinline)) void clock_tick(uint32_t now_ms)
+ 	clock_poll = now_ms;
+ 	uint16_t day;
+ 	uint32_t seconds;
+-	bool valid = board.rtc_read && board.rtc_read(&day, &seconds);
++	// A date before 2026 is a clock never set (or set by other firmware with another epoch): not shown until the GPS
++	// sets it (EA1NK, 2026-12-24: the DM-32UV showed 03:40 at 19:38 UTC with no fix yet)
++	bool valid = board.rtc_read && board.rtc_read(&day, &seconds) && day >= RTC_FIRST_DAY;
+ 	if (ui_st.rtc_verified != valid || (valid && ui_st.rtc_seconds != seconds)) {
+ 		ui_st.rtc_verified = valid;
+ 		ui_st.rtc_seconds = valid ? seconds : 0;

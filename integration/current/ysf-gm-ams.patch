@@ -1,0 +1,956 @@
+diff --git a/core/radio/radio.h b/core/radio/radio.h
+index 7984381..ea4a8fe 100644
+--- a/core/radio/radio.h
++++ b/core/radio/radio.h
+@@ -158,2 +158,3 @@ typedef struct {
+ 	bool ysf_no_ack;	// text messages from Yaesu radios for this one are not acknowledged
++	bool ysf_ams;		// YSF transmits in the data type heard last on the channel (Yaesu's AMS)
+ } radio_settings_t;
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index 98174b9..7d0b17e 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -7843,2 +7843,11 @@ static bool nxdn_now(const radio_sm_t *sm)
+ #if CONFIG_YSF
++#if CONFIG_YSF
++// radio_ysf_poll with the settings it follows
++static bool ysf_poll(radio_sm_t *sm)
++{
++	radio_ysf_ams(sm->set.ysf_ams);
++	return radio_ysf_poll(&sm->view.ysf);
++}
++#endif
++
+ // YSF is the mode whose engine runs, or the channel's when none runs
+@@ -7958,3 +7967,3 @@ static bool air_poll(radio_sm_t *sm)
+ 	if (ysf_now(sm)) {
+-		return radio_ysf_poll(&sm->view.ysf);
++		return ysf_poll(sm);
+ 	}
+@@ -8093,3 +8102,3 @@ static void air_begin(radio_sm_t *sm)
+ 		radio_ysf_begin(&sm->view.ch, air_number(sm));
+-		radio_ysf_poll(&sm->view.ysf);
++		ysf_poll(sm);
+ 		return;
+@@ -9777,2 +9786,3 @@ static void settings_to_radio(const settings_t *st, radio_settings_t *s)
+ 	s->ysf_no_ack = (st->sound_flags & SETTINGS_YSF_NO_ACK) != 0;
++	s->ysf_ams = (st->home_flags & SETTINGS_HOME_YSF_AMS) != 0;
+ 	clamp_settings(s);
+@@ -9865,2 +9875,3 @@ static void radio_to_settings(const radio_settings_t *s, uint32_t now_ms)
+ 	st->sound_flags = (uint8_t)((st->sound_flags & ~SETTINGS_YSF_NO_ACK) | (s->ysf_no_ack ? SETTINGS_YSF_NO_ACK : 0u));
++	st->home_flags = (uint8_t)((st->home_flags & ~SETTINGS_HOME_YSF_AMS) | (s->ysf_ams ? SETTINGS_HOME_YSF_AMS : 0u));
+ 	st->rs_airband_step = (uint8_t)(s->airband_step + 1u);
+@@ -13176,3 +13187,3 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
+ 				radio_ysf_text_refused();
+-				if (radio_ysf_poll(&sm->view.ysf))
++				if (ysf_poll(sm))
+ 					changed(sm);
+@@ -13199,3 +13210,3 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
+ 		}
+-		radio_ysf_poll(&sm->view.ysf);
++		ysf_poll(sm);
+ 		changed(sm);
+@@ -13218,3 +13229,3 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
+ 		}
+-		radio_ysf_poll(&sm->view.ysf);	// the settings in the view now, running or not
++		ysf_poll(sm);	// the settings in the view now, running or not
+ 		changed(sm);
+diff --git a/core/radio/radio_ysf.c b/core/radio/radio_ysf.c
+index c27872a..863ada7 100644
+--- a/core/radio/radio_ysf.c
++++ b/core/radio/radio_ysf.c
+@@ -205,2 +205,16 @@ static void params_channel(const channel_t *ch, uint16_t number, ysf_engine_cfg_
+ 
++// AMS: the data type of the last call heard, for the channel it was heard on (0xFF: the channel's own)
++static bool ams_on;
++static uint8_t ams_dt = 0xFFu;
++static uint16_t ams_number;
++static uint32_t ams_hz;
++static channel_t ams_ch;	// the channel running, to start it again in the type heard
++
++void radio_ysf_ams(bool on)
++{
++	ams_on = on;
++	if (!on)
++		ams_dt = 0xFFu;	// the channel's own again from its next start
++}
++
+ static void params(const channel_t *ch, uint16_t number, ysf_engine_cfg_t *c)
+@@ -208,2 +222,4 @@ static void params(const channel_t *ch, uint16_t number, ysf_engine_cfg_t *c)
+ 	params_channel(ch, number, c);
++	if (ams_on && ams_dt != 0xFFu && number == ams_number && ch->rx_hz == ams_hz)
++		c->dt = ams_dt;
+ 	if (monitor)
+@@ -697,4 +713,62 @@ static void text_message(const ysf_text_t *t, void *ctx)
+ 
++// Group Monitor stations: the provider's task leaves the last one heard, the radio task files it (radio_ysf_poll). A beacon
++// comes every 15 s or so from each radio, so one waiting at a time is enough
++static radio_ysf_gm_t gm_in, gm_list[RADIO_YSF_GM_MAX];
++static volatile bool gm_ready;
++static uint32_t gm_seq;		// odd while the radio task rewrites gm_list
++
++static void gm_heard(const char *from, const char *id, bool position, int32_t lat_e7, int32_t lon_e7, void *ctx)
++{
++	(void)ctx;
++	if (__atomic_load_n(&gm_ready, __ATOMIC_ACQUIRE))
++		return;
++	memset(&gm_in, 0, sizeof gm_in);
++	strncpy(gm_in.call, from, YSF_CALLSIGN_LEN);
++	strncpy(gm_in.id, id, sizeof gm_in.id - 1);
++	gm_in.position = position;
++	gm_in.lat_e7 = lat_e7;
++	gm_in.lon_e7 = lon_e7;
++	__atomic_store_n(&gm_ready, true, __ATOMIC_RELEASE);
++}
++
++static void gm_file(uint32_t now)
++{
++	radio_ysf_gm_t n = gm_in;
++	__atomic_store_n(&gm_ready, false, __ATOMIC_RELEASE);
++	n.ms = now ? now : 1u;
++	// Its old place, or the first free one, or the oldest, which goes
++	unsigned i = 0;
++	while (i < RADIO_YSF_GM_MAX - 1u && gm_list[i].call[0] && strcmp(gm_list[i].call, n.call))
++		i++;
++	if (gm_list[i].call[0] && !strcmp(gm_list[i].call, n.call)) {
++		if (!n.position && gm_list[i].position) {
++			n.position = true;
++			n.lat_e7 = gm_list[i].lat_e7;
++			n.lon_e7 = gm_list[i].lon_e7;
++		}
++		if (!n.id[0])
++			memcpy(n.id, gm_list[i].id, sizeof n.id);
++	}
++	__atomic_store_n(&gm_seq, gm_seq + 1u, __ATOMIC_RELEASE);	// only this task writes it: no atomic add needed
++	memmove(&gm_list[1], &gm_list[0], i * sizeof gm_list[0]);
++	gm_list[0] = n;
++	__atomic_store_n(&gm_seq, gm_seq + 1u, __ATOMIC_RELEASE);
++}
++
++bool radio_ysf_gm_get(unsigned i, radio_ysf_gm_t *out)
++{
++	if (i >= RADIO_YSF_GM_MAX)
++		return false;
++	for (unsigned tries = 0; tries < 4u; tries++) {
++		uint32_t s = __atomic_load_n(&gm_seq, __ATOMIC_ACQUIRE);
++		*out = gm_list[i];
++		if (!(s & 1u) && s == __atomic_load_n(&gm_seq, __ATOMIC_ACQUIRE))
++			return out->call[0] != 0 && hal_millis() - out->ms < 30u * 60000u;
++	}
++	return false;
++}
++
+ static const ysf_engine_hooks_t voice_hooks = {
+ 	.rx_text = text_message,
++	.rx_gm = gm_heard,
+ 	.rx_fr = wx_frame,
+@@ -820,2 +894,9 @@ bool radio_ysf_begin(const channel_t *ch, uint16_t number)
+ 	stats.begins++;
++	if (ch != &ams_ch)
++		ams_ch = *ch;
++	if (number != ams_number || ch->rx_hz != ams_hz) {
++		ams_dt = 0xFFu;		// another channel: its own data type
++		ams_number = number;
++		ams_hz = ch->rx_hz;
++	}
+ 	params(ch, number, &cfg);
+@@ -991,2 +1072,5 @@ bool radio_ysf_poll(radio_ysf_view_t *v)
+ 	radio_ysf_view_t n;
++	static bool ams_rx;		// a call was coming in at the last poll
++	static uint8_t ams_heard;	// its voice data type
++	bool ams_switch = false;
+ 
+@@ -1007,2 +1091,4 @@ bool radio_ysf_poll(radio_ysf_view_t *v)
+ #endif
++		if (__atomic_load_n(&gm_ready, __ATOMIC_ACQUIRE))
++			gm_file(hal_millis());
+ 		ysf_engine_view(eng, &ev);
+@@ -1011,2 +1097,10 @@ bool radio_ysf_poll(radio_ysf_view_t *v)
+ 		count(&ev);
++		// AMS: a call that ended in another voice data type makes it ours, once nothing is sent or awaited
++		uint8_t dt = ev.rx.fich.dt;
++		if (ev.rx_active && (dt == YSF_DT_VD_MODE1 || dt == YSF_DT_VD_MODE2 || dt == YSF_DT_VOICE_FR))
++			ams_heard = dt;
++		ams_switch = ams_on && ams_rx && !ev.rx_active && ams_heard != eng->cfg.dt &&
++			     path_for_dt(ams_heard) != YSF_PATH_NONE && ysf_engine_tx_state(eng) == AIR_TX_IDLE &&
++			     !wx.transmitting && wx.view.state != RADIO_WX_WAITING;
++		ams_rx = ev.rx_active;
+ 		memset(&n, 0, sizeof(n));
+@@ -1042,2 +1136,7 @@ bool radio_ysf_poll(radio_ysf_view_t *v)
+ 	*v = n;
++	if (ams_switch) {
++		ams_dt = ams_heard;
++		radio_ysf_begin(&ams_ch, ams_number);	// the data type is the session's: a new one is a new session
++		changed = true;
++	}
+ 	return changed;
+diff --git a/core/radio/radio_ysf.h b/core/radio/radio_ysf.h
+index af4f44d..f0e9ce5 100644
+--- a/core/radio/radio_ysf.h
++++ b/core/radio/radio_ysf.h
+@@ -147,2 +147,20 @@ void radio_ysf_monitor(bool on);
+ bool radio_ysf_poll(radio_ysf_view_t *v);
++// AMS (Yaesu's Automatic Mode Select): on, a call heard in V/D-1, DN or VW makes that the data type this radio sends on
++// the channel, until it changes channel. The radio task, before each poll
++void radio_ysf_ams(bool on);
++
++// Group Monitor: the Yaesu radios heard (their beacons, texts and acknowledgments), newest first. A station heard in the
++// last RADIO_YSF_GM_RANGE_MS is in range, as Yaesu radios list their members; one not heard for 30 min is dropped. Its
++// last position stays when a later beacon has none
++#define RADIO_YSF_GM_MAX	8u
++#define RADIO_YSF_GM_RANGE_MS	60000u
++typedef struct {
++	char call[YSF_CALLSIGN_LEN + 1];
++	char id[6];		// its radio ID, "" when not known
++	uint32_t ms;		// heard last
++	bool position;
++	int32_t lat_e7, lon_e7;
++} radio_ysf_gm_t;
++// Station i (0 the newest); false past the last. Any task
++bool radio_ysf_gm_get(unsigned i, radio_ysf_gm_t *out);
+ 
+diff --git a/core/settings/settings.h b/core/settings/settings.h
+index b3aa5d8..37464ce 100644
+--- a/core/settings/settings.h
++++ b/core/settings/settings.h
+@@ -293,2 +293,3 @@ typedef struct {
+ #define SETTINGS_HOME_GREEN_THEME	0x10u
++#define SETTINGS_HOME_YSF_AMS		0x40u	// not a display bit (the free one): radio_settings_t.ysf_ams
+ #define SETTINGS_THEME_BLACK_ORANGE	4u
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index 920b0db..4d25c6e 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -2125,2 +2125,42 @@ msgstr "Ve a un canal YSF"
+ 
++#: core/ui/ui_menus.c
++msgctxt "YSF_GM_OUT_SHORT"
++msgid "Out"
++msgstr "Fuera"
++
++#: core/ui/ui_menus.c
++msgctxt "MSG_ROW_YSF_GM"
++msgid "Group Monitor"
++msgstr "Group Monitor"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_GM_NONE"
++msgid "No station heard yet"
++msgstr "Aún no se ha oído ninguna estación"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_GM_IN"
++msgid "In range"
++msgstr "En alcance"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_GM_OUT"
++msgid "Out of range"
++msgstr "Fuera de alcance"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_GM_ID"
++msgid "Radio ID"
++msgstr "ID de radio"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_DISTANCE"
++msgid "Distance"
++msgstr "Distancia"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_GM_SEND"
++msgid "Send a message"
++msgstr "Enviar un mensaje"
++
+ #: core/ui/ui_menus.c
+@@ -4745,7 +4785,2 @@ msgstr "Petrolero"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "AIS_DISTANCE"
+-msgid "Distance"
+-msgstr "Distancia"
+-
+ #: core/ui/ui_menus.c
+@@ -5640,2 +5675,7 @@ msgstr "Confirmar a Yaesu"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_YSF_AMS"
++msgid "YSF answers in the mode heard"
++msgstr "YSF contesta en el modo oído"
++
+ #: core/ui/ui_menus.c
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index fec0814..f6ab4bc 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -2125,2 +2125,42 @@ msgstr "Allez sur un canal YSF"
+ 
++#: core/ui/ui_menus.c
++msgctxt "YSF_GM_OUT_SHORT"
++msgid "Out"
++msgstr "Hors"
++
++#: core/ui/ui_menus.c
++msgctxt "MSG_ROW_YSF_GM"
++msgid "Group Monitor"
++msgstr "Group Monitor"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_GM_NONE"
++msgid "No station heard yet"
++msgstr "Aucune station entendue"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_GM_IN"
++msgid "In range"
++msgstr "À portée"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_GM_OUT"
++msgid "Out of range"
++msgstr "Hors de portée"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_GM_ID"
++msgid "Radio ID"
++msgstr "ID radio"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_DISTANCE"
++msgid "Distance"
++msgstr "Distance"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_GM_SEND"
++msgid "Send a message"
++msgstr "Envoyer un message"
++
+ #: core/ui/ui_menus.c
+@@ -4745,7 +4785,2 @@ msgstr "Pétrolier"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "AIS_DISTANCE"
+-msgid "Distance"
+-msgstr "Distance"
+-
+ #: core/ui/ui_menus.c
+@@ -5640,2 +5675,7 @@ msgstr "Confirmer à Yaesu"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_YSF_AMS"
++msgid "YSF answers in the mode heard"
++msgstr "YSF répond dans le mode entendu"
++
+ #: core/ui/ui_menus.c
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index 5a32690..1249434 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -2125,2 +2125,42 @@ msgstr "Vai su un canale YSF"
+ 
++#: core/ui/ui_menus.c
++msgctxt "YSF_GM_OUT_SHORT"
++msgid "Out"
++msgstr "Fuori"
++
++#: core/ui/ui_menus.c
++msgctxt "MSG_ROW_YSF_GM"
++msgid "Group Monitor"
++msgstr "Group Monitor"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_GM_NONE"
++msgid "No station heard yet"
++msgstr "Nessuna stazione ascoltata"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_GM_IN"
++msgid "In range"
++msgstr "In portata"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_GM_OUT"
++msgid "Out of range"
++msgstr "Fuori portata"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_GM_ID"
++msgid "Radio ID"
++msgstr "ID radio"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_DISTANCE"
++msgid "Distance"
++msgstr "Distanza"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_GM_SEND"
++msgid "Send a message"
++msgstr "Invia un messaggio"
++
+ #: core/ui/ui_menus.c
+@@ -4745,7 +4785,2 @@ msgstr "Petroliera"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "AIS_DISTANCE"
+-msgid "Distance"
+-msgstr "Distanza"
+-
+ #: core/ui/ui_menus.c
+@@ -5640,2 +5675,7 @@ msgstr "Conferma a Yaesu"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_YSF_AMS"
++msgid "YSF answers in the mode heard"
++msgstr "YSF risponde nel modo ascoltato"
++
+ #: core/ui/ui_menus.c
+diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
+index eebbfde..f26c2e9 100644
+--- a/core/ui/lang/zh.po
++++ b/core/ui/lang/zh.po
+@@ -2127,2 +2127,42 @@ msgstr "请切换到YSF信道"
+ 
++#: core/ui/ui_menus.c
++msgctxt "YSF_GM_OUT_SHORT"
++msgid "Out"
++msgstr "超出"
++
++#: core/ui/ui_menus.c
++msgctxt "MSG_ROW_YSF_GM"
++msgid "Group Monitor"
++msgstr "Group Monitor"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_GM_NONE"
++msgid "No station heard yet"
++msgstr "尚未听到电台"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_GM_IN"
++msgid "In range"
++msgstr "在范围内"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_GM_OUT"
++msgid "Out of range"
++msgstr "超出范围"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_GM_ID"
++msgid "Radio ID"
++msgstr "电台ID"
++
++#: core/ui/ui_menus.c
++msgctxt "AIS_DISTANCE"
++msgid "Distance"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_GM_SEND"
++msgid "Send a message"
++msgstr "发送消息"
++
+ #: core/ui/ui_menus.c
+@@ -4747,7 +4787,2 @@ msgstr ""
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "AIS_DISTANCE"
+-msgid "Distance"
+-msgstr ""
+-
+ #: core/ui/ui_menus.c
+@@ -5642,2 +5677,7 @@ msgstr "回复Yaesu信息确认"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_YSF_AMS"
++msgid "YSF answers in the mode heard"
++msgstr "YSF按收到的模式回复"
++
+ #: core/ui/ui_menus.c
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index 95b7b1b..660355b 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -471,3 +471,3 @@ static char aprs_compose_to[AX25_CALL_LEN + 4];
+ // How a message goes out: DMR's, APRS's, or a Yaesu's (aprs_to and the radio ID beside it)
+-enum { SEND_DMR, SEND_APRS, SEND_YSF };
++enum { SEND_DMR, SEND_APRS, SEND_YSF, SEND_GM };	// SEND_GM: the Group Monitor row, not a way to send
+ static char ysf_to_id[6];
+@@ -511,4 +511,149 @@ static __attribute__((noinline)) void ysf_find_id(void)
+ 	}
++#if CONFIG_YSF
++	// Or one heard in Group Monitor
++	radio_ysf_gm_t g;
++	for (unsigned i = 0; !ysf_to_id[0] && radio_ysf_gm_get(i, &g); i++)
++		if (strcmp(g.call, aprs_to) == 0)
++			str_copy(ysf_to_id, sizeof ysf_to_id, g.id);
++#endif
++}
++
++#if CONFIG_YSF
++// Group Monitor's stations kept now
++static uint16_t gm_count(void)
++{
++	radio_ysf_gm_t g;
++	uint16_t n = 0;
++	while (n < RADIO_YSF_GM_MAX && radio_ysf_gm_get(n, &g))
++		n++;
++	return n;
++}
++
++// The Group Monitor row in Messages: on a YSF channel, or once a station has been heard
++static bool gm_row_available(void) { return ui_view()->ch.mode == RADIO_MODE_YSF || gm_count() > 0; }
++#else
++static uint16_t gm_count(void) { return 0; }
++static bool gm_row_available(void) { return false; }
++#endif
++
++#if CONFIG_YSF
++// --- Group Monitor: the Yaesu radios heard, newest first, as Yaesu radios list their members. Distance and bearing from
++// our position when the station sent its own; out of range once not heard for a minute. OK opens one ---
++static radio_ysf_gm_t gm_s;
++
++static bool gm_range(sbuf_t *b)
++{
++#if CONFIG_GPS && CONFIG_APRS_RX
++	uint32_t m;
++	uint16_t deg;
++	if (!gm_s.position || !ui_svc_range_to(gm_s.lat_e7, gm_s.lon_e7, &m, &deg))
++		return false;
++	sb_range(b, m, deg);
++	return true;
++#else
++	(void)b;
++	return false;
++#endif
++}
++
++static bool gm_in_range(void) { return ui_st.now_ms - gm_s.ms < RADIO_YSF_GM_RANGE_MS; }
++
++static void gm_item(uint16_t i, ui_item_t *it)
++{
++	if (!radio_ysf_gm_get(i, &gm_s))
++		return;
++	str_copy(it->label, sizeof it->label, gm_s.call);
++	sbuf_t b;
++	sb_init(&b, it->value, sizeof it->value);
++	if (!gm_in_range())
++		sb_str(&b, TR(YSF_GM_OUT_SHORT, "Out"));
++	else if (!gm_range(&b))
++		sb_age(&b, ui_st.now_ms - gm_s.ms);
+ }
+ 
++static void gm_select(uint16_t i, bool hold)
++{
++	(void)hold;
++	if (radio_ysf_gm_get(i, &gm_s))
++		ui_push(SCR_YSF_GM_MEMBER, 0);
++}
++
++static const ui_scr_def_t gm_screen = {
++	.name = "ysf-gm", .flags = SF_LIST, .prefix = TRN(MSG_ROW_YSF_GM, "Group Monitor"),
++	.hint = TRN(HINT_BACK, "Back"), .empty = TRN(YSF_GM_NONE, "No station heard yet"),
++	.count = gm_count, .item = gm_item, .select = gm_select,
++};
++
++enum { GM_R_STATE, GM_R_ID, GM_R_POS, GM_R_RANGE, GM_R_SEND, GM_R_COUNT };
++
++// A row of the open station; false: nothing known for it
++static bool gm_row(uint8_t row, ui_item_t *it)
++{
++	sbuf_t b;
++	sb_init(&b, it->value, sizeof it->value);
++	const char *label;
++	switch (row) {
++	case GM_R_STATE:
++		label = gm_in_range() ? TR(YSF_GM_IN, "In range") : TR(YSF_GM_OUT, "Out of range");
++		sb_age(&b, ui_st.now_ms - gm_s.ms);
++		break;
++	case GM_R_ID:
++		if (!gm_s.id[0])
++			return false;
++		label = TR(YSF_GM_ID, "Radio ID");
++		sb_str(&b, gm_s.id);
++		break;
++	case GM_R_POS:
++		if (!gm_s.position)
++			return false;
++		sb_init(&b, it->label, sizeof it->label);
++		sb_coord(&b, gm_s.lat_e7, 'N', 'S');
++		sb_chr(&b, ' ');
++		sb_coord(&b, gm_s.lon_e7, 'E', 'W');
++		return true;
++	case GM_R_RANGE:
++		label = TR(AIS_DISTANCE, "Distance");
++		if (!gm_range(&b))
++			return false;
++		break;
++	default:
++		str_copy(it->label, sizeof it->label, TR(YSF_GM_SEND, "Send a message"));
++		return true;
++	}
++	str_copy(it->label, sizeof it->label, label);
++	return true;
++}
++
++static uint16_t gm_member_count(void)
++{
++	ui_item_t it;
++	uint16_t n = 0;
++	for (uint8_t row = 0; row < GM_R_COUNT; row++)
++		n += gm_row(row, &it);
++	return n;
++}
++
++static void gm_member_item(uint16_t i, ui_item_t *it)
++{
++	for (uint8_t row = 0; row < GM_R_COUNT; row++)
++		if (gm_row(row, it) && i-- == 0)
++			return;
++	it->label[0] = it->value[0] = 0;
++}
++
++static void gm_member_select(uint16_t i, bool hold)
++{
++	(void)hold;
++	if (i + 1u == gm_member_count())	// the last row: a message to it
++		ysf_compose(gm_s.call);
++}
++
++static const char *gm_member_title(void) { return gm_s.call; }
++
++static const ui_scr_def_t gm_member_screen = {
++	.name = "ysf-gm-member", .flags = SF_LIST, .hint = TRN(HINT_BACK, "Back"),
++	.title = gm_member_title, .count = gm_member_count, .item = gm_member_item, .select = gm_member_select,
++};
++#endif
++
+ static uint16_t compose_count(void) { return CANNED_N + 1u + (compose_aprs() ? 3u : compose_call() ? 1u : 0u); }
+@@ -857,3 +1002,4 @@ static uint16_t msgs_count(void)
+ {
+-	return ui_svc_msg_count() + ui_svc_aprs_msg_count() + (aprs_new_available() ? 1u : 0u) + (ysf_new_available() ? 1u : 0u);
++	return ui_svc_msg_count() + ui_svc_aprs_msg_count() + (aprs_new_available() ? 1u : 0u) + (ysf_new_available() ? 1u : 0u) +
++	       (gm_row_available() ? 1u : 0u);
+ }
+@@ -866,3 +1012,6 @@ static uint8_t msgs_new_row(uint16_t i)
+ 		return SEND_DMR;
+-	return i == n && aprs_new_available() ? SEND_APRS : SEND_YSF;
++	i = (uint16_t)(i - n);
++	if (gm_row_available() && i-- == 0)
++		return SEND_GM;
++	return i == 0 && aprs_new_available() ? SEND_APRS : SEND_YSF;
+ }
+@@ -901,2 +1050,9 @@ static void msgs_item(uint16_t i, ui_item_t *it)
+ 	uint8_t by = msgs_new_row(i);
++	if (by == SEND_GM) {
++		str_copy(it->label, sizeof it->label, TR(MSG_ROW_YSF_GM, "Group Monitor"));
++		sbuf_t b;
++		sb_init(&b, it->value, sizeof it->value);
++		sb_u32(&b, gm_count(), 1);
++		return;
++	}
+ 	if (by != SEND_DMR) {
+@@ -952,2 +1108,6 @@ static void msgs_select(uint16_t i, bool hold)
+ 		ysf_compose("ALL");
++#if CONFIG_YSF
++	else if (by == SEND_GM)
++		ui_push(SCR_YSF_GM, 0);
++#endif
+ 	else {
+@@ -10710,2 +10870,3 @@ static const set_item_t s_connections[] = {
+ 	TOGGLE(TRN(SET_LABEL_YSF_ACK, "Answer Yaesu messages"), "Fusion YSF Group Monitor text acknowledgment", UI_SET_YSF_ACK),
++	TOGGLE(TRN(SET_LABEL_YSF_AMS, "YSF answers in the mode heard"), "Fusion AMS automatic mode select DN VW", UI_SET_YSF_AMS),
+ #endif
+@@ -12546,2 +12707,5 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
+ 	[SCR_YSF_WX] = &wx_screen, [SCR_YSF_ROOMS] = &wx_page_screen,
++#if CONFIG_YSF
++	[SCR_YSF_GM] = &gm_screen, [SCR_YSF_GM_MEMBER] = &gm_member_screen,
++#endif
+ #endif
+diff --git a/core/ui/ui_nav.h b/core/ui/ui_nav.h
+index b618c13..a791c5a 100644
+--- a/core/ui/ui_nav.h
++++ b/core/ui/ui_nav.h
+@@ -77,3 +77,3 @@ typedef enum {
+ #if CONFIG_YSF
+-	SCR_YSF_WX, SCR_YSF_ROOMS,
++	SCR_YSF_WX, SCR_YSF_ROOMS, SCR_YSF_GM, SCR_YSF_GM_MEMBER,
+ #endif
+diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
+index f59c323..601d6b1 100644
+--- a/core/ui/ui_svc.h
++++ b/core/ui/ui_svc.h
+@@ -539,2 +539,3 @@ typedef enum {
+ 	UI_SET_YSF_ACK,		// acknowledge Yaesu text messages for this radio, 0 / 1 (radio_settings_t.ysf_no_ack, inverted)
++	UI_SET_YSF_AMS,		// YSF sends in the data type heard last, 0 / 1 (radio_settings_t.ysf_ams)
+ 	UI_SET_COUNT
+diff --git a/core/ui/ui_svc_radio.c b/core/ui/ui_svc_radio.c
+index 2e381e9..917715b 100644
+--- a/core/ui/ui_svc_radio.c
++++ b/core/ui/ui_svc_radio.c
+@@ -809,2 +809,5 @@ void ui_svc_apply(uint8_t id, int32_t value)
+ 		break;
++	case UI_SET_YSF_AMS:
++		rs.ysf_ams = value != 0;
++		break;
+ #if CONFIG_DUAL_WATCH
+diff --git a/core/ui/ui_svc_storage.c b/core/ui/ui_svc_storage.c
+index 7def171..e8e22d8 100644
+--- a/core/ui/ui_svc_storage.c
++++ b/core/ui/ui_svc_storage.c
+@@ -260,2 +260,5 @@ int32_t ui_svc_setting_get(uint8_t id)
+ 		return !rs.ysf_no_ack;
++	case UI_SET_YSF_AMS:
++		radio_get_settings(&rs);
++		return rs.ysf_ams;
+ #endif
+@@ -591,2 +594,3 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
+ 	case UI_SET_YSF_ACK:
++	case UI_SET_YSF_AMS:
+ #if CONFIG_DMR_ROAMING
+diff --git a/core/ysf/ysf_engine.c b/core/ysf/ysf_engine.c
+index 7b56ea4..c0365fa 100644
+--- a/core/ysf/ysf_engine.c
++++ b/core/ysf/ysf_engine.c
+@@ -168,2 +168,3 @@ static __attribute__((noinline)) void group_monitor(ysf_engine_t *e, const ysf_r
+ 	ysf_text_t t;
++	char id[6] = "";
+ 
+@@ -171,16 +172,16 @@ static __attribute__((noinline)) void group_monitor(ysf_engine_t *e, const ysf_r
+ 		return;
+-	switch (ysf_gm_rx_frame(&e->gm, f, e->call.src, &t, &e->call.lat_e7, &e->call.lon_e7)) {
+-	case YSF_GM_POSITION:
++	int got = ysf_gm_rx_frame(&e->gm, f, e->call.src, &t, &e->call.lat_e7, &e->call.lon_e7);
++	if (got == YSF_GM_NONE)
++		return;
++	// Radio ID addressing: the destination's five characters, then the sender's
++	if (f->fich.cm == YSF_CM_RADIO_ID && strlen(e->call.dest) == YSF_CALLSIGN_LEN)
++		strcpy(id, e->call.dest + 5);
++	if (got == YSF_GM_POSITION)
+ 		e->call.position = true;
+-		break;
+-	case YSF_GM_TEXT:
+-	case YSF_GM_ACK:
+-		// Radio ID addressing: the destination's five characters, then the sender's
+-		if (f->fich.cm == YSF_CM_RADIO_ID && strlen(e->call.dest) == YSF_CALLSIGN_LEN)
+-			strcpy(t.from_id, e->call.dest + 5);
++	if (e->hooks.rx_gm && e->call.src[0])
++		e->hooks.rx_gm(e->call.src, id, got == YSF_GM_POSITION, e->call.lat_e7, e->call.lon_e7, e->ctx);
++	if (got == YSF_GM_TEXT || got == YSF_GM_ACK) {
++		strcpy(t.from_id, id);
+ 		if (e->hooks.rx_text)
+ 			e->hooks.rx_text(&t, e->ctx);
+-		break;
+-	default:
+-		break;
+ 	}
+diff --git a/core/ysf/ysf_engine.h b/core/ysf/ysf_engine.h
+index 0faa896..db21d7d 100644
+--- a/core/ysf/ysf_engine.h
++++ b/core/ysf/ysf_engine.h
+@@ -80,2 +80,5 @@ typedef struct {
+ 	void (*rx_text)(const ysf_text_t *t, void *ctx);	// a Yaesu's text message (ysf_message.h)
++	// Any Group Monitor transmission heard whole (a beacon, a text, an acknowledgment): who sent it, its radio ID ("" not
++	// known) and its position when it carried one
++	void (*rx_gm)(const char *from, const char *id, bool position, int32_t lat_e7, int32_t lon_e7, void *ctx);
+ 	void (*rx_fr)(const ysf_rx_frame_t *f, void *ctx); // Data FR on RX or TX DG-ID, NULL on loss or mismatch
+diff --git a/core/ysf/ysf_message.c b/core/ysf/ysf_message.c
+index d2c7d4b..9a40435 100644
+--- a/core/ysf/ysf_message.c
++++ b/core/ysf/ysf_message.c
+@@ -7,3 +7,3 @@
+ 
+-enum { UNIT = 20, KIND_GM = 0x47, TYPE_POSITION = 0x62, TYPE_POSITION_2 = 0x64, TYPE_TEXT = 0x65, TYPE_ACK = 0x30, END = 0x03 };
++enum { UNIT = 20, KIND_GM = 0x47, TYPE_POSITION = 0x62, TYPE_POSITION_2 = 0x64, TYPE_BEACON = 0x61, TYPE_BEACON_2 = 0x63, TYPE_TEXT = 0x65, TYPE_ACK = 0x30, END = 0x03 };
+ // An acknowledgment's body: the message's six digits, the radio ID and the call sign of who sent it. An FT1D answers with
+@@ -129,2 +129,4 @@ static int read_message(const uint8_t *m, unsigned len, const char *from, ysf_te
+ 		return ysf_position_fields(m + BODY, lat_e7, lon_e7) ? YSF_GM_POSITION : YSF_GM_NONE;
++	if (m[2] == TYPE_BEACON || m[2] == TYPE_BEACON_2)
++		return YSF_GM_BEACON;
+ 	bool ack = m[2] == TYPE_ACK && end == ACK_CALL + YSF_CALLSIGN_LEN;
+diff --git a/core/ysf/ysf_message.h b/core/ysf/ysf_message.h
+index 263bbeb..5e523ef 100644
+--- a/core/ysf/ysf_message.h
++++ b/core/ysf/ysf_message.h
+@@ -11,3 +11,3 @@
+ #define YSF_TEXT_LEN		80
+-enum { YSF_GM_NONE, YSF_GM_TEXT, YSF_GM_POSITION, YSF_GM_ACK };
++enum { YSF_GM_NONE, YSF_GM_TEXT, YSF_GM_POSITION, YSF_GM_ACK, YSF_GM_BEACON };
+ 
+@@ -27,3 +27,4 @@ typedef struct {
+ 
+-// One frame of a call from `from` (NULL: the signal was lost). YSF_GM_TEXT, YSF_GM_ACK: text is filled. YSF_GM_POSITION: lat, lon are
++// One frame of a call from `from` (NULL: the signal was lost). YSF_GM_BEACON: a beacon without a position (an FT1D sends one every
++// 15 to 20 s in Group Monitor). YSF_GM_TEXT, YSF_GM_ACK: text is filled. YSF_GM_POSITION: lat, lon are
+ int ysf_gm_rx_frame(ysf_gm_rx_t *rx, const ysf_rx_frame_t *f, const char *from, ysf_text_t *text,
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index 303d1b7..15e6f96 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -11425,3 +11425,3 @@ static void test_nxdn(void)
+ 
+-#if CONFIG_YSF && CONFIG_P25 && CONFIG_IMBE
++#if CONFIG_YSF	// the far end; VW (full rate) only with P25's IMBE
+ #include "ysf/ysf_engine.h"
+@@ -11438,2 +11438,3 @@ static bool yfar_ambe(uint8_t vch[9], void *ctx)
+ 
++#if CONFIG_P25 && CONFIG_IMBE
+ static bool yfar_imbe(uint8_t imbe[FEC_IMBE88_BYTES], void *ctx)
+@@ -11446,2 +11447,5 @@ static bool yfar_imbe(uint8_t imbe[FEC_IMBE88_BYTES], void *ctx)
+ static const ysf_engine_hooks_t yfar_hooks = { .tx_voice = yfar_ambe, .tx_vw = yfar_imbe };
++#else
++static const ysf_engine_hooks_t yfar_hooks = { .tx_voice = yfar_ambe };
++#endif
+ 
+@@ -11449,4 +11453,6 @@ static void yfar_begin(uint8_t dt)
+ {
+-	ysf_engine_cfg_t c = { .dt = dt, .narrow = false, .silence = dmr_ambe_silence,
+-		.silence_vw = imbe_silence };
++	ysf_engine_cfg_t c = { .dt = dt, .narrow = false, .silence = dmr_ambe_silence };
++#if CONFIG_P25 && CONFIG_IMBE
++	c.silence_vw = imbe_silence;
++#endif
+ 
+@@ -11508,3 +11514,3 @@ static void air_step(void)
+ #endif
+-#if CONFIG_YSF && CONFIG_P25 && CONFIG_IMBE
++#if CONFIG_YSF
+ 	yfar_step();
+@@ -14158,2 +14164,57 @@ static void test_ysf_cross_dt_rx(void)
+ 
++#if CONFIG_YSF
++// AMS: DN configured, a V/D-1 call heard. On, the radio sends V/D-1 from then on and keys in it; off, it stays in DN.
++// Another channel goes back to its own type (VW needs P25's IMBE, not in the host build: same path in radio_ysf.c)
++static void test_ysf_ams(void)
++{
++	for (unsigned on = 0; on < 2; on++) {
++		dmr_start(true);
++		sm.set.talk_permit = false;
++		sm.set.ysf_ams = on != 0;
++		cp_radio_name = "xe1abc";
++		req(RREQ_VFO, 1);
++		radio_ysf_settings_t y;
++		radio_ysf_settings(&y);
++		y.dt = YSF_DT_VD_MODE2;
++		y.narrow = false;
++		radio_req_ysf_settings(&y);
++		req(RREQ_MODE, RADIO_MODE_YSF);
++		CHECK(radio_ysf_running());
++		run(100);
++		CHECK(sm.view.ysf.tx_dt == YSF_DT_VD_MODE2);
++		aud.feed = true;
++		yfar_begin(YSF_DT_VD_MODE1);
++		yfar_start();
++		run(700);
++		CHECK(sm.view.ysf.dt == YSF_DT_VD_MODE1);
++		CHECK(sm.view.ysf.tx_dt == YSF_DT_VD_MODE2);	// not while the call is heard
++		yfar_finish();
++		yfar_stop();
++		run(300);
++		CHECK(radio_ysf_running());
++		CHECK(sm.view.ysf.tx_dt == (on ? YSF_DT_VD_MODE1 : YSF_DT_VD_MODE2));
++		radio_ysf_stats_t st;
++		radio_ysf_stats(&st);
++		uint32_t tx_calls = st.tx_calls, pcm_fails = st.tx_pcm_fails;
++		req(RREQ_PTT, 1);
++		run(400);
++		CHECK(sm.view.state == RS_TX);
++		req(RREQ_PTT, 0);
++		run(700);
++		radio_ysf_stats(&st);
++		CHECK(st.tx_calls == tx_calls + 1 && st.tx_pcm_fails == pcm_fails);
++		if (on) {	// a new frequency is a new channel: its own type again
++			req(RREQ_VFO_SET, 433550000);
++			run(300);
++			CHECK(sm.view.ysf.tx_dt == YSF_DT_VD_MODE2);
++		}
++		radio_ysf_end();
++		aud.feed = false;
++		cp_radio_name = "";
++		sm.set.ysf_ams = false;
++		radio_ysf_ams(false);
++	}
++}
++#endif
++
+ #if CONFIG_P25 && CONFIG_NXDN && CONFIG_YSF
+@@ -16331,2 +16392,5 @@ int main(int argc, char **argv)
+ #endif
++#if CONFIG_YSF
++	test_ysf_ams();
++#endif
+ #if CONFIG_P25 && CONFIG_NXDN && CONFIG_YSF
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index 446ab80..08dce03 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -1965,2 +1965,14 @@ void radio_req_monitor_scan(uint8_t command)
+ 
++#if CONFIG_YSF
++// Group Monitor stations, newest first (the gm: command)
++static radio_ysf_gm_t gm_kept[RADIO_YSF_GM_MAX];
++bool radio_ysf_gm_get(unsigned i, radio_ysf_gm_t *out)
++{
++	if (i >= RADIO_YSF_GM_MAX)
++		return false;
++	*out = gm_kept[i];
++	return out->call[0] != 0;
++}
++#endif
++
+ #if CONFIG_CW
+@@ -4416,2 +4428,24 @@ static bool run_token(char *t, char *err, size_t len)
+ 	}
++#if CONFIG_YSF
++	if (strcmp(t, "gm") == 0 && arg != NULL) {
++		// gm:CALL,ID[,lat_e7,lon_e7]: a Group Monitor station heard now, ID "-" for none
++		radio_ysf_gm_t g;
++		char id[8] = "";
++		long lat = 0, lon = 0;
++		memset(&g, 0, sizeof g);
++		int n = sscanf(arg, "%10[^,],%7[^,],%ld,%ld", g.call, id, &lat, &lon);
++		if (n < 2)
++			return false;
++		if (strcmp(id, "-"))
++			snprintf(g.id, sizeof g.id, "%s", id);
++		g.position = n == 4;
++		g.lat_e7 = (int32_t)lat;
++		g.lon_e7 = (int32_t)lon;
++		g.ms = now_ms;
++		memmove(&gm_kept[1], &gm_kept[0], (RADIO_YSF_GM_MAX - 1u) * sizeof gm_kept[0]);
++		gm_kept[0] = g;
++		changed();
++		return true;
++	}
++#endif
+ 	if (strcmp(t, "ysfmsg") == 0 && arg != NULL) {
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index 3380475..4f31496 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -1932,2 +1932,7 @@ static const flow_t flows_k[] = {
+ 	{ "K YSF message: no new one from another mode", "ok 2", "", "hides=New_Yaesu_message", 0, false },
++	{ "K YSF Group Monitor: none heard yet", "dlmode:ysf ok 2", "ok", "screen=ysf-gm shows=No_station_heard_yet", 1, false },
++	{ "K YSF Group Monitor: a station and its page", "dlmode:ysf gm:EA4ABC,E1abc,404000000,-37000000 ok 2", "ok ok",
++	  "screen=ysf-gm-member shows=E1abc shows=Send_a_message", 2, false },
++	{ "K YSF Group Monitor: a message to a station goes to its radio ID", "dlmode:ysf gm:EA4ABC,E1abc ok 2",
++	  "ok ok up ok down ok", "screen=home ysf_sent=EA4ABC/E1abc/OK", 6, false },
+ 	{ "K YSF message: sent", "dlmode:ysf ysftext:2", "ysftext:3", "toast=Message_sent", 0, false },
+diff --git a/tests/host/ysfEngineTest.c b/tests/host/ysfEngineTest.c
+index 44a0c1b..469dc21 100644
+--- a/tests/host/ysfEngineTest.c
++++ b/tests/host/ysfEngineTest.c
+@@ -520,3 +520,10 @@ static void testGroupMonitor(void)
+ 	memcpy(m, beacon, 20);
+-	CHECK(feed_gm(&rx, m, 1, 0xFF, &t, &lat, &lon) == YSF_GM_NONE, "a beacon without a position");
++	CHECK(feed_gm(&rx, m, 1, 0xFF, &t, &lat, &lon) == YSF_GM_BEACON, "a beacon without a position");
++	m[2] = 0x61;	// the other type without a position (ysf-app 2)
++	m[7] = 0x78;
++	CHECK(feed_gm(&rx, m, 1, 0xFF, &t, &lat, &lon) == YSF_GM_BEACON, "a beacon of type 0x61");
++	m[7] = 0x79;
++	CHECK(feed_gm(&rx, m, 1, 0xFF, &t, &lat, &lon) == YSF_GM_NONE, "a beacon with a wrong sum");
++	memset(m, 0, sizeof m);
++	memcpy(m, beacon, 20);
+ 	m[2] = 0x64;

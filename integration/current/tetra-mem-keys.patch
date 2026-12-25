@@ -1,0 +1,89 @@
+diff --git a/core/codeplug/codeplug_kv.h b/core/codeplug/codeplug_kv.h
+index fdbdc16..7fc9421 100644
+--- a/core/codeplug/codeplug_kv.h
++++ b/core/codeplug/codeplug_kv.h
+@@ -46,8 +46,8 @@
+ #define CODEPLUG_KEY_ZONE_TAG	0x1D00u		// reserved: per-zone mode records, 0x1D00 + zone (0x1D00-0x1DFF)
+ 
+ // 0x1E00..0x1EFF is reserved for zone priorities in this firmware.
+-#define CODEPLUG_KEY_TETRA 0x2000u  // 16 memories
+-#define CODEPLUG_KEY_TETRA_STATE 0x2010u
++#define CODEPLUG_KEY_TETRA 0x2100u  // 16 memories (0x2000 was the startup image's key: lyra's fix for #602)
++#define CODEPLUG_KEY_TETRA_STATE 0x2110u
+ #define CODEPLUG_KEY_P25_LIST 0x1F00u	// optional P25 members 33 through 64, one record per RX list
+ 
+ // How a key's value is encoded (docs/spec/codeplug-settings.md 3.1): the encoding, never a width. A type is never
+diff --git a/core/radio/radio_tetra.c b/core/radio/radio_tetra.c
+index 18be530..a2803b2 100644
+--- a/core/radio/radio_tetra.c
++++ b/core/radio/radio_tetra.c
+@@ -143,6 +143,8 @@ void radio_tetra_load(void)
+ {
+ 	uint8_t buf[BLOB_LEN];
+ 	int n = codeplug_kv_get(CODEPLUG_KEY_TETRA_STATE, buf, sizeof buf);
++	if (n < 0)	// kept by older firmware under 0x2010
++		n = codeplug_kv_get(0x2010u, buf, sizeof buf);
+ 	if (n > 0 && (unsigned)n <= sizeof buf)
+ 		blob_parse(buf, (uint16_t)n, NULL);
+ }
+@@ -176,7 +178,11 @@ void radio_tetra_save(void)
+ 	unsaved = false;
+ 	uint8_t buf[BLOB_LEN];
+ 	blob_fill(buf, sizeof buf, NULL);
+-	if (codeplug_foreign() || !codeplug_kv_set(CODEPLUG_KEY_TETRA_STATE, buf, sizeof buf))
++	const codeplug_kv_op_t ops[] = {
++		{ 0x2010u, CODEPLUG_KV_REMOVE, NULL },	// the older key goes as the new one is written
++		{ CODEPLUG_KEY_TETRA_STATE, sizeof buf, buf },
++	};
++	if (codeplug_foreign() || !codeplug_kv_write(ops, 2))
+ 		unsaved = true;
+ }
+ 
+diff --git a/core/ui/ui_tetra.c b/core/ui/ui_tetra.c
+index b8670e3..de02eaa 100644
+--- a/core/ui/ui_tetra.c
++++ b/core/ui/ui_tetra.c
+@@ -596,12 +596,25 @@ static struct {
+ static tetra_mem_t edit;		// the one being read, named or written
+ static uint8_t edit_slot;
+ 
++// Older firmware kept the memories at 0x2000, and slot zero shared it with the startup image's record: a stored
++// value counts as a memory only when its length and layout are a memory's
++static int legacy_mem(uint8_t slot, uint8_t *rec)
++{
++	int n = codeplug_kv_get(0x2000u + slot, rec, TETRA_MEM_REC);
++	if (n < (int)TETRA_MEM_HEAD || n > (int)TETRA_MEM_REC ||
++	    rec[0] != TETRA_MEM_VERSION || n != (int)(TETRA_MEM_HEAD + 3u * rec[18]) ||
++	    !(rec[2] | rec[3] | rec[4] | rec[5]))
++		return -1;
++	return n;
++}
++
+ static bool mem_read(uint8_t slot)
+ {
+ 	uint8_t rec[TETRA_MEM_REC];
+ 	int n = codeplug_kv_get(MEM_KEY(slot), rec, sizeof rec);
+-
+-	return n > 0 && tetra_mem_decode(rec, n, &edit);
++	if (n < 0)
++		n = legacy_mem(slot, rec);
++	return n > 0 && n <= (int)sizeof rec && tetra_mem_decode(rec, n, &edit);
+ }
+ 
+ static void mem_note(uint8_t slot, bool used)
+@@ -626,7 +639,14 @@ static uint16_t job_key;
+ static void store_job(void *ctx)
+ {
+ 	(void)ctx;
+-	(void)(job_len ? codeplug_kv_set(job_key, job_rec, job_len) : codeplug_kv_remove(job_key));
++	uint8_t old[TETRA_MEM_REC];
++	uint8_t slot = (uint8_t)(job_key - CODEPLUG_KEY_TETRA);
++	codeplug_kv_op_t ops[2];
++	unsigned n = 0;
++	if (legacy_mem(slot, old) > 0)	// a memory under the older key goes as this one is written
++		ops[n++] = (codeplug_kv_op_t){ 0x2000u + slot, CODEPLUG_KV_REMOVE, NULL };
++	ops[n++] = (codeplug_kv_op_t){ job_key, job_len ? job_len : CODEPLUG_KV_REMOVE, job_rec };
++	(void)codeplug_kv_write(ops, (uint8_t)n);
+ }
+ 
+ static bool mem_store(uint8_t slot, bool used)

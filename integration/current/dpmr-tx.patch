@@ -1,0 +1,471 @@
+SPDX-License-Identifier: AGPL-3.0-only
+Copyright (c) 2026 EA1NK
+
+The changes this patch makes are AGPL-3.0-only (LICENSES/AGPL-3.0-only.txt). The files it changes keep their own
+notices and, for the rest of their content, their own licenses.
+
+diff --git a/core/nxdn/dpmr_air.c b/core/nxdn/dpmr_air.c
+new file mode 100644
+index 00000000..a43d0352
+--- /dev/null
++++ b/core/nxdn/dpmr_air.c
+@@ -0,0 +1,192 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++// Copyright (c) 2026 EA1NK
++#include "dpmr_air.h"
++#include <string.h>
++
++// Bits are written MSB first into a cleared buffer
++static void put(uint8_t *out, unsigned *pos, uint32_t value, unsigned n)
++{
++	while (n-- > 0) {
++		if (value >> n & 1u)
++			out[*pos / 8] |= (uint8_t)(0x80u >> (*pos % 8));
++		(*pos)++;
++	}
++}
++
++// 7.2: CRC-7 X^7+X^3+1 and CRC-8 X^8+X^2+X+1, over the first n bits
++static uint8_t crc(const uint8_t *data, unsigned n, unsigned width, uint8_t poly)
++{
++	unsigned reg = 0, mask = (1u << width) - 1u;
++
++	for (unsigned i = 0; i < n; i++) {
++		unsigned top = (reg >> (width - 1) ^ data[i / 8] >> (7 - i % 8)) & 1u;
++		reg = (reg << 1 & mask) ^ (top ? poly : 0u);
++	}
++	return (uint8_t)reg;
++}
++
++// 7.3: the byte and its four parity bits (table 7.1)
++static uint16_t hamming(uint8_t byte)
++{
++	static const uint8_t parity[8] = { 14, 7, 10, 5, 11, 12, 6, 3 };
++	uint16_t word = (uint16_t)(byte << 4);
++
++	for (unsigned i = 0; i < 8; i++)
++		if (byte & (0x80u >> i))
++			word ^= parity[i];
++	return word;
++}
++
++// 7.4: X^9+X^5+1 from all ones, over n bits from bit `first`
++static void scramble(uint8_t *out, unsigned first, unsigned n)
++{
++	uint16_t pn = 0x1FF;
++
++	for (unsigned i = first; i < first + n; i++) {
++		if (pn & 1u)
++			out[i / 8] ^= (uint8_t)(0x80u >> (i % 8));
++		pn = (uint16_t)(pn >> 1 | ((pn ^ pn >> 4) & 1u) << 8);
++	}
++}
++
++// Hamming words of n data bytes, interleaved (tables 7.2 and 7.3) and scrambled, from bit `pos`
++static void block(uint8_t *out, unsigned pos, const uint8_t *data, unsigned n)
++{
++	uint16_t words[10];
++	unsigned at = pos;
++
++	for (unsigned i = 0; i < n; i++)
++		words[i] = hamming(data[i]);
++	for (unsigned bit = 0; bit < 12; bit++)
++		for (unsigned i = 0; i < n; i++)
++			put(out, &at, words[i] >> (11 - bit), 1);
++	scramble(out, pos, n * 12);
++}
++
++// The communication format: all call or peer to peer (5.8)
++static uint32_t comm_format(uint32_t dst)
++{
++	return dst == 0xFFFFFFu || (dst >= 0xF8339Cu && dst <= DPMR_ID_ALL) ? 0u : 1u;
++}
++
++uint16_t dpmr_code12(uint8_t code)
++{
++	// Code 0 and one pattern for each bit of the number: tables 6.1 and 6.2 in full
++	static const uint16_t bit[6] = { 0x070, 0x091, 0x123, 0x236, 0x41C, 0x838 };
++	uint16_t pattern = 0x135;
++
++	for (unsigned i = 0; i < 6; i++)
++		if (code >> i & 1u)
++			pattern ^= bit[i];
++	return pattern;
++}
++
++uint32_t dpmr_code24(uint8_t code)
++{
++	uint16_t pattern = dpmr_code12(code);
++	uint32_t air = 0;
++
++	for (unsigned i = 0; i < 12; i++)
++		air |= (uint32_t)(pattern >> i & 1u ? 3u : 1u) << (2 * i);
++	return air;
++}
++
++uint8_t dpmr_446_code(uint32_t hz, bool csf)
++{
++	if (hz < 446003125u || hz > 446196875u || (hz - 446003125u) % 6250u != 0)
++		return DPMR_CC_NONE;
++	return (uint8_t)((csf ? 48u : 1u) + (hz - 446003125u) / 6250u % 16u);
++}
++
++uint32_t dpmr_isf_address(uint8_t common_id)
++{
++	return common_id != 0 ? (uint32_t)common_id << 16 | 0xFFFFu : 0;
++}
++
++uint32_t dpmr_b2_address(const char *dialed)
++{
++	uint32_t id = 0;
++	bool zeros = true;
++
++	if (dialed == NULL || strlen(dialed) != 7)
++		return 0;
++	// A.2.3.3: all of one prefix, and all
++	if (strcmp(dialed + 1, "******") == 0) {
++		if (dialed[0] >= '0' && dialed[0] <= '9')
++			return 0xF8339Cu + (uint32_t)(dialed[0] - '0');
++		return dialed[0] == '*' ? DPMR_ID_ALL : 0;
++	}
++	for (unsigned i = 0; i < 7; i++) {
++		uint32_t base = i >= 3 ? 11 : 10, digit;
++
++		if (dialed[i] >= '0' && dialed[i] <= '9')
++			digit = (uint32_t)(dialed[i] - '0');
++		else if (dialed[i] == '*' && i >= 3)
++			digit = 10;
++		else
++			return 0;
++		zeros = zeros && (i == 0 || digit == 0);
++		id = id * base + digit;
++	}
++	return zeros ? 0 : id;	// A.3.3.4: 0000000, 1000000 ... 9000000
++}
++
++void dpmr_tx_header(const dpmr_tx_t *t, uint8_t out[DPMR_HEADER_BYTES])
++{
++	uint8_t hi[10] = { 0 };
++	unsigned pos = 0;
++
++	// 9.5: header type 0000, the two addresses, voice, version 00, format, reserved, call information 0
++	put(hi, &pos, 0, 4);
++	put(hi, &pos, t->dst, 24);
++	put(hi, &pos, t->own, 24);
++	put(hi, &pos, 0, 5);
++	put(hi, &pos, comm_format(t->dst), 2);
++	put(hi, &pos, 0, 13);
++	hi[9] = crc(hi, 72, 8, 0x07);
++
++	memset(out, 0, DPMR_HEADER_BYTES);
++	memset(out, 0x5F, 9);
++	pos = 72;
++	put(out, &pos, 0x57FF5Fu, 24);
++	put(out, &pos, 0x75D577u, 24);
++	block(out, 120, hi, 10);
++	pos = 240;
++	put(out, &pos, dpmr_code24(t->code), 24);
++	block(out, 264, hi, 10);
++}
++
++void dpmr_tx_frame(const dpmr_tx_t *t, uint8_t fn, const uint8_t voice[4][DPMR_VOICE_BYTES],
++		   uint8_t out[DPMR_FRAME_BYTES])
++{
++	uint8_t cch[6] = { 0 };
++	uint32_t address = fn & 2u ? t->own : t->dst;
++	unsigned pos = 0;
++
++	// 9.1: frame number, address half, voice, version, format, reserved, no slow data
++	put(cch, &pos, fn & 3u, 2);
++	put(cch, &pos, (fn & 1u ? address : address >> 12) & 0xFFFu, 12);
++	put(cch, &pos, 0, 5);
++	put(cch, &pos, comm_format(t->dst), 2);
++	cch[5] |= crc(cch, 41, 7, 0x09);
++
++	memset(out, 0, DPMR_FRAME_BYTES);
++	pos = 0;
++	put(out, &pos, fn & 1u ? dpmr_code24(t->code) : 0x5FF77Du, 24);
++	block(out, 24, cch, 6);
++	memcpy(out + 12, voice, 4 * DPMR_VOICE_BYTES);
++}
++
++void dpmr_tx_end(uint8_t out[DPMR_END_BYTES])
++{
++	// 9.6: all 17 bits zero (normal end, no ACK, no wait), so their CRC-7 is zero too. Each copy scrambled alone
++	unsigned pos = 0;
++
++	memset(out, 0, DPMR_END_BYTES);
++	put(out, &pos, 0x7DDFF5u, 24);
++	for (unsigned copy = 0; copy < 2; copy++) {
++		for (unsigned i = 0; i < 3; i++)
++			put(out, &pos, hamming(0), 12);
++		scramble(out, 24 + 36 * copy, 36);
++	}
++}
+diff --git a/core/nxdn/dpmr_air.h b/core/nxdn/dpmr_air.h
+new file mode 100644
+index 00000000..df732afa
+--- /dev/null
++++ b/core/nxdn/dpmr_air.h
+@@ -0,0 +1,38 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++// Copyright (c) 2026 EA1NK
++// dPMR Mode 1 voice on the air, from ETSI TS 102 490 V1.9.1: the header, the frames of a superframe and the end frame,
++// the addresses and the channel codes. No state and no RTOS: the engine feeds the modem.
++#pragma once
++#include <stdbool.h>
++#include <stdint.h>
++
++#define DPMR_HEADER_BYTES	48u	// 72-bit preamble, FS1, HI0, channel code, HI1
++#define DPMR_FRAME_BYTES	48u	// 80 ms: FS2 or channel code, control channel, four voice blocks
++#define DPMR_END_BYTES		12u	// FS3 and the end data twice
++#define DPMR_VOICE_BYTES	9u	// one AMBE+2 block with its FEC, as NXDN's
++
++#define DPMR_CODES		64u
++#define DPMR_CC_NONE		0xFFu	// no channel code (the same in nxdn_engine.h and radio_nxdn.h)
++#define DPMR_ID_ALL		0xF833A6u	// CSF "*******"
++
++typedef struct {
++	uint32_t own, dst;	// 24-bit air addresses
++	uint8_t code;		// channel code 0 to 63
++} dpmr_tx_t;
++
++void dpmr_tx_header(const dpmr_tx_t *t, uint8_t out[DPMR_HEADER_BYTES]);
++// fn 0 to 3, the frame of the superframe
++void dpmr_tx_frame(const dpmr_tx_t *t, uint8_t fn, const uint8_t voice[4][DPMR_VOICE_BYTES],
++		   uint8_t out[DPMR_FRAME_BYTES]);
++void dpmr_tx_end(uint8_t out[DPMR_END_BYTES]);
++
++// A channel code as its 12 bits, and as the 24 bits on the air (0 -> 01, 1 -> 11)
++uint16_t dpmr_code12(uint8_t code);
++uint32_t dpmr_code24(uint8_t code);
++// The code tables 6.1 and 6.2 give a dPMR446 channel: group A for ISF, B for CSF. DPMR_CC_NONE off their channels
++uint8_t dpmr_446_code(uint32_t hz, bool csf);
++
++// ISF (8.1.1): a Common ID, 1 to 254, or 255 for all. 0 for none
++uint32_t dpmr_isf_address(uint8_t common_id);
++// CSF (annex A): the seven characters dialed, '*' in any of the last four. 0 for what cannot be dialed
++uint32_t dpmr_b2_address(const char *dialed);
+diff --git a/core/nxdn/nxdn_engine.c b/core/nxdn/nxdn_engine.c
+index f932808f..d691be19 100644
+--- a/core/nxdn/nxdn_engine.c
++++ b/core/nxdn/nxdn_engine.c
+@@ -3,6 +3,7 @@
+ // Copyright (c) 2026 lyra XE1POC (changes)
+ // NXDN conventional voice on a channel (nxdn_engine.h).
+ #include "nxdn_engine.h"
++#include "dpmr_air.h"
+ #include "hal_radio.h"
+ #if CONFIG_NXDN_SCRAMBLER
+ #include "nxdn_scramble.h"
+@@ -190,21 +191,17 @@ static uint16_t dpmr_head(const air_frame_t *f, void *ctx)
+ 	return dpmr_voice_cch(f->hard + 3, &c) && !(c.fn & 1u) ? 384 : 0;
+ }
+ 
+-// The channel code in frames 2 and 4 (table 6.1): 12 outer symbols, 1 for -3. The 64 codes are code 0 with one
+-// pattern for each bit of the number, at least 3 symbols apart: one wrong symbol is corrected
++// The channel code in frames 2 and 4: 12 outer symbols, 1 for -3. The 64 codes are at least 3 symbols apart: one
++// wrong symbol is corrected
+ static uint8_t dpmr_channel_code(const uint8_t *air)
+ {
+-	static const uint16_t bit[6] = { 0x070, 0x091, 0x123, 0x236, 0x41C, 0x838 };
+ 	uint32_t w = (uint32_t)air[0] << 16 | (uint32_t)air[1] << 8 | air[2];
+ 	uint16_t got = 0;
+ 
+ 	for (unsigned i = 0; i < 12; i++)
+ 		got |= (uint16_t)((w >> (2 * i + 1) & 1u) << i);
+-	for (uint8_t n = 0; n < 64; n++) {
+-		uint16_t diff = got ^ 0x135u;
+-		for (unsigned i = 0; i < 6; i++)
+-			if (n >> i & 1u)
+-				diff ^= bit[i];
++	for (uint8_t n = 0; n < DPMR_CODES; n++) {
++		uint16_t diff = got ^ dpmr_code12(n);
+ 		if ((diff & (diff - 1u)) == 0)
+ 			return n;
+ 	}
+diff --git a/tests/host/Makefile b/tests/host/Makefile
+index 1b470535..3408fcea 100644
+--- a/tests/host/Makefile
++++ b/tests/host/Makefile
+@@ -129,9 +129,11 @@ p25EngineTestDes: p25EngineTest.c $(CORE)/p25/p25_engine.c $(CORE)/p25/p25_engin
+ 	$(CC) $(CFLAGS) -I$(ROOT)/hal -Wshadow -DCONFIG_P25=1 -DCONFIG_AIR_AES=1 -DCONFIG_P25_DES=1 -o $@ $(filter %.c,$^)
+ 
+ # NXDN frames, their FEC and calls through the framer (core/nxdn); the engine on two made-up providers
+-NXDN    := $(CORE)/nxdn/nxdn_frame.c $(CORE)/nxdn/nxdn_rx.c $(CORE)/nxdn/nxdn_call.c $(CORE)/nxdn/nxdn_aes.c $(CORE)/crypto/aes256.c \
++NXDN    := $(CORE)/nxdn/nxdn_frame.c $(CORE)/nxdn/nxdn_rx.c $(CORE)/nxdn/nxdn_call.c $(CORE)/nxdn/dpmr_air.c $(CORE)/nxdn/nxdn_aes.c $(CORE)/crypto/aes256.c \
+            $(CORE)/nxdn/nxdn_trunk.c
+-TESTS   += nxdnTest nxdnEngineTest nxdnTrunkTest
++TESTS   += nxdnTest nxdnEngineTest nxdnTrunkTest dpmrAirTest
++dpmrAirTest: dpmrAirTest.c $(CORE)/nxdn/dpmr_air.c $(CORE)/nxdn/dpmr_air.h
++	$(CC) $(CFLAGS) -Wshadow -o $@ dpmrAirTest.c $(CORE)/nxdn/dpmr_air.c
+ # NXDN Type-C trunking: the follower of the control channel's assignments (docs/spec/nxdn-trunking.md)
+ nxdnTrunkTest: nxdnTrunkTest.c $(CORE)/nxdn/nxdn_trunk.c $(wildcard $(CORE)/nxdn/*.h)
+ 	$(CC) $(CFLAGS) -I$(ROOT)/hal -Wshadow -o $@ nxdnTrunkTest.c $(CORE)/nxdn/nxdn_trunk.c
+@@ -2172,7 +2174,7 @@ check-run:
+ # The added modes use the portable providers and do not need a radio.
+ run: run-digital-extras
+ run-digital-extras: p25EngineTestDes ambeVoiceReplayTest gfxSplashTest radioCoreTestAirInterop \
+-                    radioCoreTestMonitor radioCoreTestCw radioCoreTestMonitorCw radioCoreTestCwAprs radioFeaturesReplayTest uiFlowTestReplay
++                    radioCoreTestMonitor radioCoreTestCw radioCoreTestMonitorCw radioCoreTestCwAprs radioFeaturesReplayTest uiFlowTestReplay dpmrAirTest
+ 	./p25EngineTestDes
+ 	./ambeVoiceReplayTest
+ 	./gfxSplashTest
+@@ -2183,6 +2185,7 @@ run-digital-extras: p25EngineTestDes ambeVoiceReplayTest gfxSplashTest radioCore
+ 	./radioCoreTestCwAprs
+ 	./radioFeaturesReplayTest
+ 	./uiFlowTestReplay
++	./dpmrAirTest
+ .PHONY: run-digital-extras
+ 
+ ifneq ($(wildcard $(CORE)/dstar/radio_dstar.c),)
+diff --git a/tests/host/dpmrAirTest.c b/tests/host/dpmrAirTest.c
+new file mode 100644
+index 00000000..efebb226
+--- /dev/null
++++ b/tests/host/dpmrAirTest.c
+@@ -0,0 +1,96 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++// Copyright (c) 2026 EA1NK
++// dpmr_air against bit streams made apart from it (tools/fork/dpmr_vectors.py in the overlay repository).
++#include <stdio.h>
++#include <string.h>
++#include "nxdn/dpmr_air.h"
++
++static int failures, checks;
++#define CHECK(c, what) do { checks++; if (!(c)) { failures++; printf("FAIL %s (line %d)\n", what, __LINE__); } } while (0)
++
++// python3 tools/fork/dpmr_vectors.py
++static const uint8_t ref_header_csf[48] = {
++	0x5F, 0x5F, 0x5F, 0x5F, 0x5F, 0x5F, 0x5F, 0x5F, 0x5F, 0x57, 0xFF, 0x5F,
++	0x75, 0xD5, 0x77, 0x85, 0xCB, 0x4D, 0x83, 0x8B, 0x45, 0x6F, 0xCD, 0xA6,
++	0xBC, 0x11, 0xDC, 0x4C, 0x85, 0xB5, 0xF7, 0x57, 0x57, 0x85, 0xCB, 0x4D,
++	0x83, 0x8B, 0x45, 0x6F, 0xCD, 0xA6, 0xBC, 0x11, 0xDC, 0x4C, 0x85, 0xB5,
++};
++static const uint8_t ref_frame0_csf[48] = {
++	0x5F, 0xF7, 0x7D, 0xFF, 0x87, 0xFE, 0xF2, 0x2A, 0x49, 0xAF, 0xC3, 0xFF,
++	0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB,
++	0xCC, 0xDD, 0xEE, 0xFF, 0x10, 0x21, 0x32, 0x43, 0x54, 0x65, 0x76, 0x87,
++	0x98, 0xA9, 0xBA, 0xCB, 0xDC, 0xED, 0xFE, 0x0F, 0x20, 0x31, 0x42, 0x53,
++};
++static const uint8_t ref_frame1_csf[48] = {
++	0xF7, 0x57, 0x57, 0xFD, 0x8F, 0xFE, 0xB1, 0x32, 0x48, 0xA8, 0xDF, 0x8E,
++	0x24, 0x35, 0x46, 0x57, 0x68, 0x79, 0x8A, 0x9B, 0xAC, 0xBD, 0xCE, 0xDF,
++	0xF0, 0x01, 0x12, 0x23, 0x34, 0x45, 0x56, 0x67, 0x78, 0x89, 0x9A, 0xAB,
++	0xBC, 0xCD, 0xDE, 0xEF, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
++};
++static const uint8_t ref_frame2_csf[48] = {
++	0x5F, 0xF7, 0x7D, 0x3E, 0x97, 0x9F, 0x34, 0x3A, 0x08, 0x29, 0xC7, 0xBF,
++	0x48, 0x59, 0x6A, 0x7B, 0x8C, 0x9D, 0xAE, 0xBF, 0xD0, 0xE1, 0xF2, 0x03,
++	0x14, 0x25, 0x36, 0x47, 0x58, 0x69, 0x7A, 0x8B, 0x9C, 0xAD, 0xBE, 0xCF,
++	0xE0, 0xF1, 0x02, 0x13, 0x24, 0x35, 0x46, 0x57, 0x68, 0x79, 0x8A, 0x9B,
++};
++static const uint8_t ref_frame3_csf[48] = {
++	0xF7, 0x57, 0x57, 0x3C, 0x97, 0x8E, 0x34, 0x3A, 0x29, 0x2A, 0xD7, 0xEF,
++	0x6C, 0x7D, 0x8E, 0x9F, 0xB0, 0xC1, 0xD2, 0xE3, 0xF4, 0x05, 0x16, 0x27,
++	0x38, 0x49, 0x5A, 0x6B, 0x7C, 0x8D, 0x9E, 0xAF, 0xC0, 0xD1, 0xE2, 0xF3,
++	0x04, 0x15, 0x26, 0x37, 0x48, 0x59, 0x6A, 0x7B, 0x8C, 0x9D, 0xAE, 0xBF,
++};
++static const uint8_t ref_header_all[48] = {
++	0x5F, 0x5F, 0x5F, 0x5F, 0x5F, 0x5F, 0x5F, 0x5F, 0x5F, 0x57, 0xFF, 0x5F,
++	0x75, 0xD5, 0x77, 0x89, 0x9C, 0x48, 0x72, 0xCB, 0xE5, 0x35, 0xCF, 0x20,
++	0x7D, 0x8A, 0xCC, 0x4F, 0xF5, 0xC5, 0x57, 0x75, 0x77, 0x89, 0x9C, 0x48,
++	0x72, 0xCB, 0xE5, 0x35, 0xCF, 0x20, 0x7D, 0x8A, 0xCC, 0x4F, 0xF5, 0xC5,
++};
++static const uint8_t ref_end[12] = {
++	0x7D, 0xDF, 0xF5, 0xFF, 0x83, 0xDF, 0x17, 0x3F, 0xF8, 0x3D, 0xF1, 0x73,
++};
++
++int main(void)
++{
++	const dpmr_tx_t csf = { .own = 0x1B91FD, .dst = 0x68BF08, .code = 48 };
++	const dpmr_tx_t all = { .own = 0x05FFFF, .dst = 0xFFFFFF, .code = 1 };
++	const uint8_t *ref[4] = { ref_frame0_csf, ref_frame1_csf, ref_frame2_csf, ref_frame3_csf };
++	uint8_t out[DPMR_HEADER_BYTES], voice[4][DPMR_VOICE_BYTES];
++
++	dpmr_tx_header(&csf, out);
++	CHECK(!memcmp(out, ref_header_csf, DPMR_HEADER_BYTES), "header, peer to peer");
++	dpmr_tx_header(&all, out);
++	CHECK(!memcmp(out, ref_header_all, DPMR_HEADER_BYTES), "header, all call");
++	for (uint8_t fn = 0; fn < 4; fn++) {
++		for (unsigned i = 0; i < 36; i++)
++			voice[i / 9][i % 9] = (uint8_t)(fn * 36 + 17 * i);
++		dpmr_tx_frame(&csf, fn, (const uint8_t (*)[DPMR_VOICE_BYTES])voice, out);
++		CHECK(!memcmp(out, ref[fn], DPMR_FRAME_BYTES), "superframe");
++	}
++	dpmr_tx_end(out);
++	CHECK(!memcmp(out, ref_end, DPMR_END_BYTES), "end frame");
++
++	// Tables 6.1 and 6.2: the ends of both groups, and the same codes again from 446.103125 MHz
++	static const struct { uint32_t hz; bool csf; uint32_t air; } chan[] = {
++		{ 446003125, false, 0x577577 }, { 446096875, false, 0x775DD7 }, { 446103125, false, 0x577577 },
++		{ 446196875, false, 0x775DD7 }, { 446003125, true, 0xF75757 }, { 446096875, true, 0xFDFD77 },
++		{ 446103125, true, 0xF75757 }, { 446196875, true, 0xFDFD77 },
++	};
++	for (unsigned i = 0; i < sizeof chan / sizeof chan[0]; i++)
++		CHECK(dpmr_code24(dpmr_446_code(chan[i].hz, chan[i].csf)) == chan[i].air, "dPMR446 channel code");
++	CHECK(dpmr_446_code(446000000, false) == DPMR_CC_NONE && dpmr_446_code(446203125, false) == DPMR_CC_NONE &&
++	      dpmr_446_code(145500000, true) == DPMR_CC_NONE, "no code off the dPMR446 channels");
++
++	// 8.1.1, table A.2, tables A.3 and A.4, A.3.3.4
++	CHECK(dpmr_isf_address(5) == 0x05FFFF && dpmr_isf_address(255) == 0xFFFFFF && !dpmr_isf_address(0), "Common ID");
++	static const struct { const char *dialed; uint32_t air; } dial[] = {
++		{ "1234567", 0x1B91FD }, { "468956*", 0x68BF08 }, { "012345*", 0x02C00A }, { "0123460", 0x02C00B },
++		{ "999****", 0xDF6767 }, { "0******", 0xF8339C }, { "9******", 0xF833A5 }, { "*******", 0xF833A6 },
++		{ "0000000", 0 }, { "5000000", 0 }, { "9000000", 0 }, { "12*4567", 0 }, { "123456", 0 },
++		{ "12345678", 0 }, { "123456#", 0 }, { "", 0 },
++	};
++	for (unsigned i = 0; i < sizeof dial / sizeof dial[0]; i++)
++		CHECK(dpmr_b2_address(dial[i].dialed) == dial[i].air, "B2 address");
++
++	printf("%d checks, %d failures\n", checks, failures);
++	return failures ? 1 : 0;
++}
+diff --git a/tests/host/nxdnEngineTest.c b/tests/host/nxdnEngineTest.c
+index 28926146..98e372a2 100644
+--- a/tests/host/nxdnEngineTest.c
++++ b/tests/host/nxdnEngineTest.c
+@@ -13,6 +13,7 @@
+ #include <string.h>
+ 
+ #include "nxdn/nxdn_engine.h"
++#include "nxdn/dpmr_air.h"
+ #include "air/air_syms.h"
+ #include "air/air_softmodem.h"
+ #if CONFIG_AIR_AES
+@@ -1188,6 +1189,27 @@ static void testDpmrCall(void)
+ 	}
+ }
+ 
++static void testDpmrEncoderHeard(void)
++{
++	nxdn_engine_cfg_t cfg = base_cfg(false);
++	nxdn_engine_view_t v;
++	static const uint8_t voice[4][DPMR_VOICE_BYTES];
++	const dpmr_tx_t t = { .own = 0x1B91FD, .dst = 0x68BF08, .code = 48 };
++
++	cfg.dpmr_rx = true;
++	begin(0, &cfg, &hooks);
++	for (unsigned fn = 0; fn < 8; fn++) {
++		uint8_t frame[DPMR_FRAME_BYTES];
++		dpmr_tx_frame(&t, (uint8_t)(fn % 4), voice, frame);
++		for (unsigned pos = 0; pos < sizeof frame; pos += 12)
++			deliver(&prov[0], frame + pos, 48);
++	}
++	nxdn_engine_view(&r[0].e, &v);
++	CHECK(v.rx_active && v.dpmr.src == t.own && v.dpmr.dst == t.dst && v.dpmr.cc == t.code,
++	      "the receiver reads the dPMR encoder's superframes");
++	nxdn_engine_end(&r[0].e);
++}
++
+ int main(int argc, char **argv)
+ {
+ 	if (argc == 2) {
+@@ -1197,6 +1219,7 @@ int main(int argc, char **argv)
+ 	}
+ 	testDpmrReceive();
+ 	testDpmrCall();
++	testDpmrEncoderHeard();
+ 	testCall(false);
+ 	testCall(true);
+ 	testDoubledTxLead();

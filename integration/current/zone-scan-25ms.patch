@@ -1,0 +1,461 @@
+diff --git a/core/radio/scan.h b/core/radio/scan.h
+index f3c6066..aeb72a9 100644
+--- a/core/radio/scan.h
++++ b/core/radio/scan.h
+@@ -26,6 +26,7 @@ typedef enum { SCAN_ACT_NONE, SCAN_ACT_NEXT, SCAN_ACT_STOP } scan_act_t;
+ #define SCAN_FLOOR_STOPS	8	// the signal strength floor: the lowest reading of the last this many stops
+ 
+ typedef struct {
++	uint16_t settle_ms;	// readings this soon after a retune belong to the last stop (0 = SCAN_SETTLE_MS)
+ 	uint16_t dwell_ms;	// listen time per stop with nothing heard (from the retune)
+ 	uint16_t probe_ms;	// a carrier without a tone match (FM) or a call (DMR): wait this long for one
+ 	uint16_t sync_ms;	// ... and this long (from the probe's start) once sync was heard on this stop (0 = probe_ms)
+diff --git a/core/radio/scan.c b/core/radio/scan.c
+index 28a27f9..d8d5b91 100644
+--- a/core/radio/scan.c
++++ b/core/radio/scan.c
+@@ -28,6 +28,9 @@ void scan_begin(scan_t *s, uint8_t kind, const scan_cfg_t *cfg, uint32_t now_ms)
+ 	s->sweep_pos = origin_pos;
+ 	s->kind = kind;
+ 	s->cfg = *cfg;
++	if (s->cfg.settle_ms == 0) {
++		s->cfg.settle_ms = SCAN_SETTLE_MS;
++	}
+ 	s->tuned_ms = now_ms;
+ 	phase(s, SCAN_PH_LISTEN, now_ms);
+ }
+@@ -60,7 +63,7 @@ void scan_tuned(scan_t *s, uint32_t now_ms)
+ 
+ void scan_level(scan_t *s, uint32_t now_ms, int16_t dbm)
+ {
+-	if (now_ms - s->tuned_ms < SCAN_SETTLE_MS) {
++	if (now_ms - s->tuned_ms < s->cfg.settle_ms) {
+ 		return;
+ 	}
+ 	if (!s->stop_min_ok || dbm < s->stop_min_dbm) {
+@@ -118,7 +121,7 @@ scan_act_t scan_poll(scan_t *s, uint32_t now_ms, bool active, bool carrier, bool
+ 	}
+ 	uint32_t since_tune = now_ms - s->tuned_ms;
+ 	uint32_t in_phase = now_ms - s->phase_ms;
+-	if (since_tune < SCAN_SETTLE_MS) {
++	if (since_tune < s->cfg.settle_ms) {
+ 		return SCAN_ACT_NONE;
+ 	}
+ 	if (carrier || sync) {
+diff --git a/core/radio/radio_sm.h b/core/radio/radio_sm.h
+index b14cb74..cf4eec6 100644
+--- a/core/radio/radio_sm.h
++++ b/core/radio/radio_sm.h
+@@ -82,12 +82,13 @@
+ #define RADIO_RSSI_HOLD_POLLS	((RADIO_RSSI_HOLD_MS + RADIO_POLL_MS - 1) / RADIO_POLL_MS)
+ 
+ // Scan defaults and per-stop timing (docs/spec/radio-features.md 2)
+-#define RADIO_SCAN_DWELL_MS	75	// VFO / dual watch: empty-channel dwell after the receiver settle
+-#define RADIO_SCAN_ZONE_DIGITAL_DWELL_MS 50	// zone scan: empty digital channels; one 50 ms settle/listen window
+-#define RADIO_SCAN_DUAL_MIN_DWELL_MS 150	// dual watch keeps a full receiver visit on each channel
++#define RADIO_SCAN_DWELL_MS	25	// VFO: empty-channel dwell after the receiver settle
++#define RADIO_SCAN_ZONE_SETTLE_MS 25	// zone scan: one poll to discard the last stop's readings
++#define RADIO_SCAN_ZONE_DIGITAL_DWELL_MS 25	// zone scan: empty digital channels; settle and listen in one poll
++#define RADIO_SCAN_DUAL_MIN_DWELL_MS 25	// dual watch: the same 25 ms minimum visit as every other scan
+ #define RADIO_SCAN_FM_PROBE_MS	350	// FM: a carrier without the RX tone yet (CTCSS detection takes 100-250 ms)
+-#define RADIO_SCAN_DMR_PROBE_MS	450	// DMR: an unsynchronized carrier. Lock takes 90 ms and a superframe 360 ms;
+-					// with the 75 ms dwell, this leaves another 75 ms of poll margin. Once sync is heard,
++#define RADIO_SCAN_DMR_PROBE_MS	450	// DMR: an unsynchronized carrier. The initial dwell and this probe cover
++					// lock and a superframe with poll margin. Once sync is heard,
+ 					// RADIO_SCAN_DMR_SYNC_MS still gives late entry its full time
+ #define RADIO_SCAN_DMR_SYNC_MS	1500	// DMR: such bursts heard, waiting for the call to play (a late entry takes its
+ 					// LC from the second complete superframe at worst: about 1.1 s from the retune)
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index d389e67..051d94a 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -4493,8 +4493,9 @@ static bool scan_step(radio_sm_t *sm, uint32_t now_ms)
+ static void scan_config(const radio_sm_t *sm, uint8_t kind, scan_cfg_t *cfg)
+ {
+ 	memset(cfg, 0, sizeof(*cfg));
++	cfg->settle_ms = RADIO_SCAN_ZONE_SETTLE_MS;
+ 	uint16_t dwell_ms = kind == SCAN_ZONE ? sm->set.zone_scan_dwell_ms : sm->set.scan_dwell_ms;
+-	cfg->dwell_ms = dwell_ms < SCAN_SETTLE_MS ? SCAN_SETTLE_MS : dwell_ms;
++	cfg->dwell_ms = dwell_ms < cfg->settle_ms ? cfg->settle_ms : dwell_ms;
+ 	cfg->hold_ms = (uint16_t)(sm->set.scan_hold_s * 1000u);
+ 	cfg->delay_ms = sm->set.scan_delay_ms;
+ 	cfg->resume = sm->set.scan_resume;
+@@ -4718,7 +4719,7 @@ static bool dual_wait_service(radio_sm_t *sm, const radio_status_t *st, uint32_t
+ 	sc->cfg.delay_ms = sm->set.dual_delay_ms;	// a new setting applies at once
+ 	if (sm->dual_peek) {
+ 		uint32_t since = now_ms - sc->tuned_ms;
+-		if (since >= SCAN_SETTLE_MS && carrier_heard(sm, st->noise)) {
++		if (since >= sc->cfg.settle_ms && carrier_heard(sm, st->noise)) {
+ 			sm->dual_peek_heard = true;
+ 		}
+ 		if (since < dwell) {
+@@ -4802,11 +4803,11 @@ static void scan_service(radio_sm_t *sm, const radio_status_t *st, uint32_t now_
+ 		// The strength scale also sits above the floor read on the stops before: some receivers' strength
+ 		// reading isn't calibrated, and reads far up the scale on an empty channel (gotchas 17.4)
+ 		scan_level(sc, now_ms, st->rssi_dbm);
+-		carrier = carrier || (now_ms - sc->tuned_ms >= SCAN_SETTLE_MS && dmr_strength_heard(sm, st->rssi_dbm));
++		carrier = carrier || (now_ms - sc->tuned_ms >= sc->cfg.settle_ms && dmr_strength_heard(sm, st->rssi_dbm));
+ 		// Sync: bursts with the channel's color code since this stop's settle, a call or a late entry still
+ 		// waiting for its LC. A call known not to be for us (another group, a private call) holds nothing
+ 		uint32_t heard_ms;
+-		sync = dmr_call_last_activity(&heard_ms) && (int32_t)(heard_ms - sc->tuned_ms) >= SCAN_SETTLE_MS &&
++		sync = dmr_call_last_activity(&heard_ms) && (int32_t)(heard_ms - sc->tuned_ms) >= sc->cfg.settle_ms &&
+ 		       now_ms - heard_ms <= RADIO_SCAN_DMR_SYNC_AGE_MS;
+ 		if (sm->view.dmr.state == RDMR_RX_OTHER) {
+ 			carrier = sync = false;
+@@ -4824,7 +4825,7 @@ static void scan_service(radio_sm_t *sm, const radio_status_t *st, uint32_t now_
+ 		// plays. A call decided against (another talk group, encrypted) holds nothing
+ 		uint8_t h = air_heard(sm);
+ 		scan_level(sc, now_ms, st->rssi_dbm);
+-		carrier = carrier || (now_ms - sc->tuned_ms >= SCAN_SETTLE_MS && dmr_strength_heard(sm, st->rssi_dbm));
++		carrier = carrier || (now_ms - sc->tuned_ms >= sc->cfg.settle_ms && dmr_strength_heard(sm, st->rssi_dbm));
+ 		active = h == AIR_HEARD_PLAYED;
+ 		sync = h == AIR_HEARD_PENDING;
+ 		if (h == AIR_HEARD_OTHER) {
+@@ -4836,12 +4837,12 @@ static void scan_service(radio_sm_t *sm, const radio_status_t *st, uint32_t now_
+ 		active = sm->view.state == RS_RX && (sm->view.squelch != 0 || carrier);
+ 	}
+ 	if (sc->kind == SCAN_ZONE) {
+-		// FM and digital empty channels can advance after 50 ms: the receiver settle and carrier reading share
+-		// that window. VFO and dual watch keep their own, longer dwell; signal probes are unchanged
++		// Empty channels advance after one 25 ms poll: the receiver settle and the first carrier reading share
++		// that window. VFO and dual watch keep their own, longer timing; signal probes are unchanged
+ 		uint16_t dwell = sm->set.zone_scan_dwell_ms;
+ 		if ((dmr || air) && dwell < RADIO_SCAN_ZONE_DIGITAL_DWELL_MS)
+ 			dwell = RADIO_SCAN_ZONE_DIGITAL_DWELL_MS;
+-		sc->cfg.dwell_ms = dwell < SCAN_SETTLE_MS ? SCAN_SETTLE_MS : dwell;
++		sc->cfg.dwell_ms = dwell < sc->cfg.settle_ms ? sc->cfg.settle_ms : dwell;
+ 	}
+ 	sc->cfg.probe_ms = dmr ? RADIO_SCAN_DMR_PROBE_MS : air ? RADIO_SCAN_AIR_PROBE_MS :
+ 			   tone_needed(sm) ? RADIO_SCAN_FM_PROBE_MS : 0;
+@@ -7425,8 +7426,8 @@ static void persist(radio_sm_t *sm, uint32_t now_ms)
+ 
+ static void clamp_settings(radio_settings_t *s)
+ {
+-	if (s->zone_scan_dwell_ms < SCAN_SETTLE_MS) {
+-		s->zone_scan_dwell_ms = SCAN_SETTLE_MS;
++	if (s->zone_scan_dwell_ms < RADIO_SCAN_ZONE_SETTLE_MS) {
++		s->zone_scan_dwell_ms = RADIO_SCAN_ZONE_SETTLE_MS;
+ 	} else if (s->zone_scan_dwell_ms > RADIO_ZONE_SCAN_DWELL_MAX_MS) {
+ 		s->zone_scan_dwell_ms = RADIO_ZONE_SCAN_DWELL_MAX_MS;
+ 	}
+@@ -7507,8 +7508,8 @@ static void settings_to_radio(const settings_t *st, radio_settings_t *s)
+ 		s->sfr_cwid = (uint8_t)((st->rpt_beacon & SETTINGS_RPT_SFR_CWID) >> SETTINGS_RPT_SFR_CWID_SHIFT);
+ 		clamp_settings(s);
+ 	}
+-	// Page 1: 0 (never set, or a page 0 alone) keeps the default
+-	if (st->zone_scan_dwell_25ms != 0) {
++	// Page 1: 0 (never set, or a page 0 alone) and the old 50 ms default migrate to 25 ms; slower choices survive
++	if (st->zone_scan_dwell_25ms > 2) {
+ 		s->zone_scan_dwell_ms = (uint16_t)st->zone_scan_dwell_25ms * 25u;
+ 		clamp_settings(s);
+ 	}
+@@ -7537,9 +7538,8 @@ static void settings_to_radio(const settings_t *st, radio_settings_t *s)
+ 	s->scan_hold_s = st->rs_scan_hold_s;
+ 	s->scan_delay_ms = st->rs_scan_delay_ms;
+ 	s->scan_dwell_ms = st->rs_scan_dwell_ms;
+-	// Records written before the fast-scan default have no marker. Migrate
+-	// only their legacy default; every other saved value is the user's choice.
+-	if (!(st->rs_flags & SETTINGS_RS_SCAN_DWELL_SET) && s->scan_dwell_ms == 150u)
++	// Migrate the old 75 ms default to 25 ms, and a pre-marker 150 ms record too; slower choices stay as saved
++	if (s->scan_dwell_ms == 75u || (!(st->rs_flags & SETTINGS_RS_SCAN_DWELL_SET) && s->scan_dwell_ms == 150u))
+ 		s->scan_dwell_ms = RADIO_SCAN_DWELL_MS;
+ 	s->beep_level = st->rs_beep_level;
+ 	s->vox = st->rs_vox;
+@@ -7609,7 +7609,7 @@ static void use_settings(radio_sm_t *sm, const radio_settings_t *s, uint32_t now
+ #if CONFIG_SCAN
+ 	if (sm->scan.kind == SCAN_ZONE && sm->scan.cfg.dwell_ms != sm->set.zone_scan_dwell_ms) {
+ 		// Tools' zone dwell takes effect on this stop too; all signal probe and hold times stay unchanged
+-		sm->scan.cfg.dwell_ms = sm->set.zone_scan_dwell_ms < SCAN_SETTLE_MS ? SCAN_SETTLE_MS :
++		sm->scan.cfg.dwell_ms = sm->set.zone_scan_dwell_ms < sm->scan.cfg.settle_ms ? sm->scan.cfg.settle_ms :
+ 					       sm->set.zone_scan_dwell_ms;
+ 	}
+ #endif
+diff --git a/core/radio/radio.h b/core/radio/radio.h
+index 57c3522..4932092 100644
+--- a/core/radio/radio.h
++++ b/core/radio/radio.h
+@@ -44,9 +44,9 @@ typedef enum { RADIO_BCL_OFF, RADIO_BCL_CARRIER, RADIO_BCL_WRONG_TONE } radio_bc
+ // VOX: off, on channels whose codeplug entry allows it, on every FM channel
+ typedef enum { RADIO_VOX_OFF, RADIO_VOX_CHANNEL, RADIO_VOX_ALL } radio_vox_t;
+ 
+-// Zone scan has its own empty-channel dwell: speeding it up does not shorten VFO or dual-watch visits. The receiver
+-// still gets SCAN_SETTLE_MS after every retune; 500 ms is the slowest choice offered by Tools > Zone scan speed
+-#define RADIO_ZONE_SCAN_DWELL_MIN_MS	50u
++// Zone scan has its own settle and empty-channel dwell: speeding them up does not shorten VFO or dual-watch visits.
++// Other scans still get SCAN_SETTLE_MS; 500 ms is the slowest choice offered by Tools > Zone scan speed
++#define RADIO_ZONE_SCAN_DWELL_MIN_MS	25u
+ #define RADIO_ZONE_SCAN_DWELL_MS	RADIO_ZONE_SCAN_DWELL_MIN_MS
+ #define RADIO_ZONE_SCAN_DWELL_MAX_MS	500u
+ 
+@@ -63,7 +63,7 @@ typedef struct {
+ 	uint8_t scan_hold_s;	// time mode: move on after this long on a signal
+ 	uint16_t scan_delay_ms;	// after the signal ends, move on after this long
+ 	uint16_t scan_dwell_ms;	// VFO / dual watch: listen time per stop with nothing heard
+-	uint16_t zone_scan_dwell_ms;	// zone scan: its independent empty-channel dwell (50-500 ms)
++	uint16_t zone_scan_dwell_ms;	// zone scan: its independent empty-channel dwell (25-500 ms)
+ 	bool scan_priority;	// zone scan: revisit the start channel between the others
+ 	bool scan_beep;		// a short beep when the scan stops on a signal
+ 	uint16_t dual_delay_ms;	// dual watch on one receiver: after a signal ends, stay on its channel this long (the
+diff --git a/core/settings/settings.h b/core/settings/settings.h
+index d246906..fe91ea1 100644
+--- a/core/settings/settings.h
++++ b/core/settings/settings.h
+@@ -252,7 +252,7 @@ typedef struct {
+ 	uint8_t vfo_nxdn_key[2];
+ 	uint8_t vfo_dmr_kid[2];
+ 	uint8_t classic_style;	// 1: RadioFoundry visual style, 0: this build's default
+-	// Zone scan's independent empty-channel dwell, in 25 ms units (50-500 ms). 0 in an older record = the 50 ms default
++	// Zone scan's independent empty-channel dwell, in 25 ms units (25-500 ms). 0 or the old 50 ms default = 25 ms now
+ 	uint8_t zone_scan_dwell_25ms;	// was reserved_vfo
+ } settings_t;
+ 
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index d8fec99..5b92419 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -7114,8 +7114,9 @@ static const tr_id_t n_ptype[] = { TRN(VALUE_OFF, "Off"), TRX(VALUE_MOTOROLA, "M
+ #define LIST(nm, syn_, sid, v, nms) { nm, syn_, ST_LIST, sid, sizeof v / sizeof v[0], { .values = v, .names = nms } }
+ #define ACTION(nm, syn_, a) { nm, syn_, ST_ACTION, a, 0, { { 0, 0, 0, NULL } } }
+ 
+-static const int16_t v_zone_scan_dwell[] = { 50, 75, 100, 150, 250, 500 };
+-static const tr_id_t n_zone_scan_dwell[] = { TRX(ZONE_SCAN_VALUE_50_MS, "50 ms"), TRX(ZONE_SCAN_VALUE_75_MS, "75 ms"),
++static const int16_t v_zone_scan_dwell[] = { 25, 50, 75, 100, 150, 250, 500 };
++static const tr_id_t n_zone_scan_dwell[] = { TRX(ZONE_SCAN_VALUE_25_MS, "25 ms"), TRX(ZONE_SCAN_VALUE_50_MS, "50 ms"),
++	TRX(ZONE_SCAN_VALUE_75_MS, "75 ms"),
+ 	TRX(ZONE_SCAN_VALUE_100_MS, "100 ms"), TRX(ZONE_SCAN_VALUE_150_MS, "150 ms"),
+ 	TRX(ZONE_SCAN_VALUE_250_MS, "250 ms"), TRX(ZONE_SCAN_VALUE_500_MS, "500 ms") };
+ static const set_item_t s_zone_scan[] = {
+diff --git a/docs/spec/radio-features.md b/docs/spec/radio-features.md
+index d7fec7c..99ac2cb 100644
+--- a/docs/spec/radio-features.md
++++ b/docs/spec/radio-features.md
+@@ -31,8 +31,8 @@ quick changes therefore never reads back a value from before its own last change
+ | `scan_resume` | carrier | time (move on after `scan_hold_s` on a signal, or when it ends), carrier (move on `scan_delay_ms` after it ends), stop (the scan ends on the first signal) |
+ | `scan_hold_s` | 5 | time mode's hold |
+ | `scan_delay_ms` | 2000 | wait after a signal ends before moving on (a pause between overs) |
+-| `scan_dwell_ms` | 75 | VFO scan and dual watch: listen time per stop with nothing heard (at least 50) |
+-| `zone_scan_dwell_ms` | 50 | zone scan: independent empty-channel dwell, 50-500 ms in 25 ms steps; digital stops keep at least 75 ms |
++| `scan_dwell_ms` | 25 | VFO scan and dual watch: listen time per stop with nothing heard (at least 25) |
++| `zone_scan_dwell_ms` | 25 | zone scan: independent empty-channel dwell, 25-500 ms in 25 ms steps; digital stops keep at least 25 ms |
+ | `scan_priority` | off | zone scan: the start channel again after every 2 others |
+ | `scan_beep` | off | a short beep when the scan stops on a signal |
+ | `dual_delay_ms` | 1000 | dual watch on one receiver: its wait after a signal ends, in place of `scan_delay_ms` (0-10000; section 2.1) |
+@@ -68,17 +68,17 @@ tuned channel or frequency is the core view's as usual.
+   screens, the keys) is in [dual-watch.md](../ux/dual-watch.md).
+ - **Priority** (zone scan): the start channel again after every 2 others.
+ 
+-Each stop: 50 ms settle (readings from the previous frequency are ignored), then its empty-channel dwell. Zone
+-scan uses `zone_scan_dwell_ms`; VFO scan and dual watch keep using `scan_dwell_ms`, so the zone setting does not
+-shorten their visits. Tools > Zone scan speed offers 50, 75, 100, 150, 250 and 500 ms, saves the choice and applies
+-it immediately, including to the current stop of an active zone scan. FM, DMR, P25, NXDN and YSF stops can use
+-50 ms: the receiver settle and the first carrier reading share that window. VFO scan and dual watch keep their
+-longer dwell. The tone, digital-sync and hold probes below are unchanged. A signal
++Each stop: VFO, zone and dual-watch scans use a 25 ms settle (readings from the previous frequency are ignored)
++and a 25 ms default empty-channel dwell. Zone uses `zone_scan_dwell_ms`; VFO and dual watch use `scan_dwell_ms`.
++The previous 50 ms zone and 75 ms VFO defaults migrate to 25 ms, while slower saved choices survive. Dual watch
++also keeps at least 25 ms per receiver visit. Tools > Zone scan speed offers 25, 50, 75, 100, 150, 250 and 500 ms,
++saves the choice and applies it immediately, including to the current stop of an active zone scan. FM, DMR, P25,
++NXDN and YSF stops can use 25 ms: the receiver settle and the first carrier reading share that poll. The tone,
++digital-sync and hold probes below are unchanged. A signal
+ is "active" when FM squelch opens (with the RX tone if the channel needs one) or DMR plays a call (`dmr.state` rx).
+ A carrier that isn't active yet earns a probe: 350 ms on FM channels that need a tone (CTCSS detection takes 100 to
+ 250 ms), 450 ms on an unsynchronized DMR carrier; other FM channels move on at once. DMR modem lock takes 90 ms and
+-a superframe 360 ms, so the 75 ms dwell plus this probe covers a complete superframe after lock with 75 ms of poll
+-margin. On DMR a carrier is the noise reading at the squelch level
++a superframe 360 ms, so the dwell plus this probe covers a complete superframe after lock with poll margin. On DMR a carrier is the noise reading at the squelch level
+ or the signal strength at the DMR scale (level 1 above -112 dBm, 3 dB a level: -100 dBm at the default level; some
+ receivers' noise reading doesn't follow a DMR signal, [gotchas](gotchas.md) 17.3). Level 1 is also at least 6 dB above
+ the floor: the lowest strength read past the settle on the last 8 stops (the first stop has none), since a strength
+@@ -108,7 +108,7 @@ only when there is another channel to go to; it does not run in hotspot mode or
+ ### 2.1 Dual watch
+ 
+ On a radio with one receiver, dual watch alternates it between two channels with the scan's timing (a pseudo dual
+-watch), but keeps at least 150 ms per receiver visit when the scan dwell is faster. A radio with a second receiver
++watch), but keeps at least 25 ms per receiver visit when the scan dwell is faster. A radio with a second receiver
+ (2.2) hears both at once. `radio_req_dual(ref, sel)` names the two, A and B: each a
+ channel (zone index and position, any zone) or a VFO with its own settings. `ref[sel]` is the selected channel.
+ `NULL` stops the watch on the selected channel. The view shows `scan=dual`, and the tuned channel as usual: its
+diff --git a/docs/spec/debuglink.md b/docs/spec/debuglink.md
+index ca74ab3..264997e 100644
+--- a/docs/spec/debuglink.md
++++ b/docs/spec/debuglink.md
+@@ -406,7 +406,7 @@ At most one per 20 ms (busy otherwise; the radio core's queue holds 16).
+ | 21 | lo u32, hi u32 | `radio_req_scan_vfo`: VFO scan from lo to hi Hz in the VFO step |
+ | 22 | beep u8 [, delay u8] | `radio_req_beep`: 1 key (only with `set.key_beep`), 2 error, 3 TX permit, 4 TX deny, 5 call end, 6 time-out warning, 7 battery low, 8 battery critical, 9 scan hold, 10 emergency, 11 message, 12 TX permit before keying, 13 the speaker test's sweep (`radio-features.md` 4; CONFIG_BEEP builds). A delay of 1-255 s plays it that much later (`radio_req_beep_after`), so a radio that mutes its speaker with the cable in can be unplugged first; a later request replaces one still waiting |
+ | 23 | on u8, max_ms u16 (optional) | `radio_req_tone_burst`: the 1750 Hz burst, keys up while on (FM channels, CONFIG_FM_TX_TONES builds). It ends by itself `max_ms` after it started (0 or missing: `inject_max_ms`, also the cap), as PTT does, so a host that goes away, or a link the radio's own transmission jams, can't leave the radio keyed; `tone_burst_max_ms` in the version reply is the cap, and its presence says the burst has the limit |
+-| 24 | id u8, value u16 | one radio setting (`radio_set_settings`: in effect at once and saved by the settings store, as from the settings screen; the ids marked "not stored" below are RAM only): 1 tot_s, 2 tot_warn_s, 3 bcl (0 off, 1 carrier, 2 wrong tone), 4 roger_beep, 5 tx_inhibit, 6 scan_resume (0 time, 1 carrier, 2 stop), 7 scan_hold_s, 8 scan_delay_ms, 9 scan_dwell_ms, 10 scan_priority, 11 beep_level (0-100), 12 key_beep, 13 vox (0 off, 1 channel, 2 all), 14 vox_level (0-10), 15 vox_tail_ms, 16 rx_save (0-3), 17 rx_save_idle_s, 18 battery_off_s, 19 scan_beep, 20 reply_s (0-30, 255 = the codeplug's hang times), 21 roam_rssi_dbm (-125..-60, two's complement), 22 roam_hyst_db (1-30), 23 roam_probe (0 passive, 1 wake), 24 roam_check_s (0 or 30-3600), 25 roam_beacon_s (0 or 10-600), 26 roam_beacon_len_s (1-10), 27 roam_survey (0 off, 1 synced, 2 per site), 28 rpt_beacon (0/1), 29 mic_gain (0-10, `radio_set_mic_gain`: the UI's stored setting is not changed, so a restart brings it back; unavailable when the setting does nothing in this build), 30 dual_delay_ms (0-10000), 31 enc_options (0-7, the vocoder's encode options `VOCODER_OPT_*` for the next frames, `ambeVoiceSetEncodeOptions`: not stored, so a restart or a change of Mic noise reduction or Mic AGC brings the settings' back; 0 gives the AMBE+2 hosts' plain 0x800 word; unavailable when the vocoder has no options, a bad argument in builds without DMR; `dmr-voice.md` 6), 32 zs_offers (0 off, 1 ask; `zone_share_set_offers`, not stored: a restart brings back the stored setting; unavailable without `CONFIG_ZONE_SHARE`; `zone-share.md` 5.1), 33 sfr_cwid (the SFR repeater's CW ID interval, `sfr.md` 4: 0 off, 1 5 min, 2 10 min, 3 15 min, 4 30 min; refused without `CONFIG_SFR_CWID`), 34 sfr_rx (an SFR user's receive mode, `sfr.md` 4: 0 repeater only, 1 first copy, 2 dual-path RX; 2 is refused without `CONFIG_SFR_DUALPATH_RX`), 35 ref_trim (the reference trim, ppb -10000..+10000 as two's complement, rounded to 100 ppb (0.1 ppm); `radio_set_ref_trim`: not stored, so a restart brings back the stored setting; unavailable on a radio without `hal_radio_t.ref_trim`; `radio-features.md` 6.1), 36 tones_off (the Settings > Sound tones that are off, bits as `beep.tones_off`; stored as the menu stores them, `codeplug_keys_store`: each tone's key is written to the codeplug's settings area when it can be, `codeplug-settings.md` 5.2; busy when the codeplug holds a key that couldn't be updated; a bit past the tones is a bad argument), 37 gps (Settings > Location > GPS, 0 off, 1 on; stored and applied as the menu does: `board_t.gps` switches the module's power once it has been heard, [position.md](position.md) 2; unavailable without `CONFIG_GPS` or on a radio without a module), 38 zone_scan_dwell_ms (zone scan only, 50-500 in 25 ms steps; applied and stored like Tools > Zone scan speed; digital stops keep a 75 ms minimum, `radio-features.md` 2). Out of range: bad argument |
++| 24 | id u8, value u16 | one radio setting (`radio_set_settings`: in effect at once and saved by the settings store, as from the settings screen; the ids marked "not stored" below are RAM only): 1 tot_s, 2 tot_warn_s, 3 bcl (0 off, 1 carrier, 2 wrong tone), 4 roger_beep, 5 tx_inhibit, 6 scan_resume (0 time, 1 carrier, 2 stop), 7 scan_hold_s, 8 scan_delay_ms, 9 scan_dwell_ms, 10 scan_priority, 11 beep_level (0-100), 12 key_beep, 13 vox (0 off, 1 channel, 2 all), 14 vox_level (0-10), 15 vox_tail_ms, 16 rx_save (0-3), 17 rx_save_idle_s, 18 battery_off_s, 19 scan_beep, 20 reply_s (0-30, 255 = the codeplug's hang times), 21 roam_rssi_dbm (-125..-60, two's complement), 22 roam_hyst_db (1-30), 23 roam_probe (0 passive, 1 wake), 24 roam_check_s (0 or 30-3600), 25 roam_beacon_s (0 or 10-600), 26 roam_beacon_len_s (1-10), 27 roam_survey (0 off, 1 synced, 2 per site), 28 rpt_beacon (0/1), 29 mic_gain (0-10, `radio_set_mic_gain`: the UI's stored setting is not changed, so a restart brings it back; unavailable when the setting does nothing in this build), 30 dual_delay_ms (0-10000), 31 enc_options (0-7, the vocoder's encode options `VOCODER_OPT_*` for the next frames, `ambeVoiceSetEncodeOptions`: not stored, so a restart or a change of Mic noise reduction or Mic AGC brings the settings' back; 0 gives the AMBE+2 hosts' plain 0x800 word; unavailable when the vocoder has no options, a bad argument in builds without DMR; `dmr-voice.md` 6), 32 zs_offers (0 off, 1 ask; `zone_share_set_offers`, not stored: a restart brings back the stored setting; unavailable without `CONFIG_ZONE_SHARE`; `zone-share.md` 5.1), 33 sfr_cwid (the SFR repeater's CW ID interval, `sfr.md` 4: 0 off, 1 5 min, 2 10 min, 3 15 min, 4 30 min; refused without `CONFIG_SFR_CWID`), 34 sfr_rx (an SFR user's receive mode, `sfr.md` 4: 0 repeater only, 1 first copy, 2 dual-path RX; 2 is refused without `CONFIG_SFR_DUALPATH_RX`), 35 ref_trim (the reference trim, ppb -10000..+10000 as two's complement, rounded to 100 ppb (0.1 ppm); `radio_set_ref_trim`: not stored, so a restart brings back the stored setting; unavailable on a radio without `hal_radio_t.ref_trim`; `radio-features.md` 6.1), 36 tones_off (the Settings > Sound tones that are off, bits as `beep.tones_off`; stored as the menu stores them, `codeplug_keys_store`: each tone's key is written to the codeplug's settings area when it can be, `codeplug-settings.md` 5.2; busy when the codeplug holds a key that couldn't be updated; a bit past the tones is a bad argument), 37 gps (Settings > Location > GPS, 0 off, 1 on; stored and applied as the menu does: `board_t.gps` switches the module's power once it has been heard, [position.md](position.md) 2; unavailable without `CONFIG_GPS` or on a radio without a module), 38 zone_scan_dwell_ms (zone scan only, 25-500 in 25 ms steps; applied and stored like Tools > Zone scan speed; digital stops keep a 25 ms minimum, `radio-features.md` 2). Out of range: bad argument |
+ | 25 | on u8: 1 network, 0 serial | switch the USB personality once the reply has gone out (`CONFIG_USB_NETWORK`; status 4 without it). The radio re-enumerates; in network mode this link answers over UDP to the radio's address, port 3334 (`docs/spec/usb-network.md`) |
+ | 26 | cmd u8 | `radio_req_roam` (CONFIG_DMR_ROAMING builds; status 4 without): 0 zone off, 1 zone on, 2 zone toggle (the current zone's roaming flag, stored), 3 roam now, 4 lock to this site, 5 unlock, 6 lock toggle ([dmr-roaming.md](dmr-roaming.md) 6.1) |
+ | 27 | flags u8, link IP u32 | the USB network settings, stored and applied at once (`docs/spec/usb-network.md` 5.4): bit 0 the network personality at power-on, bit 1 control station passthrough, bit 2 the fixed link pair; the radio's link address (0 = 192.168.10.1). Bits 1 and 2 need `CONFIG_DMR_CONTROL_STATION` (ignored without); UNAVAILABLE without `CONFIG_USB_NETWORK`. `rfoundry_debug.py radio usb-settings [boot] [passthrough] [fixed[=IP]]` |
+diff --git a/docs/spec/ui.md b/docs/spec/ui.md
+index 1a21c38..fa16026 100644
+--- a/docs/spec/ui.md
++++ b/docs/spec/ui.md
+@@ -161,7 +161,7 @@ without its label, for the cursor's steps. With 1024 channels a key took 0.34 s
+ The gallery (section 7) shows every screen at every display class.
+ 
+ Tools > Zone scan speed (`CONFIG_SCAN && CONFIG_UI_SETTINGS`) opens a one-row settings group for the empty-channel
+-dwell: 50, 75, 100, 150, 250 or 500 ms. The Tools row shows the current value. OK applies and saves it at once,
++dwell: 25, 50, 75, 100, 150, 250 or 500 ms. The Tools row shows the current value. OK applies and saves it at once,
+ including during a zone scan; VFO scan and dual watch keep their own dwell ([radio-features.md](radio-features.md) 2).
+ This group is appended after the Settings groups but is not duplicated in Settings or Find, so every existing
+ Settings and Tools position keeps its number.
+diff --git a/tests/host/radioFeaturesTest.c b/tests/host/radioFeaturesTest.c
+index 0b53ef4..b96bcd3 100644
+--- a/tests/host/radioFeaturesTest.c
++++ b/tests/host/radioFeaturesTest.c
+@@ -534,6 +534,14 @@ static void test_scan_engine(void)
+ 	CHECK(scan_poll(&s, 1025, true, true, false) == SCAN_ACT_NONE && s.phase == SCAN_PH_LISTEN);	// settling
+ 	CHECK(scan_poll(&s, 1100, false, false, false) == SCAN_ACT_NONE);
+ 	CHECK(scan_poll(&s, 1150, false, false, false) == SCAN_ACT_NEXT);
++	// Zone's shorter settle is configurable too: 25 ms, not the generic 50 ms
++	s.cfg.settle_ms = 25;
++	s.cfg.dwell_ms = 25;
++	scan_tuned(&s, 1500);
++	CHECK(scan_poll(&s, 1524, false, false, false) == SCAN_ACT_NONE);
++	CHECK(scan_poll(&s, 1525, false, false, false) == SCAN_ACT_NEXT);
++	s.cfg.settle_ms = SCAN_SETTLE_MS;
++	s.cfg.dwell_ms = 150;
+ 	// A carrier at the end of the dwell: probe, then give up after probe_ms
+ 	scan_tuned(&s, 2000);
+ 	CHECK(scan_poll(&s, 2150, false, true, false) == SCAN_ACT_NONE && s.phase == SCAN_PH_PROBE);
+@@ -1318,8 +1326,8 @@ static void set_priority(radio_settings_t *s) { s->scan_priority = true; }
+ static void test_zone_scan_dwell_setting(void)
+ {
+ 	start();
+-	CHECK(sm.set.zone_scan_dwell_ms == RADIO_ZONE_SCAN_DWELL_MS && RADIO_ZONE_SCAN_DWELL_MS == 50);
+-	CHECK(sm.set.scan_dwell_ms == RADIO_SCAN_DWELL_MS && RADIO_SCAN_DWELL_MS == 75);
++	CHECK(sm.set.zone_scan_dwell_ms == RADIO_ZONE_SCAN_DWELL_MS && RADIO_ZONE_SCAN_DWELL_MS == 25);
++	CHECK(sm.set.scan_dwell_ms == RADIO_SCAN_DWELL_MS && RADIO_SCAN_DWELL_MS == 25);
+ 	req(RREQ_SCAN, RSCAN_ZONE);
+ 	// A slower choice applies to the scan already running, not only to the next one
+ 	radio_settings_t rs = sm.set;
+@@ -1330,22 +1338,23 @@ static void test_zone_scan_dwell_setting(void)
+ 	CHECK(sm.view.zone_pos == 1);
+ 	run(75);
+ 	CHECK(sm.view.zone_pos == 4);
+-	// Back to fast: this stop advances after its 50 ms settle/listen window
++	// Back to fast: this stop advances after one 25 ms settle/listen poll
+ 	rs = sm.set;
+-	rs.zone_scan_dwell_ms = 50;
++	rs.zone_scan_dwell_ms = 25;
+ 	radio_sm_set_settings(&sm, &rs, now);
+-	run(50);
+-	CHECK(sm.view.zone_pos == 5);
+-	// Digital zone stops share the 50 ms settle/listen window too; VFO and dual watch keep 75 ms.
+ 	run(25);
+-	CHECK(sm.view.ch.mode == RADIO_MODE_DMR && sm.scan.cfg.dwell_ms == RADIO_SCAN_ZONE_DIGITAL_DWELL_MS);
++	CHECK(sm.view.zone_pos == 5 && sm.view.ch.mode == RADIO_MODE_DMR);
++	CHECK(sm.scan.cfg.settle_ms == RADIO_SCAN_ZONE_SETTLE_MS &&
++	      sm.scan.cfg.dwell_ms == RADIO_SCAN_ZONE_DIGITAL_DWELL_MS);
+ 	run(25);
+-	CHECK(sm.view.zone_pos != 5);	// 50 ms from the DMR stop's retune, not the old 75 ms
++	CHECK(sm.view.zone_pos != 5);	// 25 ms from the DMR stop's retune, not the old 50 ms
+ 	req(RREQ_SCAN, RSCAN_STOP);
+-	// The VFO's existing 75 ms dwell does not follow the zone-only setting
++	// VFO uses the same 25 ms timing; dual watch has the same minimum too
+ 	req(RREQ_VFO_SET, 146000000);
+ 	req2(RREQ_SCAN_VFO, 146000000, 146100000);
+-	CHECK(sm.view.scan == SCAN_VFO && sm.scan.cfg.dwell_ms == RADIO_SCAN_DWELL_MS);
++	CHECK(sm.view.scan == SCAN_VFO && sm.scan.cfg.dwell_ms == RADIO_SCAN_DWELL_MS &&
++	      sm.scan.cfg.settle_ms == RADIO_SCAN_ZONE_SETTLE_MS);
++	CHECK(RADIO_SCAN_DUAL_MIN_DWELL_MS == RADIO_SCAN_ZONE_SETTLE_MS);
+ 	req(RREQ_SCAN, RSCAN_STOP);
+ }
+ 
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index e17e352..a58cc8a 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -3037,10 +3037,16 @@ static void test_persist(void)
+ 	settings_t cur;
+ 	settings_read(&cur);
+ 	CHECK(cur.rs_stored == 1 && cur.rs_tot_s == 45 && cur.rs_vox_level == 10 &&
+-	      (cur.rs_flags & SETTINGS_RS_SCAN_DWELL_SET) && cur.zone_scan_dwell_25ms == 2);
++	      (cur.rs_flags & SETTINGS_RS_SCAN_DWELL_SET) && cur.zone_scan_dwell_25ms == 1);
+ 	boot();
+ 	CHECK(sm.set.tot_s == 45 && !sm.set.key_beep && sm.set.roger_beep && sm.set.vox_level == 10 &&
+ 	      sm.set.zone_scan_dwell_ms == RADIO_ZONE_SCAN_DWELL_MS);
++	// The previous release's 50 ms default migrates to 25 ms too
++	st = settings_begin();
++	st->zone_scan_dwell_25ms = 2;
++	settings_end(now);
++	boot();
++	CHECK(sm.set.zone_scan_dwell_ms == RADIO_ZONE_SCAN_DWELL_MS && RADIO_ZONE_SCAN_DWELL_MS == 25);
+ 	// An old record's legacy 150 ms default migrates to the fast default;
+ 	// explicitly saving 150 ms after that keeps the user's choice.
+ 	st = settings_begin();
+@@ -3048,12 +3054,18 @@ static void test_persist(void)
+ 	st->rs_scan_dwell_ms = 150;
+ 	settings_end(now);
+ 	boot();
+-	CHECK(sm.set.scan_dwell_ms == RADIO_SCAN_DWELL_MS && RADIO_SCAN_DWELL_MS == 75);
++	CHECK(sm.set.scan_dwell_ms == RADIO_SCAN_DWELL_MS && RADIO_SCAN_DWELL_MS == 25);
+ 	rs = sm.set;
+ 	rs.scan_dwell_ms = 150;
+ 	radio_sm_set_settings(&sm, &rs, now);
+ 	boot();
+ 	CHECK(sm.set.scan_dwell_ms == 150);
++	// The previous release's 75 ms default migrates to 25 ms too
++	rs = sm.set;
++	rs.scan_dwell_ms = 75;
++	radio_sm_set_settings(&sm, &rs, now);
++	boot();
++	CHECK(sm.set.scan_dwell_ms == RADIO_SCAN_DWELL_MS && RADIO_SCAN_DWELL_MS == 25);
+ 	// The zone-only value survives a reboot and leaves the general VFO/dual dwell alone
+ 	rs = sm.set;
+ 	rs.zone_scan_dwell_ms = 100;
+@@ -3061,7 +3073,7 @@ static void test_persist(void)
+ 	settings_read(&cur);
+ 	CHECK(cur.zone_scan_dwell_25ms == 4);
+ 	boot();
+-	CHECK(sm.set.zone_scan_dwell_ms == 100 && sm.set.scan_dwell_ms == 150);
++	CHECK(sm.set.zone_scan_dwell_ms == 100 && sm.set.scan_dwell_ms == RADIO_SCAN_DWELL_MS);
+ 	st = settings_begin();
+ 	st->rs_stored = 0;	// never set: the defaults
+ 	st->zone_scan_dwell_25ms = 0;	// an old record: no zone-only value yet
+@@ -4827,7 +4839,7 @@ static void test_ui_glue(void)
+ 	kv_tone[0] = -1;
+ 	n_ev = 0;
+ 	// Tools > Zone scan speed: every offered value reads back, reaches the core and is stored in 25 ms units
+-	static const uint16_t zone_dwells[] = { 50, 75, 100, 150, 250, 500 };
++	static const uint16_t zone_dwells[] = { 25, 50, 75, 100, 150, 250, 500 };
+ 	CHECK(ui_svc_setting_get(UI_SET_ZONE_SCAN_DWELL) == RADIO_ZONE_SCAN_DWELL_MS);
+ 	for (size_t i = 0; i < sizeof zone_dwells / sizeof zone_dwells[0]; i++) {
+ 		CHECK(ui_svc_setting_set(UI_SET_ZONE_SCAN_DWELL, zone_dwells[i]));
+@@ -7252,6 +7264,8 @@ static void test_p25_dual(void)
+ 	CHECK(sm.view.channel_number == 3 && sm.view.scan_phase == SCAN_PH_HOLD);
+ 	p25_engine_tx_stop(&far_eng);
+ 	run(600 + RADIO_DUAL_DELAY_MS + 600);
++	for (int i = 0; i < 10 && sm.view.channel_number != 1; i++)
++		run(RADIO_SCAN_DUAL_MIN_DWELL_MS);	// back on A within one short visit
+ 	CHECK(sm.view.scan == SCAN_DUAL && sm.view.channel_number == 1);	// back on A
+ 	// Another talk group: heard, not played, and the watch goes on
+ 	far_begin(0x2A0, 1002, false, 7);
+@@ -8788,6 +8802,8 @@ static void test_nxdn_dual(void)
+ 	CHECK(sm.view.channel_number == 3 && sm.view.scan_phase == SCAN_PH_HOLD);
+ 	nxdn_engine_tx_stop(&nfar);
+ 	run(600 + RADIO_DUAL_DELAY_MS + 600);
++	for (int i = 0; i < 10 && sm.view.channel_number != 1; i++)
++		run(RADIO_SCAN_DUAL_MIN_DWELL_MS);	// back on A within one short visit
+ 	CHECK(sm.view.scan == SCAN_DUAL && sm.view.channel_number == 1);
+ 	// Another group: not held
+ 	nfar_begin(true, 7, 2002, false, 21);
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index 73106cd..f3fed8e 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -228,9 +228,9 @@ static const flow_t flows[] = {
+ 	{ "10 privacy", "", "quick 6 back", "privacy=1 screen=home", 3, false },
+ 	{ "11 scan start (Tools > Scan)", "", "ok 6 1", "scanning=1", 3, false },
+ 	{ "11 zone scan speed opens from Tools", "", "ok 6 up ok",
+-	  "screen=group shows=Zone_scan_speed shows=Empty-channel_dwell shows=50_ms", 4, false },
++	  "screen=group shows=Zone_scan_speed shows=Empty-channel_dwell shows=25_ms", 4, false },
+ 	{ "11 zone scan speed survives a restart", "ok 6 up ok ok", "reboot ok 6 up",
+-	  "screen=tools shows=Zone_scan_speed shows=75_ms", 3, false },
++	  "screen=tools shows=Zone_scan_speed shows=50_ms", 3, false },
+ 	{ "11 nuisance skip", "ok 6 1", "ctx 1", "pos=4 scanning=1", 2, false },
+ 	{ "11 scan stop", "ok 6 1", "back", "scanning=0", 1, false },
+ 	// Dual watch (docs/ux/dual-watch.md): on in a few presses, PTT on the selected channel, the other one press away

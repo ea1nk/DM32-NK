@@ -1,0 +1,365 @@
+diff --git a/core/dstar/radio_dstar.c b/core/dstar/radio_dstar.c
+index e128f732..29ae9b71 100644
+--- a/core/dstar/radio_dstar.c
++++ b/core/dstar/radio_dstar.c
+@@ -63,6 +63,11 @@ typedef struct {
+ 	uint8_t rx_flags, rx_ur[8], rx_rpt1[8], rx_rpt2[8], rx_suffix[4];
+ 	uint8_t reply, reply_seq, reply_from[8];
+ 	uint32_t reply_ms;
++	// Automatic reply: a call to us heard (auto_heard), its MY, due from its end (auto_ms); auto_left counts the
++	// silent voice frames of our reply (modem task)
++	bool auto_heard, auto_due;
++	uint8_t auto_from[8], auto_left;
++	uint32_t auto_ms;
+ 	uint32_t message_version;
+ 	char message[DSTAR_MESSAGE_CHARS + 1];
+ 	dstar_header_t header;
+@@ -91,6 +96,10 @@ void radio_dstar_set_tx_flags(uint8_t flags)
+ }
+ 
+ static uint8_t options;
++// Automatic reply (EA1NK, 2026-12-24: the ID-92's AUTO REPLY; STD 6.0 4.1.1, flag 1 result 110): our callsign, read by
++// the radio task at begin, and the caller our next transmission answers
++static uint8_t auto_my[8], auto_ur[8];
++static volatile bool auto_tx;
+ 
+ uint8_t radio_dstar_options(void)
+ {
+@@ -298,6 +307,13 @@ static void start(const dstar_header_t *header, void *ctx)
+ 	receive_source(r, header);
+ 	if (header)
+ 		receive_reply(r, header);
++	// An individual call to our callsign, no control result (an automatic reply isn't answered again)
++	bool heard = header && (radio_dstar_options() & DSTAR_OPT_AUTO_REPLY) && auto_my[0] != ' ' &&
++		     (header->flags[0] & DSTAR_FLAG_RESULT) == DSTAR_RESULT_NULL && !memcmp(header->ur, auto_my, 8);
++	if (heard)
++		for (unsigned i = 0; i < 8; i++)
++			STORE(r->auto_from[i], printable(header->my[i]));
++	STORE(r->auto_heard, heard);
+ 	receive_message(NULL, r);
+ 	STORE(r->call, (uint8_t)(LOAD(r->call) + 1u));
+ }
+@@ -312,11 +328,23 @@ static void end(void *ctx)
+ {
+ 	dstar_radio_t *r = ctx;
+ 	STORE(r->ended, LOAD(r->call));
++	if (LOAD(r->auto_heard)) {
++		STORE(r->auto_heard, false);
++		STORE(r->auto_ms, hal_millis());
++		STORE(r->auto_due, true);
++	}
+ }
+ 
+ static bool tx_voice(uint8_t frame[DSTAR_VOICE_BYTES], void *ctx)
+ {
+ 	dstar_radio_t *r = ctx;
++	uint8_t left = LOAD(r->auto_left);
++	if (left) {		// an automatic reply: silence (the engine's), the header and our message, then the end
++		STORE(r->auto_left, (uint8_t)(left - 1u));
++		if (left == 1u)
++			dstar_engine_stop(&r->engine);
++		return false;
++	}
+ 	return get(&r->tx, LOAD(r->tx_gen), frame);
+ }
+ 
+@@ -395,7 +423,7 @@ static void codec_block(void *arg)
+ 		r->lead = (audio->speaker_lead_ms + AUDIO_BLOCK_MS - 1u) / AUDIO_BLOCK_MS;
+ 	}
+ 	uint8_t raw[DSTAR_AMBE_BITS], frame[DSTAR_VOICE_BYTES];
+-	if (sending && LOAD(r->tx_slow))
++	if (sending && (LOAD(r->tx_slow) || LOAD(r->auto_left)))
+ 		return;
+ 	if (!sending && r->rx_recovering && r->codec_debt_us) {
+ 		// Drop expired RX blocks while catching up, then retry during this call.
+@@ -551,6 +579,9 @@ void radio_dstar_begin(void)
+ 	};
+ 	radio_dstar_end();
+ 	reply_on = false;	// a new channel or mode: its own URCALL again
++	auto_tx = false;
++	if (!my_call(auto_my))
++		memset(auto_my, ' ', sizeof auto_my);
+ 	if (!radio_dstar_fits())
+ 		return;
+ #ifdef HAL_VOCODER_WINDOW
+@@ -592,9 +623,48 @@ bool radio_dstar_set_tx_route(const channel_t *channel, uint16_t number)
+ 	if (reply_on)	// the channel's RPT1 and RPT2 stay: a gateway routes the call to the callsign
+ 		memcpy(radio->header.ur, reply_ur, sizeof reply_ur);
+ 	radio->header.flags[0] |= radio_dstar_tx_flags();
++	if (auto_tx) {		// the channel's route, to the caller, marked as an automatic reply
++		memcpy(radio->header.ur, auto_ur, sizeof auto_ur);
++		radio->header.flags[0] = (uint8_t)((radio->header.flags[0] & ~DSTAR_FLAG_RESULT) | DSTAR_RESULT_AUTO_REPLY);
++	}
+ 	return true;
+ }
+ 
++bool radio_dstar_auto_reply_due(uint32_t now_ms)
++{
++	dstar_radio_t *r = radio;
++	if (!r || !LOAD(r->auto_due))
++		return false;
++	uint32_t age = now_ms - LOAD(r->auto_ms);
++	if (age > DSTAR_AUTO_REPLY_DROP_MS) {	// the channel stayed busy: too late to answer
++		STORE(r->auto_due, false);
++		return false;
++	}
++	return age >= DSTAR_AUTO_REPLY_MS;
++}
++
++bool radio_dstar_auto_reply_stage(void)
++{
++	dstar_radio_t *r = radio;
++	if (!r)
++		return false;
++	STORE(r->auto_due, false);
++	for (unsigned i = 0; i < 8; i++)
++		auto_ur[i] = LOAD(r->auto_from[i]);
++	auto_tx = true;
++	return true;
++}
++
++void radio_dstar_auto_reply_refused(void)
++{
++	auto_tx = false;
++}
++
++bool radio_dstar_auto_sending(void)
++{
++	return radio && LOAD(radio->auto_left) != 0;
++}
++
+ bool radio_dstar_reply_call(const uint8_t call[8])
+ {
+ 	bool any = false;
+@@ -758,6 +828,8 @@ static bool tx_prepare(void)
+ 			r->header.suffix[i] = c;
+ 	}
+ 	pause(r);
++	STORE(r->auto_left, auto_tx ? (uint8_t)DSTAR_AUTO_REPLY_FRAMES : 0u);
++	auto_tx = false;
+ 	STORE(r->rx.tail, LOAD(r->rx.head));
+ 	STORE(r->tx_gen, (uint8_t)(LOAD(r->tx_gen) + 1u));
+ #if !CONFIG_DSTAR_TX_GMSK
+@@ -810,6 +882,7 @@ static void tx_clear(void)
+ 	pause(radio);
+ 	STORE(radio->keyed, false);
+ 	STORE(radio->tx_slow, false);
++	STORE(radio->auto_left, 0u);
+ 	air_session_tx_clear(&radio->engine.session);
+ }
+ 
+diff --git a/core/dstar/radio_dstar.h b/core/dstar/radio_dstar.h
+index 0e6af905..ba06a4e4 100644
+--- a/core/dstar/radio_dstar.h
++++ b/core/dstar/radio_dstar.h
+@@ -68,6 +68,16 @@ void radio_dstar_set_tx_flags(uint8_t flags);
+ #define DSTAR_OPT_AUTO_REPLY	0x02u	// an individual call to us is answered with our message
+ uint8_t radio_dstar_options(void);
+ void radio_dstar_set_options(uint8_t opts);
++// Automatic reply (DSTAR_OPT_AUTO_REPLY): a call to our callsign answered DSTAR_AUTO_REPLY_MS after it ends, on the
++// channel's route to the caller, flag 1 result 110, our TX message in the slow data and silent voice. The radio core
++// asks due every tick, stages it and keys; refused clears a staging air_key turned down
++#define DSTAR_AUTO_REPLY_MS		1000u
++#define DSTAR_AUTO_REPLY_DROP_MS	10000u
++#define DSTAR_AUTO_REPLY_FRAMES		63u	// three superframes, 1.26 s: the header and a 20-character message twice
++bool radio_dstar_auto_reply_due(uint32_t now_ms);
++bool radio_dstar_auto_reply_stage(void);
++void radio_dstar_auto_reply_refused(void);
++bool radio_dstar_auto_sending(void);
+ extern const radio_air_ops_t radio_dstar_air;
+ 
+ #endif
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index 73029fb6..67357b3f 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -8280,6 +8280,10 @@ static void air_key(radio_sm_t *sm, uint32_t now_ms, uint32_t hz)
+ #if CONFIG_YSF
+ 	if (o == &radio_ysf_air)
+ 		sm->view.tx_auto = radio_ysf_wx_transmitting();
++#endif
++#if CONFIG_DSTAR
++	if (o == &radio_dstar_air)
++		sm->view.tx_auto = radio_dstar_auto_sending();
+ #endif
+ 	sm->view.last_tx_ms = now_ms != 0 ? now_ms : 1;
+ 	sm->view.tx_deny = TXDENY_NONE;
+@@ -8460,6 +8464,18 @@ static __attribute__((noinline)) void air_tick(radio_sm_t *sm, uint32_t now_ms)
+ 			radio_ysf_wx_refused();
+ 	}
+ #endif
++#if CONFIG_DSTAR
++	// D-STAR automatic reply: a call to us answered once the channel is free, with the checks the YSF one has
++	if (o == &radio_dstar_air && radio_dstar_auto_reply_due(now_ms) &&
++	    sm->view.ch.mode == RADIO_MODE_DSTAR && sm->view.state == RS_IDLE &&
++	    !sm->hotspot && !sm->ptt && !sm->standby && !sm->power_off_req && !sm->air_tx &&
++	    !sm->view.scan && !dual_running(sm) && !BENCH_HELD(sm) &&
++	    tx_check(sm) == TXDENY_NONE && radio_dstar_auto_reply_stage()) {
++		air_key(sm, now_ms, sm->view.ch.tx_hz);
++		if (sm->view.state != RS_TX)
++			radio_dstar_auto_reply_refused();
++	}
++#endif
+ 
+ 	if (air_poll(sm)) {
+ 		changed(sm);
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index 1d9a2273..d5c46233 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -5913,6 +5913,11 @@ msgctxt "DSTAR_SET_FM_DETECT"
+ msgid "FM detect"
+ msgstr "Detectar FM"
+ 
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_AUTO_REPLY"
++msgid "Auto reply"
++msgstr "Respuesta automática"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_DPRS_PTT"
+ msgid "D-PRS on PTT"
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index 2c951e9f..5e700f1a 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -5913,6 +5913,11 @@ msgctxt "DSTAR_SET_FM_DETECT"
+ msgid "FM detect"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_AUTO_REPLY"
++msgid "Auto reply"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_DPRS_PTT"
+ msgid "D-PRS on PTT"
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index 34d87354..9dc1d3c7 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -5913,6 +5913,11 @@ msgctxt "DSTAR_SET_FM_DETECT"
+ msgid "FM detect"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_AUTO_REPLY"
++msgid "Auto reply"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_DPRS_PTT"
+ msgid "D-PRS on PTT"
+diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
+index d0795ee3..6b626007 100644
+--- a/core/ui/lang/zh.po
++++ b/core/ui/lang/zh.po
+@@ -5915,6 +5915,11 @@ msgctxt "DSTAR_SET_FM_DETECT"
+ msgid "FM detect"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_AUTO_REPLY"
++msgid "Auto reply"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_DPRS_PTT"
+ msgid "D-PRS on PTT"
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index ca331944..11cff4a1 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -11167,6 +11167,8 @@ static const set_item_t s_mode_dstar[] = {
+ 	TOGGLE(TRN(DSTAR_SET_EMR, "Emergency (EMR)"), "D-STAR emergency flag transmit", UI_SET_DSTAR_EMR),
+ 	TOGGLE(TRN(DSTAR_SET_BK, "Break-in (BK)"), "D-STAR break-in flag interrupt", UI_SET_DSTAR_BK),
+ 	TOGGLE(TRN(DSTAR_SET_FM_DETECT, "FM detect"), "D-STAR hear analog FM auto detect", UI_SET_DSTAR_FM_DETECT),
++	// An individual call to us answered on its own with our TX message (the ID-92's AUTO REPLY)
++	TOGGLE(TRN(DSTAR_SET_AUTO_REPLY, "Auto reply"), "D-STAR automatic answer reply", UI_SET_DSTAR_AUTO_REPLY),
+ #if CONFIG_APRS && CONFIG_POSITION
+ 	TOGGLE(TRN(SET_LABEL_DPRS_PTT, "D-PRS on PTT"), "D-STAR APRS position", UI_SET_DSTAR_DPRS),
+ #endif
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index 3d5f6ae5..86fabf0d 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -15210,6 +15210,66 @@ static void test_dstar_memory(void)
+ 		CHECK(sm.view.ch.mode == RADIO_MODE_DSTAR && !sm.view.dv_fm);
+ 		rx_signal(120, false);
+ 		run(200);
++		// Automatic reply (Modes > D-STAR): a call to our callsign answered a second after it ends, on the channel's
++		// route to the caller, flag 1 result 110 (STD 6.0 4.1.1), keyed on its own and ended on its own; an automatic
++		// reply isn't answered, and off nothing is sent
++		{
++			dstar_header_t to_us = reply;
++			memcpy(to_us.ur, before.my, 8);
++			to_us.flags[0] &= (uint8_t)~DSTAR_FLAG_RESULT;
++			CHECK(ui_svc_setting_set(UI_SET_DSTAR_AUTO_REPLY, 1));
++			storage_job_poll();
++			CHECK(ui_svc_setting_get(UI_SET_DSTAR_AUTO_REPLY) == 1);
++			for (int round = 0; round < 3; round++) {
++				if (round == 1)
++					to_us.flags[0] |= DSTAR_RESULT_AUTO_REPLY;
++				if (round == 2) {
++					to_us.flags[0] &= (uint8_t)~DSTAR_FLAG_RESULT;
++					CHECK(ui_svc_setting_set(UI_SET_DSTAR_AUTO_REPLY, 0));
++					storage_job_poll();
++				}
++				headers = dstar_far.headers;
++				air_session_tx_clear(&far.session);
++				CHECK(dstar_engine_prime(&far, &to_us) && air_session_tx_go(&far.session));
++				run(600);
++				dstar_engine_stop(&far);
++				run(300);
++				air_session_tx_clear(&far.session);	// the far station listens
++				CHECK(!hw.keyed && sm.view.state != RS_TX);	// not before its second
++				run(1000);
++				if (round == 0) {
++					CHECK(hw.keyed && sm.view.state == RS_TX && sm.view.tx_auto &&
++					      !strcmp(sm.view.dstar.destination, "N0CALL"));
++					run(2000);
++					CHECK(!hw.keyed && sm.view.state == RS_IDLE && dstar_far.headers == headers + 1 &&
++					      !memcmp(dstar_far.header.ur, "N0CALL  ", 8) &&
++					      !memcmp(dstar_far.header.rpt1, before.rpt1, 8) &&
++					      (dstar_far.header.flags[0] & DSTAR_FLAG_RESULT) == DSTAR_RESULT_AUTO_REPLY);
++				} else {
++					run(2000);
++					CHECK(!hw.keyed && sm.view.state != RS_TX && dstar_far.headers == headers);
++				}
++			}
++			// A call to EA1NK, the bench radio's callsign, as a bench signal for its reply (tools/fork/air_hackrf.py)
++			memcpy(to_us.ur, "EA1NK   ", 8);
++			air_session_tx_clear(&far.session);
++			interop_side = 1;
++			capture_start("dstar_to_us");
++			CHECK(dstar_engine_prime(&far, &to_us) && air_session_tx_go(&far.session));
++			run(600);
++			dstar_engine_stop(&far);
++			run(300);
++			capture_end();
++			interop_side = 0;
++			// The next PTT is an ordinary call again
++			air_session_tx_clear(&far.session);
++			req(RREQ_PTT, 1);
++			run(800);
++			req(RREQ_PTT, 0);
++			run(500);
++			CHECK((dstar_far.header.flags[0] & DSTAR_FLAG_RESULT) == (before.flags[0] & DSTAR_FLAG_RESULT) &&
++			      !memcmp(dstar_far.header.ur, before.ur, 8));
++		}
+ 		// The far station's call again, so the checks below find it as they expect (ended, DONE)
+ 		air_session_tx_clear(&far.session);
+ 		CHECK(dstar_engine_prime(&far, &reply) && air_session_tx_go(&far.session));
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index 0bd91911..efabff6c 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -1225,6 +1225,7 @@ static const flow_t flows[] = {
+ 	// Our calls' emergency flag, after TX message in Modes > D-STAR: on, and EMR on Home's detail line
+ 	{ "S D-STAR emergency transmit", DSTAR_TX_MESSAGE " down", "ok", "focus=Emergency_(EMR)", 1, false },
+ 	{ "S D-STAR FM detect", DSTAR_TX_MESSAGE " down down down", "ok", "focus=FM_detect", 1, false },
++	{ "S D-STAR auto reply", DSTAR_TX_MESSAGE " down down down down", "ok", "focus=Auto_reply", 1, false },
+ 	{ "S D-STAR tone low cut", DSTAR_TONE " ok", "ok", "focus=TX_tone shows=Low_cut", 1, false },
+ 	{ "S D-STAR tone bright", DSTAR_TONE " ok ok", "ok", "focus=TX_tone shows=Bright", 1, false },
+ 	{ "S D-STAR tone returns to Treble", DSTAR_TONE " ok ok ok", "ok", "focus=TX_tone shows=Treble", 1, false },

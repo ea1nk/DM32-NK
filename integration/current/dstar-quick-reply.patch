@@ -1,0 +1,462 @@
+diff --git a/core/dstar/radio_dstar.c b/core/dstar/radio_dstar.c
+index 8a630913..f1d233fd 100644
+--- a/core/dstar/radio_dstar.c
++++ b/core/dstar/radio_dstar.c
+@@ -74,6 +74,9 @@ typedef struct {
+ 
+ static const hal_audio_t *audio;
+ static dstar_radio_t *radio;
++// Quick reply's URCALL (EA1NK, 2026-12-24): the radio task's, outside the lent window so a begin can clear it
++static uint8_t reply_ur[8];
++static volatile bool reply_on;
+ #ifdef HAL_VOCODER_WINDOW
+ static void *stack_top;
+ #else
+@@ -518,6 +521,7 @@ void radio_dstar_begin(void)
+ 		.tx_voice = tx_voice,
+ 	};
+ 	radio_dstar_end();
++	reply_on = false;	// a new channel or mode: its own URCALL again
+ 	if (!radio_dstar_fits())
+ 		return;
+ #ifdef HAL_VOCODER_WINDOW
+@@ -554,7 +558,30 @@ void radio_dstar_end(void)
+ 
+ bool radio_dstar_set_tx_route(const channel_t *channel, uint16_t number)
+ {
+-	return radio && dstar_channel_route(number, channel, &radio->header);
++	if (!radio || !dstar_channel_route(number, channel, &radio->header))
++		return false;
++	if (reply_on)	// the channel's RPT1 and RPT2 stay: a gateway routes the call to the callsign
++		memcpy(radio->header.ur, reply_ur, sizeof reply_ur);
++	return true;
++}
++
++bool radio_dstar_reply(bool on)
++{
++	if (!on) {
++		reply_on = false;
++		return true;
++	}
++	uint8_t call[8];
++	bool any = false;
++	for (unsigned i = 0; i < 8; i++) {
++		call[i] = radio ? LOAD(radio->source[i]) : ' ';
++		any = any || call[i] != ' ';
++	}
++	if (!any)
++		return false;
++	memcpy(reply_ur, call, sizeof call);
++	reply_on = true;
++	return true;
+ }
+ 
+ bool radio_dstar_poll(radio_dstar_view_t *view)
+@@ -581,6 +608,8 @@ bool radio_dstar_poll(radio_dstar_view_t *view)
+ 		for (unsigned i = 8; i != 0 && v.source[i - 1] == ' '; i--)
+ 			v.source[i - 1] = '\0';
+ 	}
++	if (reply_on)
++		trimmed(v.reply_to, reply_ur);
+ 	if (r) {
+ 		uint8_t b[8];
+ 		v.flags = LOAD(r->rx_flags);
+diff --git a/core/dstar/radio_dstar.h b/core/dstar/radio_dstar.h
+index c99f8ee2..a595b46a 100644
+--- a/core/dstar/radio_dstar.h
++++ b/core/dstar/radio_dstar.h
+@@ -28,6 +28,8 @@ typedef struct {
+ 	// counts up): a repeater's or gateway's answer to our call. Gone DSTAR_REPLY_HOLD_MS after it was heard
+ 	uint8_t reply, reply_seq;
+ 	char reply_from[9];
++	// Quick reply (Icom's RX->CS): the URCALL PTT sends for now in place of the channel's, empty when none
++	char reply_to[9];
+ } radio_dstar_view_t;
+ 
+ typedef struct {
+@@ -50,6 +52,9 @@ void radio_dstar_begin(void);
+ bool radio_dstar_set_tx_route(const channel_t *channel, uint16_t number);
+ void radio_dstar_end(void);
+ bool radio_dstar_poll(radio_dstar_view_t *view);
++// Quick reply, from the radio task: URCALL to the last caller heard (true; false when none was heard), or the
++// channel's again. A new channel or mode ends it (radio_dstar_begin)
++bool radio_dstar_reply(bool on);
+ extern const radio_air_ops_t radio_dstar_air;
+ 
+ #endif
+diff --git a/core/radio/radio.h b/core/radio/radio.h
+index 837cdbf4..72be0cc2 100644
+--- a/core/radio/radio.h
++++ b/core/radio/radio.h
+@@ -853,6 +853,8 @@ void radio_req_reply_cancel(void);		// BACK on Home: end the DMR reply window
+ void radio_req_dmr_target(uint32_t id, bool private_call);
+ void radio_req_dmr_contact(uint16_t index);
+ void radio_req_dmr_call_back(void);
++// D-STAR: URCALL to the last caller until the channel changes (true), or the channel's again (false)
++void radio_req_dstar_reply(bool on);
+ void radio_req_dmr_target_clear(void);
+ // On-the-fly channel changes (temporary, P7; undone by radio_req_clear_temporary, kept by a save to the channel).
+ // Refused while transmitting and in hotspot mode. Timeslot and color code only on a DMR channel (or in the DMR VFO);
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index c5d79785..63b207fc 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -6024,7 +6024,7 @@ static bool for_selected(uint8_t type)
+ {
+ 	switch (type) {
+ 	case RREQ_POWER: case RREQ_SQUELCH: case RREQ_CLEAR_TEMP: case RREQ_DMR_TARGET: case RREQ_DMR_CONTACT:
+-	case RREQ_DMR_CALL_BACK: case RREQ_DMR_TARGET_CLEAR: case RREQ_DMR_HEAR_ALL:
++	case RREQ_DMR_CALL_BACK: case RREQ_DMR_TARGET_CLEAR: case RREQ_DMR_HEAR_ALL: case RREQ_DSTAR_REPLY:
+ 		return true;
+ 	default:
+ 		return false;
+@@ -12853,6 +12853,12 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
+ 		}
+ 		break;
+ 	}
++#if CONFIG_DSTAR
++	case RREQ_DSTAR_REPLY:
++		if (sm->view.ch.mode == RADIO_MODE_DSTAR && radio_dstar_reply(req->arg != 0))
++			changed(sm);
++		break;
++#endif
+ 	case RREQ_DMR_CALL_BACK: {
+ 		const dmr_call_view_t *cv = dmr_call_view();
+ 		if (sm->dmr_running && cv->last_heard_ms != 0) {
+diff --git a/core/radio/radio_sm.h b/core/radio/radio_sm.h
+index bb93d31c..81348fd2 100644
+--- a/core/radio/radio_sm.h
++++ b/core/radio/radio_sm.h
+@@ -237,6 +237,7 @@ typedef enum {
+ 	RREQ_MONITOR_TOGGLE,	// FM latch: arg 1 from a held Monitor key, 0 from an ordinary press/hold
+ 	RREQ_BCAST_TOGGLE,	// assigned key: temporary broadcast FM
+ 	RREQ_RDS_LEAVE,		// back to our station from another one's traffic news
++	RREQ_DSTAR_REPLY,	// D-STAR: arg 1 URCALL to the last caller for now (Icom's RX->CS), 0 the channel's again
+ } radio_req_type_t;
+ 
+ #if CONFIG_MONITOR_SCAN
+diff --git a/core/radio/radio_task.c b/core/radio/radio_task.c
+index 8ace7da6..b7b3869d 100644
+--- a/core/radio/radio_task.c
++++ b/core/radio/radio_task.c
+@@ -929,6 +929,7 @@ void radio_req_dmr_target(uint32_t id, bool private_call)
+ }
+ void radio_req_dmr_contact(uint16_t index) { post(RREQ_DMR_CONTACT, index, 0); }
+ void radio_req_dmr_call_back(void) { post(RREQ_DMR_CALL_BACK, 0, 0); }
++void radio_req_dstar_reply(bool on) { post(RREQ_DSTAR_REPLY, on ? 1 : 0, 0); }
+ void radio_req_dmr_target_clear(void) { post(RREQ_DMR_TARGET_CLEAR, 0, 0); }
+ void radio_req_dmr_timeslot(uint8_t ts) { post(RREQ_DMR_TS, ts, 0); }
+ void radio_req_dmr_color_code(uint8_t cc) { post(RREQ_DMR_CC, cc, 0); }
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index 6dcf7e73..2bb07edd 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -778,6 +778,16 @@ msgctxt "EMERG_TOAST_CANCELED"
+ msgid "Emergency canceled"
+ msgstr "Emergencia cancelada"
+ 
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_OFF"
++msgid "Reply off: channel URCALL"
++msgstr "Sin respuesta: URCALL del canal"
++
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_TO"
++msgid "Reply to"
++msgstr "Responder a"
++
+ #: core/ui/ui_app.c
+ msgctxt "HOME_WHY_CALL_BACK_DMR_ONLY"
+ msgid "Call back: DMR only"
+@@ -1490,8 +1500,8 @@ msgstr "D-STAR RX"
+ 
+ #: core/ui/ui_dstar.c
+ msgctxt "DSTAR_RX_HINT"
+-msgid "OK text  Back"
+-msgstr "OK texto  Atrás"
++msgid "OK reply/text  Back"
++msgstr "OK resp./texto  Atrás"
+ 
+ #: core/ui/ui_dstar.c
+ msgctxt "DSTAR_RX_NO_TEXT"
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index 2275eade..90c2e16d 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -778,6 +778,16 @@ msgctxt "EMERG_TOAST_CANCELED"
+ msgid "Emergency canceled"
+ msgstr "Urgence annulée"
+ 
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_OFF"
++msgid "Reply off: channel URCALL"
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_TO"
++msgid "Reply to"
++msgstr ""
++
+ #: core/ui/ui_app.c
+ msgctxt "HOME_WHY_CALL_BACK_DMR_ONLY"
+ msgid "Call back: DMR only"
+@@ -1490,7 +1500,7 @@ msgstr "D-STAR RX"
+ 
+ #: core/ui/ui_dstar.c
+ msgctxt "DSTAR_RX_HINT"
+-msgid "OK text  Back"
++msgid "OK reply/text  Back"
+ msgstr "OK texte  Retour"
+ 
+ #: core/ui/ui_dstar.c
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index 3a0a4cf0..00256c90 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -778,6 +778,16 @@ msgctxt "EMERG_TOAST_CANCELED"
+ msgid "Emergency canceled"
+ msgstr "Emergenza annullata"
+ 
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_OFF"
++msgid "Reply off: channel URCALL"
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_TO"
++msgid "Reply to"
++msgstr ""
++
+ #: core/ui/ui_app.c
+ msgctxt "HOME_WHY_CALL_BACK_DMR_ONLY"
+ msgid "Call back: DMR only"
+@@ -1490,7 +1500,7 @@ msgstr "D-STAR RX"
+ 
+ #: core/ui/ui_dstar.c
+ msgctxt "DSTAR_RX_HINT"
+-msgid "OK text  Back"
++msgid "OK reply/text  Back"
+ msgstr "OK testo  Indietro"
+ 
+ #: core/ui/ui_dstar.c
+diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
+index 3b4dcde4..8fd4b416 100644
+--- a/core/ui/lang/zh.po
++++ b/core/ui/lang/zh.po
+@@ -780,6 +780,16 @@ msgctxt "EMERG_TOAST_CANCELED"
+ msgid "Emergency canceled"
+ msgstr "紧急呼叫已取消"
+ 
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_OFF"
++msgid "Reply off: channel URCALL"
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_TO"
++msgid "Reply to"
++msgstr ""
++
+ #: core/ui/ui_app.c
+ msgctxt "HOME_WHY_CALL_BACK_DMR_ONLY"
+ msgid "Call back: DMR only"
+@@ -1492,7 +1502,7 @@ msgstr "D-STAR 接收"
+ 
+ #: core/ui/ui_dstar.c
+ msgctxt "DSTAR_RX_HINT"
+-msgid "OK text  Back"
++msgid "OK reply/text  Back"
+ msgstr "OK 文本  返回"
+ 
+ #: core/ui/ui_dstar.c
+diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
+index d4075a9c..4e8bd74e 100644
+--- a/core/ui/ui_app.c
++++ b/core/ui/ui_app.c
+@@ -3352,8 +3352,38 @@ static bool emergency_key(const input_event_t *ev)
+ 
+ // A side key set to call back (keyassign.h): talk for now to the last call heard, its talkgroup for a group call and
+ // its caller for a private one (dmr-voice.md 2, "call back")
++#if CONFIG_DSTAR
++// D-STAR quick reply (Icom's RX->CS): URCALL to the last caller for now, or the channel's again when one is set
++void ui_dstar_reply_toggle(void)
++{
++	static char msg[32];
++	sbuf_t b;
++	if (view->dstar.reply_to[0]) {
++		radio_req_dstar_reply(false);
++		ui_toast(TR(DSTAR_REPLY_OFF, "Reply off: channel URCALL"));
++		return;
++	}
++	if (!view->dstar.source[0]) {
++		ui_toast(TR(EMPTY_NO_CALLS_HEARD, "No calls heard yet"));
++		return;
++	}
++	radio_req_dstar_reply(true);
++	sb_init(&b, msg, sizeof msg);
++	sb_str(&b, TR(DSTAR_REPLY_TO, "Reply to"));
++	sb_chr(&b, ' ');
++	sb_str(&b, view->dstar.source);
++	ui_toast(msg);
++}
++#endif
++
+ static void call_back_key(void)
+ {
++#if CONFIG_DSTAR
++	if (view->ch.mode == RADIO_MODE_DSTAR) {
++		ui_dstar_reply_toggle();
++		return;
++	}
++#endif
+ 	for (uint8_t i = 0; i < ui_recent_count(); i++) {
+ 		const ui_recent_t *r = ui_recent_get(i);
+ 		if (r->out || r->mode != RADIO_MODE_DMR)
+diff --git a/core/ui/ui_dstar.c b/core/ui/ui_dstar.c
+index 9c3ec05a..9178c3df 100644
+--- a/core/ui/ui_dstar.c
++++ b/core/ui/ui_dstar.c
+@@ -102,11 +102,15 @@ static void received_select(uint16_t row, bool hold)
+ 	(void)hold;
+ 	if (row == DS_MESSAGE && received.rx.has_message)
+ 		ui_push(SCR_DSTAR_MESSAGE, 0);
++	else if (row == DS_FROM && received.rx.source[0]) {
++		ui_dstar_reply_toggle();	// reply to the station (or off again), back where the PTT is
++		ui_pop();
++	}
+ }
+ 
+ const ui_scr_def_t ui_dstar_received_screen = {
+ 	.name = "dstar-rx", .flags = SF_LIST | SF_FIELD, .prefix = TRN(DSTAR_RX_TITLE, "D-STAR RX"),
+-	.hint = TRN(DSTAR_RX_HINT, "OK text  Back"), .count = received_count,
++	.hint = TRN(DSTAR_RX_HINT, "OK reply/text  Back"), .count = received_count,
+ 	.item = received_item, .select = received_select,
+ };
+ 
+diff --git a/core/ui/ui_nav.h b/core/ui/ui_nav.h
+index 00efe146..9a0ddcc2 100644
+--- a/core/ui/ui_nav.h
++++ b/core/ui/ui_nav.h
+@@ -194,6 +194,9 @@ void ui_backlight_hold(int16_t percent);
+ #endif
+ void ui_go_home(void);
+ void ui_toast(const char *text);
++#if CONFIG_DSTAR
++void ui_dstar_reply_toggle(void);	// D-STAR quick reply: to the last caller, or off again
++#endif
+ // Save temporary channel changes and tell the user why a save cannot start
+ bool ui_try_save_channel(void);
+ void ui_dirty(void);
+diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
+index e4586b6f..6bbb72fa 100644
+--- a/core/ui/ui_screens.c
++++ b/core/ui/ui_screens.c
+@@ -4720,8 +4720,8 @@ static void draw_tx(const radio_view_t *v, const ui_state_t *s)
+ 		break;
+ #endif
+ #if CONFIG_DSTAR
+-	case RADIO_MODE_DSTAR:
+-		sb_str(&b, v->dstar.destination);
++	case RADIO_MODE_DSTAR:	// what PTT sends: the quick reply's callsign until keyed
++		sb_str(&b, v->dstar.destination[0] || !v->dstar.reply_to[0] ? v->dstar.destination : v->dstar.reply_to);
+ 		break;
+ #endif
+ #if CONFIG_M17
+@@ -4970,7 +4970,8 @@ static void classic_air_fields(const radio_view_t *v, bool rx, bool tx, char *ta
+ #endif
+ #if CONFIG_DSTAR
+     case RADIO_MODE_DSTAR:
+-        sb_str(&b, rx && v->dstar.ur[0] ? v->dstar.ur : v->dstar.destination);
++        sb_str(&b, rx && v->dstar.ur[0] ? v->dstar.ur : v->dstar.reply_to[0] && !v->dstar.destination[0] ?
++               v->dstar.reply_to : v->dstar.destination);
+         if (rx) {	// the header heard: through which repeater, and its emergency and break-in flags (STD 6.0 4.1.1)
+             sb_str(&d, "DV");
+             if (v->dstar.rpt1[0] && strcmp(v->dstar.rpt1, "DIRECT")) { sb_chr(&d, ' '); sb_str(&d, v->dstar.rpt1); }
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index 0bbe284f..942f5f55 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -4807,6 +4807,7 @@ void radio_req_dmr_timeslot(uint8_t ts) { req(RREQ_DMR_TS, ts); }
+ void radio_req_dmr_color_code(uint8_t cc) { req(RREQ_DMR_CC, cc); }
+ void radio_req_vfo_sfr(uint8_t a) { req(RREQ_VFO_SFR, a); }
+ void radio_req_mode(uint8_t mode) { req(RREQ_MODE, mode); }
++void radio_req_dstar_reply(bool on) { req(RREQ_DSTAR_REPLY, on ? 1 : 0); }
+ void radio_req_vfo_mode(uint8_t mode, uint8_t variant)
+ {
+ 	radio_sm_request(&sm, &(radio_req_t){ .type = RREQ_MODE, .arg = mode, .arg2 = variant }, now);
+@@ -15082,6 +15083,39 @@ static void test_dstar_memory(void)
+ 		run(DSTAR_REPLY_HOLD_MS);
+ 		CHECK(sm.view.dstar.reply == 0);
+ 		far.tx_data = data;
++
++		// Quick reply (Icom's RX->CS): URCALL to the last caller, the channel's RPT1 and RPT2 kept, then off again
++		dstar_header_t before = dstar_far.header;	// our last call as the far station decoded it
++		CHECK(!strcmp(sm.view.dstar.source, "N0CALL") && sm.view.dstar.reply_to[0] == 0);
++		radio_req_dstar_reply(true);
++		run(50);
++		CHECK(!strcmp(sm.view.dstar.reply_to, "N0CALL"));
++		unsigned headers = dstar_far.headers;
++		air_session_tx_clear(&far.session);	// the far station listens again
++		req(RREQ_PTT, 1);
++		run(800);
++		CHECK(hw.keyed && sm.view.state == RS_TX && !strcmp(sm.view.dstar.destination, "N0CALL"));
++		req(RREQ_PTT, 0);
++		run(500);
++		CHECK(dstar_far.headers == headers + 1 && !memcmp(dstar_far.header.ur, "N0CALL  ", 8) &&
++		      !memcmp(dstar_far.header.rpt1, before.rpt1, 8) && !memcmp(dstar_far.header.rpt2, before.rpt2, 8));
++		radio_req_dstar_reply(false);
++		run(50);
++		CHECK(sm.view.dstar.reply_to[0] == 0);
++		// None heard: nothing to reply to (a fresh start of the engine clears the caller and the reply)
++		radio_req_dstar_reply(true);
++		run(50);
++		CHECK(!strcmp(sm.view.dstar.reply_to, "N0CALL"));
++		req(RREQ_ZONE_POS, 0);	// another channel ends it
++		run(200);
++		CHECK(sm.view.dstar.reply_to[0] == 0);
++		req(RREQ_ZONE_POS, 2);
++		run(200);
++		// The far station's call again, so the checks below find it as they expect (ended, DONE)
++		CHECK(dstar_engine_prime(&far, &reply) && air_session_tx_go(&far.session));
++		run(600);
++		dstar_engine_stop(&far);
++		run(500);
+ 	}
+ 
+ 	// Sustained transmit overload still unkeys. No retune or power cycle is needed for the retry.
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index e3cfe91c..8970cd7e 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -1626,6 +1626,17 @@ static void changed(void)
+ 	serial++;
+ }
+ 
++#if CONFIG_DSTAR
++void radio_req_dstar_reply(bool on)	// as the radio: the last caller, while one was heard
++{
++	if (on && view.dstar.source[0])
++		str_copy(view.dstar.reply_to, sizeof view.dstar.reply_to, view.dstar.source);
++	else if (!on)
++		view.dstar.reply_to[0] = 0;
++	changed();
++}
++#endif
++
+ // A test that wrote the view itself (a core state no token makes): published like the radio core's own change
+ void sim_view_changed(void) { changed(); }
+ 
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index 34a0474e..7938bc47 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -864,6 +864,9 @@ static const flow_t flows[] = {
+ 	{ "D-STAR auto reply names who", "dstar dlmode:dstar", "dstarreply:6,EA1ABC", "toast=Auto_reply_EA1ABC", 0, false },
+ 	{ "D-STAR emergency call", "dstar dlmode:dstar", "dstarheader:CQCQCQ,EA1RPT_B,48 dstarmessage:HELP",
+ 	  "toast=D-STAR_emergency_call", 0, false },	// the detail line (DV EA1RPT B EMR) is the 240x320 layouts' only
++	// Quick reply (Icom's RX->CS): OK on the station in Quick > D-STAR RX
++	{ "D-STAR quick reply from D-STAR RX", "dstar dlmode:dstar dstarmessage:HI", "quick 9 ok",
++	  "toast=Reply_to_N0CALL", 3, false },
+ 	{ "D-STAR Recent: the talker", "dstar dlmode:dstar dstarmessage:HELLO dstarrxend", "ok 3",
+ 	  "screen=recent count=1 shows=N0CALL", 2, false },
+ 	{ "D-STAR Recent: our own call", "dstar dlmode:dstar ptt wait:3000", "ok 3", "screen=recent count=1 shows=CQCQCQ",

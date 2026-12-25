@@ -1,0 +1,430 @@
+diff --git a/core/codeplug/codeplug_kv.h b/core/codeplug/codeplug_kv.h
+index d74e0d53..aa3a97e9 100644
+--- a/core/codeplug/codeplug_kv.h
++++ b/core/codeplug/codeplug_kv.h
+@@ -45,6 +45,7 @@
+ #define CODEPLUG_KEY_DSTAR_MSGS 0x000Cu	// D-STAR TX message memories: version 1, the active one, 5 x 20 bytes (ui_svc.h)
+ #define CODEPLUG_KEY_DSTAR_OPTS 0x000Du	// u8: D-STAR options, DSTAR_OPT_* (radio_dstar.h)
+ #define CODEPLUG_KEY_BACKTRACK 0x000Eu	// Smart Navigation's three points: 3 latitudes then 3 longitudes, int32 little-endian (ui_backtrack_t)
++#define CODEPLUG_KEY_M17_TEXT 0x0010u	// the text our M17 calls carry in their META (up to 52 printable characters)
+ #define CODEPLUG_KEY_NXDN_STATUS 0x000Fu	// NXDN status calls: options (RADIO_NXDN_OPT_*), our status, the unit checked (u16 BE)
+ #define CODEPLUG_KEY_ZONE_PRIORITY 0x1E00u	// little-endian channel number, keyed by physical zone slot
+ #define CODEPLUG_KEY_ZONE_TAG	0x1D00u		// reserved: per-zone mode records, 0x1D00 + zone (0x1D00-0x1DFF)
+diff --git a/core/m17/m17_engine.c b/core/m17/m17_engine.c
+index fc1ac27d..cc58f30b 100644
+--- a/core/m17/m17_engine.c
++++ b/core/m17/m17_engine.c
+@@ -88,6 +88,8 @@ static void judge(m17_engine_t *e)
+ }
+ 
+ // A call whose LSF is known: the last one's goes. Not at a call's first frame, which noise now and then looks like
++static void tx_lsf_build(m17_engine_t *e);
++
+ static void meta_clear(m17_engine_t *e)
+ {
+ 	e->text_have = 0;
+@@ -360,6 +362,11 @@ static void tx_fill(void *ctx)
+ 				} else {
+ 					return;
+ 				}
++				// The LSF goes out in six parts (LICH): a whole one sent, the text's next block
++				if (e->tx_blocks > 1u && e->tx_fn != 0 && e->tx_fn % 6u == 0) {
++					e->tx_block = (uint8_t)((e->tx_block + 1u) % e->tx_blocks);
++					tx_lsf_build(e);
++				}
+ 				m17_stream_frame(e->tx_lsf, (uint8_t)(e->tx_fn % 6u), (uint16_t)(e->tx_fn | (last ? 0x8000u : 0)),
+ 						 data, e->tx_syms);
+ 				e->tx_fn = (uint16_t)((e->tx_fn + 1u) & 0x7FFFu);
+@@ -416,14 +423,33 @@ void m17_engine_set(m17_engine_t *e, const m17_engine_cfg_t *cfg)
+ 	e->recheck = true;
+ }
+ 
++// Our LSF: a voice stream, and the text's next block in the META (the control byte: a bit for each block of the
++// message in its upper half, this block's in its lower; the 13 characters space padded), as meta_text reads it
++static void tx_lsf_build(m17_engine_t *e)
++{
++	m17_lsf_t l = { .dst = e->cfg.dst, .src = e->cfg.src, .type = M17_TYPE_VOICE(e->cfg.tx_can) };
++
++	if (e->tx_blocks) {
++		size_t len = strlen(e->cfg.text), off = 13u * e->tx_block;
++
++		l.meta[0] = (uint8_t)(((1u << e->tx_blocks) - 1u) << 4 | 1u << e->tx_block);
++		memset(&l.meta[1], ' ', 13);
++		if (len > off)
++			memcpy(&l.meta[1], e->cfg.text + off, len - off < 13u ? len - off : 13u);
++	}
++	m17_lsf_pack(&l, e->tx_lsf);
++}
++
+ bool m17_engine_tx_prepare(m17_engine_t *e)
+ {
+ 	if (!air_session_is_open(&e->session) || !(e->session.fit & AIR_FIT_TX))
+ 		return false;
+ 	if (air_session_tx_state(&e->session) == AIR_TX_IDLE) {
+-		m17_lsf_t l = { .dst = e->cfg.dst, .src = e->cfg.src, .type = M17_TYPE_VOICE(e->cfg.tx_can) };
++		size_t len = e->cfg.text != NULL ? strlen(e->cfg.text) : 0u;
+ 
+-		m17_lsf_pack(&l, e->tx_lsf);
++		e->tx_block = 0;
++		e->tx_blocks = (uint8_t)((len < M17_TEXT_LEN ? len : M17_TEXT_LEN) + 12u) / 13u;
++		tx_lsf_build(e);
+ 		__atomic_store_n(&e->tx_stop, STOP_NONE, __ATOMIC_RELAXED);
+ 		__atomic_store_n(&e->tx_empty, 0, __ATOMIC_RELAXED);
+ 		e->tx_phase = TX_PRE;
+diff --git a/core/m17/m17_engine.h b/core/m17/m17_engine.h
+index 09e26462..0fe2a394 100644
+--- a/core/m17/m17_engine.h
++++ b/core/m17/m17_engine.h
+@@ -47,6 +47,7 @@ typedef struct {
+ 	uint8_t rx_can;			// M17_CAN_ANY, or 0-15: calls with another CAN stay silent
+ 	uint8_t tx_can;
+ 	uint64_t src, dst;		// the addresses sent (m17_addr_encode, m17_dest_encode)
++	const char *text;		// what our calls carry as META text (up to M17_TEXT_LEN), NULL or "": none
+ } m17_engine_cfg_t;
+ 
+ typedef struct {
+@@ -97,6 +98,7 @@ typedef struct {
+ 	uint8_t tx_empty;		// consecutive missing voice frames, provider writes, radio task reads atomically
+ 	uint8_t tx_phase;		// preamble, LSF, stream, EoT, done
+ 	uint16_t tx_fn;
++	uint8_t tx_block, tx_blocks;	// the text's 13-byte block in the LSF now, and how many it takes (0: none)
+ 	uint8_t tx_stop;		// radio requests stop or drain, provider reads atomically
+ 	volatile uint8_t seq;		// odd while the provider's task writes view
+ 	m17_engine_view_t view;
+diff --git a/core/radio/radio_m17.c b/core/radio/radio_m17.c
+index 127aca40..885a227e 100644
+--- a/core/radio/radio_m17.c
++++ b/core/radio/radio_m17.c
+@@ -15,6 +15,7 @@
+ #include "m17/m17_codeplug.h"
+ #include "m17/m17_voice.h"
+ #include "codeplug/codeplug_modes.h"
++#include "codeplug/codeplug_kv.h"
+ 
+ // M17's memory while it runs: the engine, then Codec 2's arena, then the codec's stack. Where the vocoder lends its
+ // code window (HAL_VOCODER_WINDOW: idle while no DMR voice runs, and M17 is no DMR voice) M17 keeps no RAM of its
+@@ -325,6 +326,11 @@ static uint8_t m17_tx_fault(void)
+ 		char source[M17_CALLSIGN_LEN + 1];
+ 		m17_source_load(source);
+ 		eng->cfg.src = m17_addr_encode(source);
++		// Our text (Modes > M17 > TX text), as saved now
++		static char text[M17_TEXT_LEN + 1];
++		int n = codeplug_kv_get(CODEPLUG_KEY_M17_TEXT, text, M17_TEXT_LEN);
++		text[n > 0 ? n : 0] = 0;
++		eng->cfg.text = text;
+ 		return eng->cfg.src ? TXDENY_NONE : TXDENY_NO_CALLSIGN;
+ 	}
+ 	if (tx != AIR_TX_ON || __atomic_load_n(&eng->tx_stop, __ATOMIC_ACQUIRE))
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index cff0499a..687abf82 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -2438,6 +2438,11 @@ msgctxt "YSF_GM_SEND"
+ msgid "Send a message"
+ msgstr "Enviar un mensaje"
+ 
++#: core/ui/ui_menus.c
++msgctxt "MSG_LABEL_TO_UNIT"
++msgid "To unit"
++msgstr "A la unidad"
++
+ #: core/ui/ui_menus.c
+ msgctxt "MSG_LABEL_TO_CALLSIGN"
+ msgid "To callsign"
+@@ -6168,6 +6173,11 @@ msgctxt "P25_SET_TX_OFFSET"
+ msgid "TX offset"
+ msgstr "Desplaz. TX"
+ 
++#: core/ui/ui_menus.c
++msgctxt "M17_SET_TX_TEXT"
++msgid "TX text"
++msgstr "Texto TX"
++
+ #: core/ui/ui_menus.c
+ msgctxt "YSF_SET_AMS"
+ msgid "Auto mode (AMS)"
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index 282ebd54..0c3d7382 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -2438,6 +2438,11 @@ msgctxt "YSF_GM_SEND"
+ msgid "Send a message"
+ msgstr "Envoyer un message"
+ 
++#: core/ui/ui_menus.c
++msgctxt "MSG_LABEL_TO_UNIT"
++msgid "To unit"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "MSG_LABEL_TO_CALLSIGN"
+ msgid "To callsign"
+@@ -6168,6 +6173,11 @@ msgctxt "P25_SET_TX_OFFSET"
+ msgid "TX offset"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "M17_SET_TX_TEXT"
++msgid "TX text"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "YSF_SET_AMS"
+ msgid "Auto mode (AMS)"
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index 5b47bb55..058566a2 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -2438,6 +2438,11 @@ msgctxt "YSF_GM_SEND"
+ msgid "Send a message"
+ msgstr "Invia un messaggio"
+ 
++#: core/ui/ui_menus.c
++msgctxt "MSG_LABEL_TO_UNIT"
++msgid "To unit"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "MSG_LABEL_TO_CALLSIGN"
+ msgid "To callsign"
+@@ -6168,6 +6173,11 @@ msgctxt "P25_SET_TX_OFFSET"
+ msgid "TX offset"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "M17_SET_TX_TEXT"
++msgid "TX text"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "YSF_SET_AMS"
+ msgid "Auto mode (AMS)"
+diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
+index f881b81a..dd1d639a 100644
+--- a/core/ui/lang/zh.po
++++ b/core/ui/lang/zh.po
+@@ -2440,6 +2440,11 @@ msgctxt "YSF_GM_SEND"
+ msgid "Send a message"
+ msgstr "发送消息"
+ 
++#: core/ui/ui_menus.c
++msgctxt "MSG_LABEL_TO_UNIT"
++msgid "To unit"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "MSG_LABEL_TO_CALLSIGN"
+ msgid "To callsign"
+@@ -6170,6 +6175,11 @@ msgctxt "P25_SET_TX_OFFSET"
+ msgid "TX offset"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "M17_SET_TX_TEXT"
++msgid "TX text"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "YSF_SET_AMS"
+ msgid "Auto mode (AMS)"
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index ced96f3f..cbfd9501 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -765,7 +765,8 @@ static void compose_item(uint16_t i, ui_item_t *it)
+ {
+ 	if (compose_call()) {
+ 		if (i == 0) {
+-			str_copy(it->label, sizeof it->label, TR(MSG_LABEL_TO_CALLSIGN, "To callsign"));
++			str_copy(it->label, sizeof it->label, RADIO_NXDN_TEXT && compose_by == SEND_NXDN ?
++				 TR(MSG_LABEL_TO_UNIT, "To unit") : TR(MSG_LABEL_TO_CALLSIGN, "To callsign"));
+ 			str_copy(it->value, sizeof it->value, aprs_to[0] ? aprs_to : TR(MSG_VALUE_ENTER, "Enter"));
+ 			return;
+ 		}
+@@ -10516,7 +10517,7 @@ enum { SA_DIAG, SA_FIRMWARE, SA_CODEPLUG, SA_RESET, SA_MY_RADIO, SA_CRASH, SA_LA
+        SA_BL_TEST, SA_PIN_CHANGE, SA_PIN_REMOVE, SA_PIN_CPS_SETUP, SA_PIN_CPS_ACCESS, SA_READ_PIN_SET, SA_READ_PIN_REMOVE, SA_SAVE_GPS_POS, SA_DSTAR_MESSAGE,
+        SA_CHANNEL_KEY, SA_MODE_FM, SA_MODE_DMR, SA_MODE_YSF, SA_MODE_DSTAR, SA_MODE_NXDN, SA_MODE_APRS, SA_YSF_GM, SA_YSF_WX,
+        SA_MODE_P25, SA_MODE_M17, SA_MODE_DPMR, SA_MODE_TETRA, SA_DPMR_NEW, SA_ID_DPMR, SA_ID_DPMR_DST, SA_ID_MYCALL, SA_ID_DMR, SA_ID_NXDN, SA_ID_P25, SA_ID_DSTAR, SA_ID_YSF, SA_ID_M17,
+-       SA_NXDN_CHECK, SA_NXDN_STATUS, SA_NXDN_ALERT };
++       SA_NXDN_CHECK, SA_NXDN_STATUS, SA_NXDN_ALERT, SA_M17_TEXT };
+ 
+ typedef struct {
+ 	tr_id_t name;			// TRN; TR_NONE for a key's row (set_name)
+@@ -11348,8 +11349,22 @@ static const set_item_t s_mode_p25[] = {
+ };
+ #endif
+ #if CONFIG_M17
++// The text our calls carry, typed in the message editor
++#define M17_TEXT_ROW	(CONFIG_DMR_SMS || CONFIG_APRS_AFSK)
++#if M17_TEXT_ROW
++static char m17_text_buf[UI_M17_TEXT_MAX + 1];
++
++static void m17_text_kept(void)
++{
++	if (!ui_svc_m17_text(m17_text_buf, true))
++		ui_toast(TR(MSG_TOAST_SEND_FAILED, "Couldn't send: try again"));
++}
++#endif
+ static const set_item_t s_mode_m17[] = {
+ 	ACTION(TRN(MODES_ROW_MY_CALLSIGN, "My callsign"), "M17 callsign identity", SA_ID_M17),
++#if M17_TEXT_ROW
++	ACTION(TRN(M17_SET_TX_TEXT, "TX text"), "M17 META text message sent with calls", SA_M17_TEXT),
++#endif
+ };
+ #endif
+ #if CONFIG_YSF
+@@ -12037,6 +12052,13 @@ static void group_item(uint16_t i, ui_item_t *it)
+ 		set_value_text(s, edit ? set_value : ui_svc_setting_get(s->id), it->value, sizeof it->value);
+ 	else if (s->id == SA_LANGUAGE)
+ 		str_copy(it->value, sizeof it->value, lang_name(lang_current()));
++#if CONFIG_M17 && M17_TEXT_ROW
++	else if (s->id == SA_M17_TEXT) {
++		char t[UI_M17_TEXT_MAX + 1];
++		ui_svc_m17_text(t, false);
++		str_copy(it->value, sizeof it->value, t[0] ? t : TR(VALUE_NONE, "None"));
++	}
++#endif
+ 	else if ((s->id >= SA_ID_DMR && s->id <= SA_ID_M17) || s->id == SA_ID_DPMR || s->id == SA_ID_DPMR_DST ||
+ 		 s->id == SA_ID_MYCALL) {
+ 		ui_item_t t = {0};
+@@ -12137,6 +12159,13 @@ static void group_select(uint16_t i, bool hold)
+ 			ui_push(SCR_DSTAR_MSGS, 0);	// the message memories
+ 			break;
+ #endif
++#if CONFIG_M17 && M17_TEXT_ROW
++		case SA_M17_TEXT:
++			ui_svc_m17_text(m17_text_buf, false);
++			text_open(m17_text_buf, UI_M17_TEXT_MAX, SCR_MESSAGE_TEXT);
++			text_done = m17_text_kept;
++			break;
++#endif
+ #if CONFIG_STARTUP_PIN
+ 		case SA_READ_PIN_SET: ui_pin_menu(UI_PIN_READ_SET); break;
+ 		case SA_READ_PIN_REMOVE: ui_pin_menu(UI_PIN_READ_REMOVE); break;
+diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
+index 805e106d..c231b7fe 100644
+--- a/core/ui/ui_svc.h
++++ b/core/ui/ui_svc.h
+@@ -114,6 +114,9 @@ bool ui_svc_ysf_dt(uint8_t dt);
+ bool ui_svc_ysf_text(const char *to, const char *to_id, const char *text);
+ // A text message to an NXDN unit (to: its number, 1-65519), on the NXDN channel in use. False: not on one, or not a unit
+ bool ui_svc_nxdn_text(const char *to, const char *text);
++// The text our M17 calls carry (UI_M17_TEXT_MAX characters; CONFIG_M17): read, or saved by a storage job (false: busy)
++#define UI_M17_TEXT_MAX	52
++bool ui_svc_m17_text(char text[UI_M17_TEXT_MAX + 1], bool save);
+ #if CONFIG_YSF
+ void ui_svc_ysf_wx_info(radio_ysf_wx_view_t *out);
+ bool ui_svc_ysf_rooms(uint16_t start, const char *query, uint32_t rx_hz);
+diff --git a/core/ui/ui_svc_storage.c b/core/ui/ui_svc_storage.c
+index 5caf2454..c6b393e8 100644
+--- a/core/ui/ui_svc_storage.c
++++ b/core/ui/ui_svc_storage.c
+@@ -1481,6 +1481,32 @@ static bool nxdn_status_post(uint8_t opts, uint8_t status, uint16_t unit)
+ 	return storage_job_post(nxdn_status_job, NULL);
+ }
+ #endif
++#if CONFIG_M17
++static char pending_m17_text[UI_M17_TEXT_MAX + 1];
++
++static void m17_text_job(void *ctx)
++{
++	(void)ctx;
++	size_t n = strlen(pending_m17_text);
++	if (!(n ? codeplug_kv_set(CODEPLUG_KEY_M17_TEXT, pending_m17_text, (uint16_t)n) :
++	      codeplug_kv_remove(CODEPLUG_KEY_M17_TEXT)))
++		save_failed(TRN(STORE_ERR_CODEPLUG_WRITE, "Couldn't write the codeplug: not saved"));
++}
++
++bool ui_svc_m17_text(char text[UI_M17_TEXT_MAX + 1], bool save)
++{
++	if (save) {
++		if (job_busy())
++			return false;
++		strncpy(pending_m17_text, text, UI_M17_TEXT_MAX);
++		pending_m17_text[UI_M17_TEXT_MAX] = 0;
++		return storage_job_post(m17_text_job, NULL);
++	}
++	int n = codeplug_kv_get(CODEPLUG_KEY_M17_TEXT, text, UI_M17_TEXT_MAX);
++	text[n > 0 ? n : 0] = 0;
++	return true;
++}
++#endif
+ #if CONFIG_DSTAR
+ static char pending_dstar_message[DSTAR_MESSAGE_CHARS + 1];
+ 
+diff --git a/tests/host/m17Test.c b/tests/host/m17Test.c
+index 8e2342c2..204edc0a 100644
+--- a/tests/host/m17Test.c
++++ b/tests/host/m17Test.c
+@@ -498,6 +498,21 @@ static void engine(void)
+ 	CHECK(m17_engine_tx_state(&r[0].e) == AIR_TX_DONE && prov[0].underruns == 0 && r[0].e.view.tx_filler > 10);
+ 	m17_engine_tx_clear(&r[0].e);
+ 
++	// Our text in the LSF's META: four blocks, cycled one per LSF (six frames), read whole by the other radio
++	static const char text[] = "Hola a todos desde la DM-32UV, texto M17 de prueba!!";
++	r[0].e.cfg.text = text;
++	CHECK(m17_engine_tx_prepare(&r[0].e) && m17_engine_tx_go(&r[0].e));
++	steps(160);
++	m17_engine_tx_stop(&r[0].e);
++	steps(20);
++	{
++		m17_meta_t mt;
++		m17_engine_meta(&r[1].e, &mt);
++		CHECK(strcmp(mt.text, text) == 0);
++	}
++	m17_engine_tx_clear(&r[0].e);
++	r[0].e.cfg.text = NULL;
++
+ 	// An abort
+ 	CHECK(m17_engine_tx_prepare(&r[0].e) && m17_engine_tx_go(&r[0].e));
+ 	steps(3);
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index bb7a993d..76cda2ea 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -14825,6 +14825,9 @@ static void test_m17(void)
+ 	sm.set.talk_permit = false;
+ 	aud.feed = true;
+ 	aud.feed_signal = true;
++	// Our text (Modes > M17 > TX text): two blocks, cycled in the LSF's META
++	static const char m17_text[] = "73 de XE1ABC on M17";
++	CHECK(codeplug_kv_set(CODEPLUG_KEY_M17_TEXT, m17_text, sizeof m17_text - 1));
+ 	capture_start("m17");
+ 	req(RREQ_PTT, 1);
+ 	run(1200);
+@@ -14838,6 +14841,12 @@ static void test_m17(void)
+ 	CHECK(m17_far.starts == 1 && m17_far.ends == 1 && m17_far.voice >= 10 && m17_far.speech >= 10);
+ 	CHECK(strcmp(m17_far.call.src, "XE1ABC") == 0 && strcmp(m17_far.call.dst, "M17-M17 C") == 0 &&
+ 	      M17_TYPE_CAN(m17_far.call.type) == 5 && M17_TYPE_DT(m17_far.call.type) == M17_DT_VOICE);
++	{
++		m17_meta_t mt;
++		m17_engine_meta(&m17_far_eng, &mt);
++		CHECK(strcmp(mt.text, m17_text) == 0);
++	}
++	CHECK(codeplug_kv_remove(CODEPLUG_KEY_M17_TEXT));
+ 
+ 	// Even a short PTT released before the opening header must deliver the complete mic frames it captured.
+ 	unsigned short_speech = m17_far.speech;
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index 644f17b7..688e9001 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -2755,6 +2755,18 @@ bool ui_svc_nxdn_text(const char *to, const char *text)
+ 	return true;
+ }
+ 
++#if CONFIG_M17
++static char sim_m17_text[UI_M17_TEXT_MAX + 1];
++bool ui_svc_m17_text(char text[UI_M17_TEXT_MAX + 1], bool save)	// in RAM, as the radio's would read back
++{
++	if (save)
++		strncpy(sim_m17_text, text, UI_M17_TEXT_MAX);
++	else
++		strncpy(text, sim_m17_text, UI_M17_TEXT_MAX + 1);
++	return true;
++}
++#endif
++
+ bool ui_svc_ysf_dt(uint8_t dt)
+ {
+ #if CONFIG_YSF

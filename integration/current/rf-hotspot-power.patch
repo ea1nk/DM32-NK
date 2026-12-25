@@ -1,0 +1,428 @@
+diff --git a/core/debuglink/debuglink_view.c b/core/debuglink/debuglink_view.c
+index cfd3fad6..893b8e76 100644
+--- a/core/debuglink/debuglink_view.c
++++ b/core/debuglink/debuglink_view.c
+@@ -168,6 +168,9 @@ static void core_section(const radio_view_t *v, dl_text_t *t)
+ 	dl_text(t, "vfo_step_hz=%u\nvfo_drop=%u\n", (unsigned)v->vfo_step_hz, v->vfo_drop);
+ 	dl_text(t, "codeplug=%s\n", v->source < 3 ? sources[v->source] : "?");
+ 	dl_text(t, "hotspot=%u\n", v->hotspot);
++	if (v->hotspot) {
++		dl_text(t, "hs_power=%u\n", v->hs_power);	// the power level the hotspot keys (the host's RF level)
++	}
+ 	uint32_t handled, dropped;
+ 	radio_req_stats(&handled, &dropped);
+ 	dl_text(t, "req_handled=%u\nreq_dropped=%u\nch_read_errors=%u\n", (unsigned)handled, (unsigned)dropped,
+diff --git a/core/hotspot/hotspot.h b/core/hotspot/hotspot.h
+index 8dd00db4..d473916a 100644
+--- a/core/hotspot/hotspot.h
++++ b/core/hotspot/hotspot.h
+@@ -42,7 +42,7 @@ typedef struct {
+ 	// Hotspot frequencies may lie outside the amateur bands (docs/spec/gotchas.md 8.7): only the board's band
+ 	// limits apply. False if out of range (the host gets a NAK). A few register writes; must not block for long
+ 	bool (*set_freq)(uint32_t rx_hz, uint32_t tx_hz);
+-	// Transmit power from the MMDVM RF level (0-255, 255 = full): map it to a board power step
++	// Transmit power from the MMDVM RF level: 0-254 map to a board power step, 255 keeps the radio's own power
+ 	void (*set_power)(uint8_t rf_level);
+ 	// Back to normal operation; the modem is stopped already and the call stack gets it back (may be posted)
+ 	void (*leave)(void);
+diff --git a/core/radio/radio.h b/core/radio/radio.h
+index c493dca8..f27d1513 100644
+--- a/core/radio/radio.h
++++ b/core/radio/radio.h
+@@ -534,6 +534,7 @@ typedef struct {
+ 				// mode instead); 0 none. Set at power-up only
+ 	codeplug_source_t source;
+ 	bool hotspot;		// the radio is an MMDVM hotspot: the host link drives the modem, channel keys are off
++	uint8_t hs_power;	// the board power level the hotspot keys, while hotspot
+ #if CONFIG_TONE_SCAN
+ 	subtone_t tone_scan_tone;
+ 	uint8_t tone_scan_phase;
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index 176100a4..b18dc280 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -8872,11 +8872,14 @@ bool radio_sm_hotspot_freq_ok(uint32_t rx_hz, uint32_t tx_hz)
+ 	       board_in_band(tx_hz, true) && !board_manual_fm_tx_only(tx_hz);
+ }
+ 
+-uint8_t radio_sm_hotspot_power(uint8_t rf_level)
++uint8_t radio_sm_hotspot_power(uint8_t rf_level, uint8_t own)
+ {
+ 	if (board.power_count == 0) {
+ 		return 0;
+ 	}
++	if (rf_level == RADIO_HS_RF_OWN) {
++		return own < board.power_count ? own : board.power_count - 1u;
++	}
+ 	return (uint8_t)(((uint32_t)rf_level * (board.power_count - 1u) + 127u) / 255u);
+ }
+ 
+@@ -8893,7 +8896,33 @@ static void hotspot_arm(radio_sm_t *sm)
+ 		return;		// armed again when the CW ID ends
+ 	}
+ #endif
++	// Already keyed (a new power level while armed): unkey first. A board's tx() starts a keying from receive; called
++	// again under one it reprograms the synthesizer and the RF switches while a burst may hold the PA on. tx_off waits
++	// for the burst in flight and the hotspot listens through the gap. Not while the modem transmits: a board's tx_off
++	// may end that transmission, so the new level waits for its end (radio_sm_poll)
++	bool was = sm->dmr_keyed;
++	if (was) {
++		if (board.dmr != NULL && board.dmr->is_transmitting()) {
++			sm->hs_power_due = true;
++			return;
++		}
++		sm->dmr_keyed = false;
++		board.radio->tx_off();
++	}
++	sm->hs_power_due = false;
+ 	sm->dmr_keyed = key_tx(sm, sm->hs_tx_hz, RADIO_BW_12K5, sm->hs_power, &none);
++	if (was && !sm->dmr_keyed) {
++		board.radio->rx(sm->hs_rx_hz, RADIO_BW_12K5, &none);	// refused now: not left armed
++	}
++}
++
++// A hotspot on the radio's own power (the host's RF level left at its default) follows the radio's power level
++static void hotspot_follow_power(radio_sm_t *sm)
++{
++	if (sm->hotspot && sm->hs_rf_level == RADIO_HS_RF_OWN && sm->hs_power != sm->view.power) {
++		sm->hs_power = sm->view.hs_power = sm->view.power;
++		hotspot_arm(sm);
++	}
+ }
+ 
+ #if RADIO_SM_CW
+@@ -9122,6 +9151,9 @@ static void hotspot_enter(radio_sm_t *sm, uint32_t rx_hz, uint32_t now_ms)
+ 	sm->hs_rx_hz = hz;
+ 	sm->hs_tx_hz = 0;
+ 	sm->hs_carrier = false;
++	// The power set now, not the one from the last hotspot: the first keying (hotspot_freq) comes before the host's
++	// level, and the screen shows it
++	sm->hs_power = sm->view.hs_power = radio_sm_hotspot_power(sm->hs_rf_level, sm->view.power);
+ 	sm->hotspot = true;
+ 	sm->view.hotspot = true;
+ 	sm->view.state = RS_IDLE;
+@@ -9161,6 +9193,7 @@ static void hotspot_leave(radio_sm_t *sm, uint32_t now_ms)
+ 	sm->hotspot = false;
+ 	sm->view.hotspot = false;
+ 	sm->hs_carrier = false;
++	sm->hs_power_due = false;
+ 	tune(sm, now_ms);	// the channel again; on a DMR channel the call stack takes the modem back
+ }
+ #endif
+@@ -9301,6 +9334,9 @@ static void apply_prefs(radio_sm_t *sm, const settings_t *st)
+ 	}
+ 	if (!sm->temp_power) {
+ 		sm->view.power = channel_power(&sm->view.ch);
++#if CONFIG_DMR
++		hotspot_follow_power(sm);	// the settings' power while a hotspot runs on it
++#endif
+ 	}
+ 	sm->vfo_step_set = st->vfo_step_hz >= 1000u && st->vfo_step_hz <= 1000000u ? st->vfo_step_hz : 0;
+ 	step_update(sm);
+@@ -10105,7 +10141,6 @@ void radio_sm_init(radio_sm_t *sm, uint32_t now_ms)
+ #if CONFIG_DMR
+ 	sm->codec = board.vocoder != NULL && board.vocoder->present != NULL && board.vocoder->present();
+ 	sm->view.dmr.codec = sm->codec;
+-	sm->hs_power = default_power();
+ 	dmr_call_init(board.dmr);	// board.dmr NULL: DMR channels receive nothing and refuse PTT
+ 	ambeVoiceInit(pcm_audio(), board.vocoder);
+ #if CONFIG_DMR_REPLAY
+@@ -10147,7 +10182,8 @@ void radio_sm_init(radio_sm_t *sm, uint32_t now_ms)
+ 	select_position(sm, st.zone_index, st.channel, st.zone_pos);
+ 	apply_prefs(sm, &st);
+ #if CONFIG_DMR
+-	sm->hs_power = default_power();
++	sm->hs_power = sm->view.hs_power = default_power();
++	sm->hs_rf_level = RADIO_HS_RF_OWN;
+ #endif
+ 	if (!sm->have_channels || (st.vfo && VFO_AVAILABLE)) {
+ 		if (VFO_AVAILABLE) {
+@@ -12452,6 +12488,9 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
+ 		}
+ 		sm->temp_power = sm->view.power != channel_power(&sm->view.ch);
+ 		set_temporary(sm);
++#if CONFIG_DMR
++		hotspot_follow_power(sm);
++#endif
+ 		changed(sm);
+ 		break;
+ 	}
+@@ -12812,10 +12851,16 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
+ 	case RREQ_HS_FREQ:
+ 		hotspot_freq(sm, (uint32_t)req->arg, req->arg2);
+ 		break;
+-	case RREQ_HS_POWER:
+-		sm->hs_power = radio_sm_hotspot_power((uint8_t)req->arg);
+-		hotspot_arm(sm);
++	case RREQ_HS_POWER: {
++		sm->hs_rf_level = (uint8_t)req->arg;
++		uint8_t level = radio_sm_hotspot_power(sm->hs_rf_level, sm->view.power);
++		bool same = level == sm->hs_power;
++		sm->hs_power = sm->view.hs_power = level;
++		if (!same || !sm->dmr_keyed) {	// the host re-sends its level: the same one keeps the keying as it is
++			hotspot_arm(sm);
++		}
+ 		break;
++	}
+ 	case RREQ_HS_LEAVE:
+ 		hotspot_leave(sm, now_ms);
+ 		break;
+@@ -13600,6 +13645,9 @@ void radio_sm_poll(radio_sm_t *sm, uint32_t now_ms)
+ 		// Carrier for the host's listen before talk: the noise reading against the squelch level's threshold
+ 		uint8_t sq = sm->view.squelch != 0 ? sm->view.squelch : RADIO_SQUELCH_DEFAULT;
+ 		sm->hs_carrier = st.noise < radio_sm_squelch_open_below(sq);
++		if (sm->hs_power_due && !board.dmr->is_transmitting()) {
++			hotspot_arm(sm);	// a level that came during a transmission (hotspot_arm)
++		}
+ 		outputs(sm);
+ 		return;
+ 	}
+diff --git a/core/radio/radio_sm.h b/core/radio/radio_sm.h
+index 9b94def9..7e815d35 100644
+--- a/core/radio/radio_sm.h
++++ b/core/radio/radio_sm.h
+@@ -179,7 +179,7 @@ typedef enum {
+ 	RREQ_DMR_PRIVACY,	// DMR: arg = type << 16 | key
+ 	RREQ_HS_ENTER,		// hotspot: arg = RX Hz (0 = stay)
+ 	RREQ_HS_FREQ,		// hotspot: arg = RX Hz, arg2 = TX Hz
+-	RREQ_HS_POWER,		// hotspot: arg = MMDVM RF level 0-255
++	RREQ_HS_POWER,		// hotspot: arg = MMDVM RF level 0-254, RADIO_HS_RF_OWN = the radio's own power
+ 	RREQ_HS_LEAVE,		// hotspot: back to the channel
+ 	RREQ_SCAN,		// arg: radio_scan_cmd_t, arg2: dual watch position
+ 	RREQ_SCAN_VFO,		// arg: low Hz, arg2: high Hz (both 0: the VFO's band)
+@@ -654,6 +654,8 @@ typedef struct {
+ 	uint16_t group_hang_ms, private_hang_ms;	// codeplug hang times, 0 = the stack's default reply window
+ 	uint32_t hs_rx_hz, hs_tx_hz;	// hotspot frequencies
+ 	uint8_t hs_power;		// hotspot board power level
++	uint8_t hs_rf_level;		// hotspot: the host's RF level, RADIO_HS_RF_OWN = the radio's own power
++	bool hs_power_due;		// hotspot: hs_power came while the modem transmitted; keyed again at its end
+ 	bool hs_carrier;		// hotspot: the receiver hears a carrier
+ #if RADIO_SM_CW
+ 	uint8_t cw_phase;		// a CW ID: CW_* in radio_sm.c, 0 = not keying
+@@ -800,8 +802,10 @@ bool radio_sm_monitor_start(radio_sm_t *sm, const struct mc_cfg *cfg, uint32_t n
+ // Hotspot frequencies the board can use: RX in a band, TX in a band that allows transmit (the amateur band plan does
+ // not apply, docs/spec/gotchas.md 8.7)
+ bool radio_sm_hotspot_freq_ok(uint32_t rx_hz, uint32_t tx_hz);
+-// MMDVM RF level 0-255 -> board power level
+-uint8_t radio_sm_hotspot_power(uint8_t rf_level);
++// MMDVM RF level 0-254 -> board power level; RADIO_HS_RF_OWN (the host's default, never set by the user) -> own,
++// the radio's own power (docs/spec/mmdvm-protocol.md)
++#define RADIO_HS_RF_OWN	255u
++uint8_t radio_sm_hotspot_power(uint8_t rf_level, uint8_t own);
+ 
+ // Settings in effect from now on (radio_task.c calls it for RREQ_SETTINGS; the tests call it directly)
+ void radio_sm_set_settings(radio_sm_t *sm, const radio_settings_t *s, uint32_t now_ms);
+diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
+index 720251c5..8d27f2a1 100644
+--- a/core/ui/ui_screens.c
++++ b/core/ui/ui_screens.c
+@@ -6778,7 +6778,8 @@ void ui_draw_hotspot(const radio_view_t *v, const hotspot_view_t *h, const ui_st
+ 		sb_str(&b, " ");
+ 	}
+ #endif
+-	sb_str(&b, ui_power_name(v->power, radio_tx_frequency(v)));
++	// What the hotspot keys; the radio's own power until the radio core has entered hotspot mode
++	sb_str(&b, ui_power_name(v->hotspot ? v->hs_power : v->power, h->tx_hz != 0 ? h->tx_hz : radio_tx_frequency(v)));
+ 	y = call_line(L->small, y, buf, ui_col.dim);
+ 	sb_init(&b, buf, sizeof buf);
+ #if CONFIG_HOTSPOT_M17
+diff --git a/docs/spec/mmdvm-protocol.md b/docs/spec/mmdvm-protocol.md
+index 765a2198..564ba576 100644
+--- a/docs/spec/mmdvm-protocol.md
++++ b/docs/spec/mmdvm-protocol.md
+@@ -249,7 +249,7 @@ A standard host sends SET_MODE idle at startup and when its mode hang expires, a
+ | 10-13 | POCSAG TX frequency, Hz, little endian (hosts send a filler or the TX frequency when POCSAG is off) |
+ 
+ Lengths: hosts normally send 14 payload bytes (frame length 11 hex). Accept 9 (no
+-RF level: full power), 10 (with RF level) and 14. Protocol 1 and 2 use the same layout.
++RF level: as FF, the radio's own power), 10 (with RF level) and 14. Protocol 1 and 2 use the same layout.
+ 
+ Rules:
+ 
+@@ -258,8 +258,10 @@ Rules:
+   channels (461-467 MHz), and a band check that refused them had to go (gotchas 8.7). A NAK at
+   startup can stop the host, which is the right outcome for a frequency the radio can't tune. Ignore the POCSAG
+   frequency unless POCSAG TX is implemented (never NAK because of it).
+-- RF level: map 0-255 onto the radio's power steps; FF (the user never touched it) keeps the radio's own power setting.
+-  RadioFoundry retunes at once.
++- RF level: map 0-FE onto the radio's power steps (0 the lowest, FE the highest); FF (the host's default 100 %, which
++  the user never touched) keeps the radio's own power setting, and a power change on the radio applies at once while the
++  level stays FF. The hotspot screen shows the step in use. RadioFoundry retunes at once. A new power step that arrives
++  while the radio transmits applies when that transmission ends.
+ - SET_FREQ resets the hotspot's call state (gotchas 8.6): anything buffered for TX is dropped and the RF uplink call
+   is closed. If an uplink call was open, send DMR_LOST2 before the ACK (a host may otherwise keep such a call open,
+   3.7). After the ACK, every frame sent up must have been heard on the new frequency.
+@@ -679,7 +681,7 @@ Example frames (typical host defaults: levels 50 %, CC 1, TX delay 100 ms, simpl
+ | C-5 | SET_CONFIG with TX delay 64 hex (1 s) | ACK |
+ | C-6 | SET_CONFIG with state 01 (D-Star) | `E0 05 7F 02 04` |
+ | C-7 | SET_CONFIG of 13 payload bytes (old hosts) | ACK, color code taken from payload 6 |
+-| C-8 | SET_FREQ of 9 and of 10 payload bytes | ACK each; 9 means full power |
++| C-8 | SET_FREQ of 9 and of 10 payload bytes | ACK each; 9 keeps the radio's own power (as FF) |
+ | C-9 | SET_FREQ at 463.2500 MHz with POCSAG 433 MHz, and at 146.52 MHz (if the radio has VHF) | ACK (no amateur-band check, POCSAG frequency ignored) |
+ | C-10 | SET_FREQ outside the hardware range (e.g. 1 GHz) | `E0 05 7F 04 04` |
+ | C-11 | SET_MODE 06, then 00, then 02, then 02 again | four ACKs |
+diff --git a/docs/spec/split-duplex.md b/docs/spec/split-duplex.md
+index 8efbd905..756a412d 100644
+--- a/docs/spec/split-duplex.md
++++ b/docs/spec/split-duplex.md
+@@ -415,6 +415,8 @@ the next gap between calls (a stream that ends drains, a new one prebuffers agai
+   idle, DMR_ABORT of both slots while idle, the end of the role, or the guard.
+ - **Power**: the RF level from SET_FREQ is capped by the role's power cap (default 64, about 25 %: the lowest step on
+   most boards). A handheld's PA and battery aren't made for continuous transmission; use mains power and a low step.
++  A cap that changes the power step during a key-up takes effect when the key drops; the same step again changes
++  nothing.
+ - **Duty**: one key-up lasts at most max_key (default 180 s), then the TX half unkeys for the cool-down (default 20 s),
+   during which DMR_DATA is NAKed with 2, DMR_START 01 is ignored and the INFO / STATUS flag 04 is set. A host that keeps
+   a repeater up for long hangs should drop the key between calls (MMDVMHost duplex does after its mode hang).
+diff --git a/docs/user/14-hotspot.md b/docs/user/14-hotspot.md
+index c6675cd1..789553a7 100644
+--- a/docs/user/14-hotspot.md
++++ b/docs/user/14-hotspot.md
+@@ -51,6 +51,9 @@ Slot2=1
+ - Use the same frequency for receive and transmit, inside the radio's bands ([Radio reference](23-radios.md)).
+ - The radio uses timeslot 2 only: enable network slot 2 and disable slot 1.
+ - The baud rate is ignored on USB. 115200 works.
++- Transmit power: with `RFLevel` in `[Modem]` left at 100 (the default), the radio transmits at the power set on the
++  radio before the hotspot starts. A lower `RFLevel` picks a power step instead: 0 is the lowest step, and the steps
++  spread evenly up to 99 %.
+ - Leave the other modes (D-Star, YSF, P25, NXDN, POCSAG, FM) off. The radio refuses them. POCSAG is accepted but never
+   transmitted.
+ 
+@@ -114,7 +117,7 @@ changes to the hotspot screen.
+ The hotspot screen shows:
+ 
+ - the state: STARTING, HOTSPOT, RX RF while a radio nearby talks, TX NET while a network call goes out;
+-- the frequency, the color code and the power;
++- the frequency, the color code and the power the hotspot transmits at;
+ - the current or last call, with its source ("RF" or "Net"), the caller and the talkgroup.
+ 
+ As an M17 hotspot the screen shows M17 instead of DMR:
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index a42e268d..6b4133c3 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -77,7 +77,8 @@ static struct {
+ 	uint32_t tx_hz;
+ 	uint8_t tx_power;
+ 	int tx_off_calls;
+-	bool keyed;		// between tx() and tx_off()
++	bool keyed;		// between a tx() that keyed and the next tx_off()
++	bool rx_since_tx;	// an rx() since the last tx(): a retune ends a DMR keying (the boards disarm in rx())
+ 	bool audio;
+ 	bool led[2];
+ 	radio_status_t st;
+@@ -129,14 +130,23 @@ static bool r_rx(uint32_t hz, radio_bw_t bw, const subtone_t *t)
+ 	hw.rx_bw = bw;
+ 	hw.rx_tone = *t;
+ 	hw.rx_calls++;
++	hw.rx_since_tx = true;
+ 	return true;
+ }
++// tx() while keyed with neither tx_off() nor rx() between, over the whole run (hw is cleared per test): a board then
++// reprograms its synthesizer and RF switches under a PA that a DMR burst may be holding keyed (hal_radio_t.tx is
++// written to start from receive)
++static int rekeys;
+ static bool tx_fail;			// the board refuses to key (synthesizer won't lock, PA fault)
+ static bool r_tx(uint32_t hz, radio_bw_t bw, uint8_t p, const subtone_t *t)
+ {
+ 	if (tx_fail) {
+ 		return false;
+ 	}
++	if (hw.keyed && !hw.rx_since_tx) {
++		rekeys++;
++	}
++	hw.rx_since_tx = false;
+ 	hw.tx_calls++;
+ 	hw.tx_hz = hz;
+ 	hw.tx_bw = bw;
+@@ -2643,7 +2653,7 @@ static void test_dmr_tx(void)
+ // handled, no tx_off() and no receive set-up, so a reply 30 ms after our terminator is heard; refused, tx_off() as before
+ static int tx_end_calls;
+ static bool tx_end_ok;
+-static bool r_dmr_tx_end(void) { tx_end_calls++; return tx_end_ok; }
++static bool r_dmr_tx_end(void) { tx_end_calls++; if (tx_end_ok) hw.keyed = false; return tx_end_ok; }	// handled: unkeyed
+ 
+ static void test_dmr_tx_end(void)
+ {
+@@ -3443,7 +3453,9 @@ static void test_hotspot(void)
+ 	CHECK(radio_sm_hotspot_freq_ok(438800000, 438800000));
+ 	CHECK(!radio_sm_hotspot_freq_ok(121500000, 121500000));	// TX not allowed there
+ 	CHECK(!radio_sm_hotspot_freq_ok(438800000, 0));
+-	CHECK(radio_sm_hotspot_power(255) == 2 && radio_sm_hotspot_power(0) == 0 && radio_sm_hotspot_power(128) == 1);
++	CHECK(radio_sm_hotspot_power(254, 0) == 2 && radio_sm_hotspot_power(0, 2) == 0 && radio_sm_hotspot_power(128, 0) == 1);
++	// 255 is the host's default, never set by the user: the radio's own power, never the top step (#1018)
++	CHECK(radio_sm_hotspot_power(255, 0) == 0 && radio_sm_hotspot_power(255, 2) == 2 && radio_sm_hotspot_power(255, 9) == 2);
+ 
+ 	dmr_start(true);
+ 	// Refused while PTT is held
+@@ -3454,6 +3466,11 @@ static void test_hotspot(void)
+ 	run(1000);
+ 	CHECK(sm.view.state == RS_IDLE);
+ 
++	// The first keying, before the host's level, is at the radio's own power (step 1 here)
++	for (int i = 0; i < 3 && sm.view.power != 1; i++) {
++		req(RREQ_POWER, 1);
++	}
++	CHECK(sm.view.power == 1);
+ 	int modes = hw.set_mode_calls;
+ 	int tx0 = hw.tx_calls, off0 = hw.tx_off_calls;
+ 	req(RREQ_HS_ENTER, 0);
+@@ -3463,8 +3480,45 @@ static void test_hotspot(void)
+ 	radio_sm_request(&sm, &r, now);
+ 	CHECK(hw.rx_hz == 438800000 && hw.tx_hz == 438800000 && hw.tx_calls == tx0 + 1 &&
+ 		hw.tx_power == 1);
++	// A new level re-keys, through tx_off: never a second tx() on a keyed board
++	int rk = rekeys;
++	req(RREQ_HS_POWER, 254);
++	CHECK(hw.tx_calls == tx0 + 2 && hw.tx_power == 2 && hw.keyed);
++	CHECK(rekeys == rk && hw.tx_off_calls == off0 + 1);
++	off0 = hw.tx_off_calls;
++	// The same level again: the keying stays as it is
++	req(RREQ_HS_POWER, 254);
++	CHECK(hw.tx_calls == tx0 + 2 && hw.tx_off_calls == off0 && hw.keyed);
++	// A new level while the modem transmits waits for its end
++	sim.tx_active = true;
++	req(RREQ_HS_POWER, 128);
++	poll_for(RADIO_POLL_MS * 2);
++	CHECK(hw.tx_calls == tx0 + 2 && hw.tx_off_calls == off0 && hw.tx_power == 2 && hw.keyed && sm.hs_power_due);
++	sim.tx_active = false;
++	poll_for(RADIO_POLL_MS);
++	CHECK(hw.tx_calls == tx0 + 3 && hw.tx_off_calls == off0 + 1 && hw.tx_power == 1 && hw.keyed);
++	CHECK(rekeys == rk && !sm.hs_power_due);
++	poll_for(RADIO_POLL_MS);
++	CHECK(hw.tx_calls == tx0 + 3);	// once
++	// 255 keys the radio's own power, and the screen shows the level keyed; a power step on the radio follows while
++	// the host leaves its level at 255, and is ignored once the host sets one
++	req(RREQ_HS_POWER, 254);
++	CHECK(sm.view.hs_power == 2);
+ 	req(RREQ_HS_POWER, 255);
+-	CHECK(hw.tx_calls == tx0 + 2 && hw.tx_power == 2);
++	CHECK(hw.tx_power == sm.view.power && sm.view.hs_power == sm.view.power && sm.dmr_keyed);
++	uint8_t own = sm.view.power;
++	int tx1 = hw.tx_calls;
++	req(RREQ_POWER, 1);
++	CHECK(sm.view.power != own && hw.tx_power == sm.view.power && sm.view.hs_power == sm.view.power);
++	CHECK(hw.tx_calls == tx1 + 1 && sm.dmr_keyed);
++	req(RREQ_HS_POWER, 0);
++	CHECK(hw.tx_power == 0 && sm.view.hs_power == 0);
++	tx1 = hw.tx_calls;
++	req(RREQ_POWER, 1);
++	CHECK(hw.tx_power == 0 && sm.view.hs_power == 0 && hw.tx_calls == tx1);
++	req(RREQ_POWER, -1);
++	CHECK(rekeys == rk);
++	off0 = hw.tx_off_calls;
+ 	r.arg = 121500000;	// refused: the radio stays where it was
+ 	r.arg2 = 121500000;
+ 	radio_sm_request(&sm, &r, now);
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index 67b0bf64..1496af65 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -3181,6 +3181,7 @@ static void step(void)
+ 		ui_notify(&ev);
+ 	}
+ 	view.hotspot = hotspot_on;
++	view.hs_power = view.power;	// as the radio core with the host's RF level at its default (FF)
+ #if CONFIG_RSSI_GRAPH
+ 	view.rssi_sample_hz = view.ch.rx_hz;
+ 	view.rssi_sample_ms = now_ms;

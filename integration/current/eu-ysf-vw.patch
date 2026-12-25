@@ -1,0 +1,310 @@
+diff --git a/Makefile b/Makefile
+index f99d1ec..8d718e3 100644
+--- a/Makefile
++++ b/Makefile
+@@ -114,6 +114,9 @@ CORE_DIRS += core/crypto
+ endif
+ ifeq ($(CONFIG_P25),y)
+ CORE_DIRS += core/p25
++else ifeq ($(CONFIG_IMBE),y)
++# YSF's full rate without P25: the voice queue alone, not the engine
++IMBE_VOICE_SRC := core/p25/p25Voice.c
+ endif
+ ifeq ($(CONFIG_NXDN),y)
+ CORE_DIRS += core/nxdn
+@@ -151,7 +154,7 @@ BOARD_DIRS += $(BOARD_NAND_DIRS)
+ endif
+ APP_DIRS := $(CORE_DIRS) $(PLATFORM_DIRS) $(BOARD_DIRS)
+ # Sorted: the link order steers LTO's code, and $(wildcard)'s order depends on the make (gotchas 13.10)
+-APP_SRC := $(foreach d,$(APP_DIRS),$(sort $(wildcard $(d)/*.c)))
++APP_SRC := $(foreach d,$(APP_DIRS),$(sort $(wildcard $(d)/*.c))) $(IMBE_VOICE_SRC)
+ APP_ASM := $(foreach d,$(APP_DIRS),$(sort $(wildcard $(d)/*.S)))
+ # D-PRS uses the shared APRS position parser and geometry without starting an APRS radio backend.
+ ifeq ($(CONFIG_DSTAR),y)
+diff --git a/config/features.mk b/config/features.mk
+index 884556c..6d6e59a 100644
+--- a/config/features.mk
++++ b/config/features.mk
+@@ -354,7 +354,8 @@ CONFIG_DSTAR_TX_GMSK ?= $(CONFIG_DSTAR)
+ $(foreach f,AIR IMBE MBE,$(if $(filter-out undefined,$(origin CONFIG_$(f))),$(error CONFIG_$(f) is derived from CONFIG_P25, \
+ 	CONFIG_NXDN, CONFIG_YSF and CONFIG_M17 ($(origin CONFIG_$(f))): set those instead)))
+ CONFIG_AIR := $(if $(filter y,$(CONFIG_P25) $(CONFIG_NXDN) $(CONFIG_YSF)),y,n)
+-CONFIG_IMBE := $(CONFIG_P25)
++# IMBE: P25's voice, and YSF's full rate (VW), which needs only the vocoder and its voice queue (core/p25/p25Voice.c)
++CONFIG_IMBE := $(if $(filter y,$(CONFIG_P25) $(CONFIG_YSF)),y,n)
+ CONFIG_MBE := $(if $(filter y,$(CONFIG_IMBE) $(CONFIG_M17)),y,n)
+ # the MMDVM hotspot as an M17 modem for an M17-capable host: the host's coded frames to the air interface and what is
+ # heard back as raw frames, no FEC or Codec 2 in the radio (core/hotspot/hotspotM17.c, docs/spec/hotspot-m17.md).
+diff --git a/core/config.h b/core/config.h
+index 55ed670..4d76ca8 100644
+--- a/core/config.h
++++ b/core/config.h
+@@ -436,7 +436,7 @@
+ #define CONFIG_AIR_RAW			0
+ #endif
+ #ifndef CONFIG_IMBE
+-#define CONFIG_IMBE			CONFIG_P25
++#define CONFIG_IMBE			(CONFIG_P25 || CONFIG_YSF)
+ #endif
+ #ifndef CONFIG_MBE
+ #define CONFIG_MBE			(CONFIG_IMBE || CONFIG_M17)
+diff --git a/core/debuglink/debuglink_audio_probe.c b/core/debuglink/debuglink_audio_probe.c
+index d2cd7ee..ac2bdb6 100644
+--- a/core/debuglink/debuglink_audio_probe.c
++++ b/core/debuglink/debuglink_audio_probe.c
+@@ -17,7 +17,7 @@
+ #include "hal_time.h"
+ #if CONFIG_AUDIO_PROBE
+ #include "dmr/ambe/ambeVoice.h"
+-#if CONFIG_P25 && CONFIG_IMBE
++#if CONFIG_IMBE
+ #include "p25/p25Voice.h"
+ #endif
+ #endif
+@@ -197,7 +197,7 @@ static void probe_block(const int16_t *mic, int16_t *spk, void *ctx)
+ static uint8_t voice_owner(void)
+ {
+ 	uint8_t v = ambeVoiceStreaming() ? PROBE_VOICE_DMR : 0u;
+-#if CONFIG_P25 && CONFIG_IMBE
++#if CONFIG_IMBE
+ 	if (p25VoiceStreaming()) {
+ 		v |= PROBE_VOICE_P25;
+ 	}
+diff --git a/core/p25/p25Voice.c b/core/p25/p25Voice.c
+index 47f75a3..c3c5650 100644
+--- a/core/p25/p25Voice.c
++++ b/core/p25/p25Voice.c
+@@ -4,7 +4,7 @@
+ // P25 voice: engine frames <-> full-rate decoder <-> PCM blocks (p25Voice.h)
+ #include "config.h"
+ #include "radio/digital_rx_trim.h"
+-#if CONFIG_P25 && CONFIG_IMBE	// the whole file
++#if CONFIG_IMBE	// the whole file
+ #include "p25Voice.h"
+ 
+ #include <stddef.h>
+@@ -425,4 +425,4 @@ void p25VoiceResetStats(void)
+ 	memset(&stats, 0, sizeof(stats));
+ }
+ 
+-#endif	// CONFIG_P25 && CONFIG_IMBE
++#endif	// CONFIG_IMBE
+diff --git a/core/radio/mic_gain.c b/core/radio/mic_gain.c
+index d7679f6..2322ec1 100644
+--- a/core/radio/mic_gain.c
++++ b/core/radio/mic_gain.c
+@@ -5,7 +5,7 @@
+ #if CONFIG_DMR
+ #include "dmr/ambe/ambeVoice.h"
+ #endif
+-#if CONFIG_P25 && CONFIG_IMBE
++#if CONFIG_IMBE
+ #include "p25/p25Voice.h"
+ #endif
+ #if CONFIG_M17
+@@ -42,7 +42,7 @@ void radio_set_mic_gain_with_agc(uint8_t step, bool agc)
+ 	// With the board's gain the samples stay as they are: scaling them too would count the step twice
+ 	ambeVoiceSetMicGain(hw ? (uint8_t)MIC_GAIN_UNITY : step);
+ #endif
+-#if CONFIG_P25 && CONFIG_IMBE
++#if CONFIG_IMBE
+ 	p25VoiceSetMicGain(hw ? (uint8_t)MIC_GAIN_UNITY : step);
+ #endif
+ #if CONFIG_M17
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index 6d1bf3e..8ad33cd 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -54,9 +54,9 @@
+ #endif
+ #if CONFIG_P25
+ #include "radio/radio_p25.h"	// P25 conventional (docs/spec/p25.md 7)
+-#if CONFIG_IMBE
+-#include "p25/p25Voice.h"
+ #endif
++#if CONFIG_IMBE
++#include "p25/p25Voice.h"	// P25's voice, and YSF's full rate
+ #endif
+ #if CONFIG_M17
+ #include "m17/m17_voice.h"	// M17 voice (docs/spec/m17.md 6): the beep mixer
+@@ -322,7 +322,7 @@ static inline bool voice_streaming(void)
+ #if CONFIG_DMR
+ 	on = ambeVoiceStreaming();
+ #endif
+-#if CONFIG_P25 && CONFIG_IMBE
++#if CONFIG_IMBE
+ 	on = on || p25VoiceStreaming();
+ #endif
+ #if CONFIG_M17
+diff --git a/core/radio/radio_ysf.c b/core/radio/radio_ysf.c
+index c27872a..7043707 100644
+--- a/core/radio/radio_ysf.c
++++ b/core/radio/radio_ysf.c
+@@ -19,7 +19,7 @@
+ #include "codeplug/codeplug_modes.h"
+ #include "dmr/ambe/ambeVoice.h"
+ #include "dmr/call/dmr_call.h"
+-#if CONFIG_P25 && CONFIG_IMBE
++#if CONFIG_IMBE
+ #include "p25/p25Voice.h"
+ #endif
+ #if CONFIG_P25 && !defined(HAL_VOCODER_LEND_BYTES)
+@@ -293,7 +293,7 @@ static uint8_t path_for_dt(uint8_t dt)
+ {
+ 	if (dt == YSF_DT_VD_MODE1 || dt == YSF_DT_VD_MODE2)
+ 		return YSF_PATH_AMBE;
+-#if CONFIG_P25 && CONFIG_IMBE
++#if CONFIG_IMBE
+ 	if (dt == YSF_DT_VOICE_FR)
+ 		return YSF_PATH_VW;
+ #endif
+@@ -345,7 +345,7 @@ static bool v_tx(uint8_t vch[9], void *ctx)
+ // The encoder runs from the header on, so the first voice frames are ready when the engine asks
+ static void voice_tx(bool on)
+ {
+-#if CONFIG_P25 && CONFIG_IMBE
++#if CONFIG_IMBE
+ 	if (eng->cfg.dt == YSF_DT_VOICE_FR) {
+ 		p25VoiceTxVw(on);
+ 		return;
+@@ -359,7 +359,7 @@ static void voice_tx(bool on)
+ 		s->end(s->ctx);
+ }
+ 
+-#if CONFIG_P25 && CONFIG_IMBE
++#if CONFIG_IMBE
+ // VW and AMBE+2 are exclusive on the DM-32UV: the IMBE voice path borrows the AMBE vocoder's state memory.
+ static p25_voice_mem_t *vw_mem_get(void)
+ {
+@@ -699,14 +699,14 @@ static const ysf_engine_hooks_t voice_hooks = {
+ 	.rx_text = text_message,
+ 	.rx_fr = wx_frame,
+ 	.rx_start = v_start, .rx_voice = v_voice, .rx_end = v_end, .tx_voice = v_tx,
+-#if CONFIG_P25 && CONFIG_IMBE
++#if CONFIG_IMBE
+ 	.rx_vw = vw_voice, .tx_vw = vw_next,
+ #endif
+ };
+ 
+ static void voice_end(bool vw)
+ {
+-#if CONFIG_P25 && CONFIG_IMBE
++#if CONFIG_IMBE
+ 	if (vw) {
+ 		p25VoiceEnd();
+ 		return;
+@@ -719,7 +719,7 @@ static void voice_end(bool vw)
+ 
+ static uint8_t configured_path(void)
+ {
+-#if CONFIG_P25 && CONFIG_IMBE
++#if CONFIG_IMBE
+ 	if (eng->cfg.dt == YSF_DT_VOICE_FR)
+ 		return YSF_PATH_VW;
+ #endif
+@@ -728,7 +728,7 @@ static uint8_t configured_path(void)
+ 
+ static bool voice_start(uint8_t path)
+ {
+-#if CONFIG_P25 && CONFIG_IMBE
++#if CONFIG_IMBE
+ 	if (path == YSF_PATH_VW) {
+ 		p25_voice_mem_t *mem = vw_mem_get();
+ 
+@@ -760,7 +760,7 @@ static void voice_poll(void)
+ 			const dmr_voice_sink_t *s = ambeVoiceSink();
+ 			s->end(s->ctx);
+ 		}
+-#if CONFIG_P25 && CONFIG_IMBE
++#if CONFIG_IMBE
+ 		else if (active == YSF_PATH_VW) {
+ 			p25VoiceHooks()->rx_end(NULL);
+ 		}
+@@ -785,14 +785,14 @@ static void voice_poll(void)
+ 			const dmr_voice_sink_t *s = ambeVoiceSink();
+ 			s->begin(NULL, s->ctx);
+ 		}
+-#if CONFIG_P25 && CONFIG_IMBE
++#if CONFIG_IMBE
+ 		else if (request == YSF_PATH_VW) {
+ 			p25VoiceHooks()->rx_start(NULL, NULL);
+ 		}
+ #endif
+ 		__atomic_store_n(&rx_path, request, __ATOMIC_RELEASE);
+ 	}
+-#if CONFIG_P25 && CONFIG_IMBE
++#if CONFIG_IMBE
+ 	if (__atomic_load_n(&voice_path, __ATOMIC_ACQUIRE) == YSF_PATH_VW)
+ 		p25VoicePoll();
+ #endif
+@@ -829,7 +829,7 @@ bool radio_ysf_begin(const channel_t *ch, uint16_t number)
+ 	uint8_t path = YSF_PATH_AMBE;
+ 
+ 	if (vw) {
+-#if CONFIG_P25 && CONFIG_IMBE
++#if CONFIG_IMBE
+ 		path = YSF_PATH_VW;
+ 		cfg.silence_vw = imbe_silence;
+ #else
+@@ -876,7 +876,7 @@ void radio_ysf_end(void)
+ 		const dmr_voice_sink_t *s = ambeVoiceSink();
+ 		s->end(s->ctx);
+ 	}
+-#if CONFIG_P25 && CONFIG_IMBE
++#if CONFIG_IMBE
+ 	else if (active == YSF_PATH_VW) {
+ 		p25VoiceHooks()->rx_end(NULL);
+ 	}
+@@ -1096,7 +1096,7 @@ static bool ysf_tx_prepare(void)
+ 			ysf_engine_tx_prepare_data(eng, wx.unit);
+ 		if (wx.transmitting && ambe_mode())
+ 			ambeVoiceStop();
+-#if CONFIG_P25 && CONFIG_IMBE
++#if CONFIG_IMBE
+ 		else if (wx.transmitting && eng->cfg.dt == YSF_DT_VOICE_FR)
+ 			p25VoicePause();
+ #endif
+@@ -1115,7 +1115,7 @@ static bool ysf_tx_prepare(void)
+ 		// Close the RX audio stream while the modem still owns the RX PCM path.
+ 		ambeVoiceStop();
+ 	}
+-#if CONFIG_P25 && CONFIG_IMBE
++#if CONFIG_IMBE
+ 	else if (eng->cfg.dt == YSF_DT_VOICE_FR) {
+ 		p25VoicePause();
+ 	}
+@@ -1147,7 +1147,7 @@ static bool ysf_tx_go(void)
+ 		}
+ 		__atomic_store_n(&tx_ambe_ready, true, __ATOMIC_RELEASE);
+ 	}
+-#if CONFIG_P25 && CONFIG_IMBE
++#if CONFIG_IMBE
+ 	else if (eng->cfg.dt == YSF_DT_VOICE_FR) {
+ 		voice_tx(true);
+ 		if (!p25VoiceStreaming()) {
+diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
+index 3e05701..4d54665 100644
+--- a/core/ui/ui_app.c
++++ b/core/ui/ui_app.c
+@@ -2572,7 +2572,7 @@ static void quick_activate(int tile)
+ 	case QT_YSF_DT: {
+ 		uint8_t dt = view->ysf.tx_dt;
+ 		uint8_t next = dt == YSF_DT_VD_MODE1 ? YSF_DT_VD_MODE2 :
+-			dt == YSF_DT_VD_MODE2 && CONFIG_P25 && CONFIG_IMBE ? YSF_DT_VOICE_FR : YSF_DT_VD_MODE1;
++			dt == YSF_DT_VD_MODE2 && CONFIG_IMBE ? YSF_DT_VOICE_FR : YSF_DT_VD_MODE1;
+ 		if (!ui_svc_ysf_dt(next))
+ 			quick_unavailable(kind);
+ 		break;
+diff --git a/core/ui/ui_svc_radio.c b/core/ui/ui_svc_radio.c
+index 5daa52f..5fe94bf 100644
+--- a/core/ui/ui_svc_radio.c
++++ b/core/ui/ui_svc_radio.c
+@@ -350,7 +350,7 @@ bool ui_svc_ysf_dt(uint8_t dt)
+ 	radio_get_view(&ui_svc_view);
+ 	if (!ui_svc_view.vfo || ui_svc_view.hotspot || ui_svc_view.ch.mode != RADIO_MODE_YSF ||
+ 	    (dt != YSF_DT_VD_MODE1 && dt != YSF_DT_VD_MODE2 &&
+-	     !(CONFIG_P25 && CONFIG_IMBE && dt == YSF_DT_VOICE_FR)))
++	     !(CONFIG_IMBE && dt == YSF_DT_VOICE_FR)))
+ 		return false;
+ 	radio_ysf_settings_t s = { .dt = dt };
+ 	radio_req_ysf_quick(&s, RADIO_YSF_QUICK_DT);

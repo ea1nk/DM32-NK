@@ -1,0 +1,24 @@
+diff --git a/boards/dm32/board.c b/boards/dm32/board.c
+index a77798f7..6b44d4cd 100644
+--- a/boards/dm32/board.c
++++ b/boards/dm32/board.c
+@@ -44,8 +44,9 @@ static const band_t bands[] = {
+ #if CONFIG_AM_RX
+ 	{ 108000000, 136000000, false },	// the air band, AM receive only (docs/spec/airband-and-broadcast.md 3)
+ #endif
+-	// Conducted bench tests only. The PA has no factory rating for this range.
+-	[BENCH_TX_BAND] = { 220000000, 230000000, true },
++	// Receive only: transmitting here (once a conducted bench band) is outside the factory rating, and in Europe
++	// 223-230 MHz is DAB, no amateur band
++	[BENCH_TX_BAND] = { 220000000, 230000000, false },
+ 	{ 240000000, 270000000, false },	// UHF satellite memories are available with RX past bands off
+ #if CONFIG_RX_EXT
+ 	// Receive only past the rated bands, while the user turns it on: the FD6818 band table (hardware-dm32.md 8.3). Keep these last
+@@ -106,7 +107,6 @@ const board_t board = {
+ 		(CONFIG_AM_RX ? CAP_AM_RX : 0) | (CONFIG_BCAST_FM ? CAP_BCAST_FM : 0) | CAP_DTMF_SIDE_ON_AIR,
+ 	.bands = bands,
+ 	.band_count = sizeof(bands) / sizeof(bands[0]),
+-	.manual_fm_tx_band = &bands[BENCH_TX_BAND],
+ #if CONFIG_FM
+ 	.nfm_rx_band = &bands[LOW_NFM_BAND],
+ #endif

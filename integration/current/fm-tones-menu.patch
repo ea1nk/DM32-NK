@@ -1,0 +1,284 @@
+diff --git a/core/radio/tones.c b/core/radio/tones.c
+index 16903a74..8b085d80 100644
+--- a/core/radio/tones.c
++++ b/core/radio/tones.c
+@@ -90,6 +90,12 @@ bool tones_standard(const subtone_t *t)
+ 	return exact;
+ }
+ 
++uint16_t tones_index(const subtone_t *t)
++{
++	bool exact;
++	return floor_index(t, &exact);
++}
++
+ subtone_t tones_step(const subtone_t *t, int dir)
+ {
+ 	bool exact;
+diff --git a/core/radio/tones.h b/core/radio/tones.h
+index c30292ff..56324246 100644
+--- a/core/radio/tones.h
++++ b/core/radio/tones.h
+@@ -31,6 +31,8 @@ subtone_t tones_picker(uint16_t index);
+ // The next picker entry from t in dir (+1 / -1), wrapping. A tone not on the lists (a non-standard CTCSS value from
+ // the codeplug) steps to the nearest standard entry in that direction
+ subtone_t tones_step(const subtone_t *t, int dir);
++// t's picker entry (a tone not on the lists: the standard entry below it)
++uint16_t tones_index(const subtone_t *t);
+ 
+ #else	// built without CTCSS / DCS: only "no tone" exists
+ 
+@@ -38,6 +40,7 @@ static inline bool tones_valid(const subtone_t *t) { return t->type == TONE_NONE
+ static inline bool tones_standard(const subtone_t *t) { return t->type == TONE_NONE; }
+ static inline subtone_t tones_picker(uint16_t index) { (void)index; return (subtone_t){ TONE_NONE, 0 }; }
+ static inline subtone_t tones_step(const subtone_t *t, int dir) { (void)t; (void)dir; return (subtone_t){ TONE_NONE, 0 }; }
++static inline uint16_t tones_index(const subtone_t *t) { (void)t; return 0; }
+ 
+ #endif
+ 
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index 687abf82..4945c360 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -5998,6 +5998,16 @@ msgctxt "SET_LABEL_DEFAULT_SQUELCH"
+ msgid "Default squelch"
+ msgstr "Squelch predet."
+ 
++#: core/ui/ui_menus.c
++msgctxt "FM_SET_TONE_RX"
++msgid "RX tone"
++msgstr "Tono RX"
++
++#: core/ui/ui_menus.c
++msgctxt "FM_SET_TONE_TX"
++msgid "TX tone"
++msgstr "Tono TX"
++
+ #: core/ui/ui_menus.c
+ msgctxt "MODES_ROW_MY_ID"
+ msgid "My ID"
+@@ -6313,6 +6323,11 @@ msgctxt "SET_WHY_KEY_NO_MODE"
+ msgid "No key in this mode"
+ msgstr "Sin clave en este modo"
+ 
++#: core/ui/ui_menus.c
++msgctxt "FM_WHY_FM_ONLY"
++msgid "On an FM channel only"
++msgstr "Solo en un canal FM"
++
+ #: core/ui/ui_menus.c
+ msgctxt "WHY_PERMIT_TONE_NOT_IN_BUILD"
+ msgid "Talk permit tone: not in this build"
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index 0c3d7382..ff1f95ae 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -5998,6 +5998,16 @@ msgctxt "SET_LABEL_DEFAULT_SQUELCH"
+ msgid "Default squelch"
+ msgstr "Squelch par défaut"
+ 
++#: core/ui/ui_menus.c
++msgctxt "FM_SET_TONE_RX"
++msgid "RX tone"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "FM_SET_TONE_TX"
++msgid "TX tone"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "MODES_ROW_MY_ID"
+ msgid "My ID"
+@@ -6313,6 +6323,11 @@ msgctxt "SET_WHY_KEY_NO_MODE"
+ msgid "No key in this mode"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "FM_WHY_FM_ONLY"
++msgid "On an FM channel only"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "WHY_PERMIT_TONE_NOT_IN_BUILD"
+ msgid "Talk permit tone: not in this build"
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index 058566a2..11a72ef4 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -5998,6 +5998,16 @@ msgctxt "SET_LABEL_DEFAULT_SQUELCH"
+ msgid "Default squelch"
+ msgstr "Squelch predef."
+ 
++#: core/ui/ui_menus.c
++msgctxt "FM_SET_TONE_RX"
++msgid "RX tone"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "FM_SET_TONE_TX"
++msgid "TX tone"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "MODES_ROW_MY_ID"
+ msgid "My ID"
+@@ -6313,6 +6323,11 @@ msgctxt "SET_WHY_KEY_NO_MODE"
+ msgid "No key in this mode"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "FM_WHY_FM_ONLY"
++msgid "On an FM channel only"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "WHY_PERMIT_TONE_NOT_IN_BUILD"
+ msgid "Talk permit tone: not in this build"
+diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
+index dd1d639a..ec43f626 100644
+--- a/core/ui/lang/zh.po
++++ b/core/ui/lang/zh.po
+@@ -6000,6 +6000,16 @@ msgctxt "SET_LABEL_DEFAULT_SQUELCH"
+ msgid "Default squelch"
+ msgstr "默认静噪"
+ 
++#: core/ui/ui_menus.c
++msgctxt "FM_SET_TONE_RX"
++msgid "RX tone"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "FM_SET_TONE_TX"
++msgid "TX tone"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "MODES_ROW_MY_ID"
+ msgid "My ID"
+@@ -6315,6 +6325,11 @@ msgctxt "SET_WHY_KEY_NO_MODE"
+ msgid "No key in this mode"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "FM_WHY_FM_ONLY"
++msgid "On an FM channel only"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "WHY_PERMIT_TONE_NOT_IN_BUILD"
+ msgid "Talk permit tone: not in this build"
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index cbfd9501..122741c0 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -11245,6 +11245,11 @@ static const set_item_t s_mode_fm[] = {
+ 	TOGGLE(TRN(FM_SET_ROGER, "Roger beep"), "FM transmit end tone", UI_SET_ROGER_BEEP),
+ #endif
+ 	NUMBER(TRN(SET_LABEL_DEFAULT_SQUELCH, "Default squelch"), "FM", UI_SET_SQUELCH, 0, 9, 1, NULL),
++	// The channel's or VFO's tones for now (as Quick > Tone): another channel takes its own again
++	NUMBER(TRN(FM_SET_TONE_RX, "RX tone"), "FM CTCSS DCS squelch tone decode", UI_SET_FM_TONE_RX, 0,
++	       TONES_PICKER_COUNT - 1, 1, NULL),
++	NUMBER(TRN(FM_SET_TONE_TX, "TX tone"), "FM CTCSS DCS subtone encode repeater access", UI_SET_FM_TONE_TX, 0,
++	       TONES_PICKER_COUNT - 1, 1, NULL),
+ };
+ static const set_item_t s_mode_dmr[] = {
+ 	ACTION(TRN(MODES_ROW_MY_ID, "My ID"), "DMR radio ID identity", SA_ID_DMR),
+@@ -11692,10 +11697,28 @@ static const char *home_key_default(uint8_t id, int32_t v)
+ }
+ #endif
+ 
++static bool fm_tone_row(uint8_t id) { return id == UI_SET_FM_TONE_RX || id == UI_SET_FM_TONE_TX; }
++
++// A row's value: the FM tones are the channel's in use, read from the view
++static int32_t set_current(const set_item_t *s)
++{
++	if (s->type == ST_NUMBER && fm_tone_row(s->id))
++		return tones_index(s->id == UI_SET_FM_TONE_RX ? &ui_view()->ch.rx_tone : &ui_view()->ch.tx_tone);
++	return ui_svc_setting_get(s->id);
++}
++
+ static void set_value_text(const set_item_t *s, int32_t v, char *out, size_t len)
+ {
+ 	sbuf_t b;
+ 	sb_init(&b, out, len);
++	if (s->type == ST_NUMBER && fm_tone_row(s->id)) {
++		subtone_t t = tones_picker((uint16_t)v);
++		if (t.type == TONE_NONE)
++			sb_str(&b, TR(VALUE_OFF, "Off"));
++		else
++			sb_tone(&b, &t);
++		return;
++	}
+ 	switch (s->type) {
+ 	case ST_TOGGLE:
+ 		sb_str(&b, v ? TR(VALUE_ON, "On") : TR(VALUE_OFF, "Off"));
+@@ -11890,6 +11913,10 @@ static const char *set_why_not(const set_item_t *s)
+ 	if (s->type == ST_ACTION)
+ 		return NULL;
+ 	switch (s->id) {
++	case UI_SET_FM_TONE_RX:
++	case UI_SET_FM_TONE_TX:
++		return !CONFIG_SUBTONE ? TR(WHY_TONES_NOT_IN_BUILD, "Tones: not in this build") :
++			ui_view()->ch.mode != RADIO_MODE_FM ? TR(FM_WHY_FM_ONLY, "On an FM channel only") : NULL;
+ 	case UI_SET_VOICE_PROMPTS:
+ 		return TR(WHY_VOICE_PROMPTS_NOT_IN_BUILD, "Voice prompts: not in this build");
+ 	case UI_SET_TALK_PERMIT:
+@@ -12049,7 +12076,7 @@ static void group_item(uint16_t i, ui_item_t *it)
+ 	str_copy(it->label, sizeof it->label, set_name(s, false));
+ 	bool edit = set_editing && i == ui_frame()->focus;
+ 	if (s->type != ST_ACTION)
+-		set_value_text(s, edit ? set_value : ui_svc_setting_get(s->id), it->value, sizeof it->value);
++		set_value_text(s, edit ? set_value : set_current(s), it->value, sizeof it->value);
+ 	else if (s->id == SA_LANGUAGE)
+ 		str_copy(it->value, sizeof it->value, lang_name(lang_current()));
+ #if CONFIG_M17 && M17_TEXT_ROW
+@@ -12091,6 +12118,10 @@ static void group_item(uint16_t i, ui_item_t *it)
+ 
+ static void set_store(const set_item_t *s, int32_t v)
+ {
++	if (s->type == ST_NUMBER && fm_tone_row(s->id)) {
++		radio_req_tone(s->id == UI_SET_FM_TONE_RX ? RADIO_TONE_RX : RADIO_TONE_TX, tones_picker((uint16_t)v));
++		return;
++	}
+ 	if (ui_svc_setting_set(s->id, v)) {
+ 		ui_apply_setting(s->id, v);	// the ones the UI acts on itself
+ 		ui_svc_apply(s->id, v);		// and the ones other packages do
+@@ -12116,7 +12147,7 @@ static void group_select(uint16_t i, bool hold)
+ 		return;
+ 	}
+ #endif
+-	int32_t v = ui_svc_setting_get(s->id);
++	int32_t v = set_current(s);
+ 	switch (s->type) {
+ 	case ST_TOGGLE:
+ 		set_store(s, !v);
+diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
+index c231b7fe..cd0de864 100644
+--- a/core/ui/ui_svc.h
++++ b/core/ui/ui_svc.h
+@@ -568,6 +568,8 @@ typedef enum {
+ 	UI_SET_NXDN_ANSWER,	// NXDN: answer a radio check or a confirmed status to us, 0 / 1 (CONFIG_NXDN_STATUS)
+ 	UI_SET_NXDN_MY_STATUS,	// NXDN: our status value, 0-255
+ 	UI_SET_NXDN_UNIT,	// NXDN: the unit a radio check and our status go to, 1-65519
++	UI_SET_FM_TONE_RX,	// FM: the channel's or VFO's receive tone for now, a picker entry (tones_picker); the UI's own
++	UI_SET_FM_TONE_TX,	// ... its transmit tone
+ 	UI_SET_COUNT
+ } ui_setting_t;
+ 
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index f9c3a6a2..bb3c2ea2 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -1564,6 +1564,11 @@ static const flow_t flows[] = {
+ 	// Messages: a new NXDN message on an NXDN channel, to the unit Modes > NXDN checks
+ 	{ "X NXDN new message row", "dlmode:nxdn", "ok 2", "shows=New_NXDN_message", 2, false },
+ 	{ "X NXDN new message composes to the unit", "dlmode:nxdn ok 2 up", "ok", "screen=compose", 1, false },
++	// Modes > FM: the channel's tones for now, below the squelch; up from Off is the first CTCSS tone
++	{ "F FM RX tone row", MODES_FM " " FM_SQUELCH_STEP "down", "", "focus=RX_tone shows=Off", 0, false },
++	{ "F FM RX tone set", "dlmode:fm " MODES_FM " " FM_SQUELCH_STEP "down", "ok up ok", "focus=RX_tone shows=67.0", 3, false },
++	{ "F FM tones on FM only", MODES_FM " " FM_SQUELCH_STEP "down", "dlmode:dmr ok", "toast=On_an_FM_channel_only", 2, false },
++	{ "F FM TX tone row", MODES_FM " " FM_SQUELCH_STEP "down down", "", "focus=TX_tone shows=Off", 0, false },
+ 	// The other ways to write: on a DMR channel a contact (Contacts, then Message)
+ 	{ "M new DMR message row", "dlmode:dmr", "ok 2", "shows=New_DMR_message", 2, false },
+ 	{ "M new DMR message opens Contacts", "dlmode:dmr ok 2 up", "ok", "screen=contacts", 1, false },

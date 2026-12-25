@@ -1,0 +1,34 @@
+diff --git a/core/tetra/tetra_scan.c b/core/tetra/tetra_scan.c
+index 3469d64..f70b3b5 100644
+--- a/core/tetra/tetra_scan.c
++++ b/core/tetra/tetra_scan.c
+@@ -1,5 +1,6 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ // Copyright (c) 2026 M17Forge contributors
++// Copyright (c) 2026 EA1NK (the 380-385 and 380-390 MHz bands)
+ // Searches and scans with the TETRA receiver (tetra_scan.h)
+ #include <string.h>
+ #include "tetra_scan.h"
+@@ -19,6 +20,9 @@
+ const tetra_band_t tetra_bands[TETRA_BANDS] = {
+ 	{ 390000000u, 395000000u }, { 395000000u, 400000000u }, { 390000000u, 400000000u },
+ 	{ 410000000u, 420000000u }, { 420000000u, 430000000u }, { 460000000u, 470000000u },
++	// Appended, so a saved band keeps its number: the emergency services' uplink (direct mode and terminals there), and
++	// the lower 10 MHz. 380-400 at once doesn't fit TETRA_SCAN_CHANS
++	{ 380000000u, 385000000u }, { 380000000u, 390000000u },
+ };
+ 
+ static void tuned(tetra_scan_t *s, uint32_t hz, uint32_t now)
+diff --git a/core/tetra/tetra_scan.h b/core/tetra/tetra_scan.h
+index df92b6c..18f66bf 100644
+--- a/core/tetra/tetra_scan.h
++++ b/core/tetra/tetra_scan.h
+@@ -61,7 +61,7 @@ typedef struct {
+ 
+ // The bands TETRA uses, for a choice: the downlinks, as portapack-tetra's
+ typedef struct { uint32_t lo_hz, hi_hz; } tetra_band_t;
+-#define TETRA_BANDS		6
++#define TETRA_BANDS		8
+ extern const tetra_band_t tetra_bands[TETRA_BANDS];
+ 
+ // The band searched: false (and no band) when it has more than TETRA_SCAN_CHANS channels

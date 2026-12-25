@@ -1,0 +1,70 @@
+SPDX-License-Identifier: AGPL-3.0-only
+Copyright (c) 2026 EA1NK
+
+A dPMR channel saved on the radio is read again once its tag is written, not left as receive only.
+
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index eb561036..d693f0b1 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -13952,6 +13952,14 @@ void radio_sm_tick(radio_sm_t *sm, uint32_t now_ms)
+ #endif
+ 	sm->led_now = now_ms;
+ 	if (codeplug_kv_serial() != kv_seen) {
++#if CONFIG_NXDN
++		// A dPMR channel's transmit flag and parameter block are keys, saved after its record: read the channel
++		// again, or a save leaves the radio with what was there between the two
++		codeplug_tag_t tag;
++		if (!sm->view.vfo && (sm->view.ch.kind == CODEPLUG_KIND_DPMR ||
++				      (codeplug_tag_read(sm->view.channel_number, &tag) && tag.kind == CODEPLUG_KIND_DPMR)))
++			sm->reload_pending = true;
++#endif
+ 		kv_load(sm, now_ms);	// a key written (menu, debug link): its value only, without a codeplug reload
+ 	}
+ #if CONFIG_FM_TX_TONES
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index 4e459f87..fcf61b4b 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -895,6 +895,8 @@ static bool kv_set(uint16_t key, const uint8_t *v, uint16_t len)
+ 		kv_ars = v[0] | (uint32_t)v[1] << 8 | (uint32_t)v[2] << 16 | (uint32_t)v[3] << 24;
+ 	} else if (key >= 0x100u || key == CODEPLUG_KEY_DSTAR_SUFFIX) {
+ 		kv_t3_set(key, v, (uint8_t)len);	// record keys, including the conventional digital channel tags
++		if (key >= CODEPLUG_KEY_CH_TAG && key < 0x0800u)
++			kv_serial++;	// as codeplug_kv_write: a tag written is a change
+ 		return true;
+ 	} else {
+ 		return false;
+@@ -10633,6 +10635,32 @@ static void test_dpmr_ptt(void)
+ 		}
+ 		(void)codeplug_tag_remove(3);
+ 	}
++
++	// A save writes the record, then the tag: a radio core that read the channel between the two reads it again
++	setup_codeplug_nxdn();
++	add(3, "dPMR", 446103125, RADIO_MODE_DMR, true, 2);
++	mine.dst = dpmr_isf_address(5);
++	uint16_t len = dpmr_conv_encode(&mine, blk);
++	tag.flags = 0;
++	CHECK(codeplug_tag_write(3, chans[3].name, &tag, blk, len));
++	start();
++	req(RREQ_ZONE_POS, 2);
++	run(200);
++	CHECK(sm.view.ch.kind == CODEPLUG_KIND_DPMR && sm.view.ch.rx_only);
++	tag.flags = CODEPLUG_TAG_TX;
++	CHECK(codeplug_tag_write(3, chans[3].name, &tag, blk, len));
++	run(200);
++	CHECK(!sm.view.ch.rx_only);
++	// A new channel: read before its tag was there at all
++	(void)codeplug_tag_remove(3);
++	req(RREQ_ZONE_POS, 0);
++	req(RREQ_ZONE_POS, 2);
++	run(200);
++	CHECK(sm.view.ch.kind == CODEPLUG_KIND_NONE);
++	CHECK(codeplug_tag_write(3, chans[3].name, &tag, blk, len));
++	run(200);
++	CHECK(sm.view.ch.kind == CODEPLUG_KIND_DPMR && !sm.view.ch.rx_only);
++	(void)codeplug_tag_remove(3);
+ }
+ #endif
+ 

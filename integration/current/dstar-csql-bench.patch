@@ -1,0 +1,25 @@
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index dbd0833..b658f6b 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -15312,12 +15312,20 @@ static void test_dstar_memory(void)
+ 				uint8_t pocket = sm.view.dstar.pocket_seq;
+ 				air_session_tx_clear(&far.session);
+ 				far.tx_data.csql = calls[i].csql;
++				// The CSQL calls as bench signals for the radio's squelch (tools/fork/air_hackrf.py dstar)
++				static const char *const bench[] = { "dstar_csql_none", "dstar_csql12", "dstar_csql23" };
++				if (i < sizeof bench / sizeof bench[0]) {
++					interop_side = 1;
++					capture_start(bench[i]);
++				}
+ 				CHECK(dstar_engine_prime(&far, &h) && air_session_tx_go(&far.session));
+ 				run(900);
+ 				CHECK(sm.view.dstar.rx && sm.view.dstar.sq_closed == !calls[i].opens &&
+ 				      sm.view.dstar.played == calls[i].opens);
+ 				dstar_engine_stop(&far);
+ 				run(500);
++				capture_end();
++				interop_side = 0;
+ 				// pocket beep: a call that opened DSQL or CSQL, not every call with the squelch off
+ 				CHECK(sm.view.dstar.pocket_seq == (uint8_t)(pocket + (calls[i].opens && calls[i].dsq ? 1 : 0)));
+ 			}

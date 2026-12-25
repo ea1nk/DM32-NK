@@ -1,0 +1,78 @@
+diff --git a/core/ysf/ysf_engine.c b/core/ysf/ysf_engine.c
+index f1a8b1a..b64b457 100644
+--- a/core/ysf/ysf_engine.c
++++ b/core/ysf/ysf_engine.c
+@@ -27,15 +27,15 @@ uint32_t ysf_engine_fit(const hal_air_t *air, bool narrow)
+ static void view_begin(ysf_engine_t *e) { e->seq++; }
+ static void view_end(ysf_engine_t *e) { e->seq++; }
+ 
+-// The DG-ID squelch, first cut (docs/spec/ysf.md): every call, or only the
+-// ones to our code, to none, or to Break Out. Confirm against a real Yaesu
+-// radio: whether a station that sets a DG-ID hears a transmission with
+-// SC 0, and whether Break Out really opens every squelch.
++// The DG-ID squelch (docs/spec/ysf.md 6): every call, or only the ones to our
++// code or to Break Out. A transmission with SC 0 is not taken on another code:
++// a Yaesu FT1D on RX DG-ID 10 shows it and plays nothing (EA1NK, 2026-12-24).
++// Break Out (127) is still to confirm against a real radio.
+ static bool wanted(const ysf_engine_t *e, const ysf_fich *f)
+ {
+ 	if (!e->cfg.rx_dgid)
+ 		return true;
+-	return f->sc == e->cfg.rx_dgid || f->sc == 0 || f->sc == 127;
++	return f->sc == e->cfg.rx_dgid || f->sc == 127;
+ }
+ 
+ // A callsign from the air: 10 characters, space-padded. n bytes are taken
+diff --git a/docs/spec/ysf.md b/docs/spec/ysf.md
+index 9891348..8d5d940 100644
+--- a/docs/spec/ysf.md
++++ b/docs/spec/ysf.md
+@@ -201,9 +201,11 @@ takeover can leave it stale or dead and every over goes out silent.
+ 
+ ## 6. DG-ID squelch
+ 
+-First cut, to confirm against a real Yaesu radio: a call is taken when the
+-receiver's DG-ID is 0 (any), or the frame's SC equals it, or SC is 0, or SC
+-is 127 (Break Out). A DG-ID the squelch does not take drops the frame before
++A call is taken when the receiver's DG-ID is 0 (any), or the frame's SC
++equals it, or SC is 127 (Break Out). A call with SC 0 is not taken by a
++receiver on another code. Checked with a Yaesu FT1D on 2026-12-24: RX 10 plays
++SC 10, and shows but doesn't play SC 0 and SC 20; the DM-32 on RX 10 does the
++same. Break Out is still to confirm against a real radio. A DG-ID the squelch does not take drops the frame before
+ any call starts; a DG-ID change mid-call ends the old call.
+ 
+ ## 7. Not written
+diff --git a/tests/host/ysfEngineTest.c b/tests/host/ysfEngineTest.c
+index e0d7c01..36b9f8f 100644
+--- a/tests/host/ysfEngineTest.c
++++ b/tests/host/ysfEngineTest.c
+@@ -737,6 +737,29 @@ static void testSquelch(void)
+ 	ysf_engine_end(&r[0].e);
+ 	CHECK(!ysf_engine_tx_prepare(&r[0].e), "closed: no transmit");
+ 	ysf_engine_end(&r[1].e);
++
++	// DG-ID 00 sent to a receiver on another DG-ID isn't taken either: an FT1D on RX 10 shows such a call and plays
++	// nothing (EA1NK, 2026-12-24)
++	cfg = base_cfg(YSF_DT_VD_MODE1, false);
++	cfg.tx_dgid = 0;
++	begin(0, &cfg, &hooks);
++	cfg.rx_dgid = 8;
++	begin(1, &cfg, &hooks);
++	CHECK(ysf_engine_tx_prepare(&r[0].e), "prime DG-ID 00");
++	prov[0].keyed = true;
++	CHECK(ysf_engine_tx_go(&r[0].e), "go DG-ID 00");
++	for (uint8_t k = 0; k < 20; k++) {
++		encode(&r[0], (uint8_t)(1 + (k & 1)));
++		steps(1);
++	}
++	ysf_engine_view(&r[1].e, &v);
++	CHECK(!v.rx_active && v.rx_rejects > 0 && r[1].starts == 0 && r[1].nvoice == 0,
++	      "DG-ID 00 to DG-ID 8: active %d starts %u heard %u", v.rx_active, r[1].starts, r[1].nvoice);
++	ysf_engine_tx_abort(&r[0].e);
++	prov[0].keyed = false;
++	ysf_engine_tx_clear(&r[0].e);
++	ysf_engine_end(&r[0].e);
++	ysf_engine_end(&r[1].e);
+ }
+ 
+ static void send_frame(const uint8_t frame[YSF_FRAME_BYTES])

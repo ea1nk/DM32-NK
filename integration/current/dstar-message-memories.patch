@@ -1,0 +1,499 @@
+diff --git a/core/codeplug/codeplug_kv.h b/core/codeplug/codeplug_kv.h
+index 4605a415..af88fb04 100644
+--- a/core/codeplug/codeplug_kv.h
++++ b/core/codeplug/codeplug_kv.h
+@@ -42,6 +42,7 @@
+ #define CODEPLUG_KEY_TRAFFIC	0x1900u		// traffic keys, each a system's (0x1900-0x1CFF)
+ #define CODEPLUG_KEY_SCAN_ZONES 0x000Au	// multi-zone scan mode and bitmap of physical zone slots
+ #define CODEPLUG_KEY_DSTAR_SUFFIX 0x000Bu	// up to four printable MYCALL suffix bytes
++#define CODEPLUG_KEY_DSTAR_MSGS 0x000Cu	// D-STAR TX message memories: version 1, the active one, 5 x 20 bytes (ui_svc.h)
+ #define CODEPLUG_KEY_ZONE_PRIORITY 0x1E00u	// little-endian channel number, keyed by physical zone slot
+ #define CODEPLUG_KEY_ZONE_TAG	0x1D00u		// reserved: per-zone mode records, 0x1D00 + zone (0x1D00-0x1DFF)
+ 
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index a4af2be1..6d44134a 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -5648,6 +5648,21 @@ msgctxt "SET_LABEL_KNOB_WHEN_LOCKED"
+ msgid "Knob when locked"
+ msgstr "Perilla si bloqueado"
+ 
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_MSG_EMPTY"
++msgid "(empty)"
++msgstr "(vacío)"
++
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_TX_MESSAGE"
++msgid "TX message"
++msgstr "Mensaje TX"
++
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_MSGS_HINT"
++msgid "OK use  Hold edit"
++msgstr "OK usar  Mant. editar"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_POSITION_FORMAT"
+ msgid "Position format"
+@@ -5883,11 +5898,6 @@ msgctxt "DSTAR_SET_TX_TONE"
+ msgid "TX tone"
+ msgstr "Tono TX"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "DSTAR_SET_TX_MESSAGE"
+-msgid "TX message"
+-msgstr "Mensaje TX"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_DPRS_PTT"
+ msgid "D-PRS on PTT"
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index 3f359a16..7cedc225 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -5648,6 +5648,21 @@ msgctxt "SET_LABEL_KNOB_WHEN_LOCKED"
+ msgid "Knob when locked"
+ msgstr "Bouton si verrouillé"
+ 
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_MSG_EMPTY"
++msgid "(empty)"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_TX_MESSAGE"
++msgid "TX message"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_MSGS_HINT"
++msgid "OK use  Hold edit"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_POSITION_FORMAT"
+ msgid "Position format"
+@@ -5883,11 +5898,6 @@ msgctxt "DSTAR_SET_TX_TONE"
+ msgid "TX tone"
+ msgstr ""
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "DSTAR_SET_TX_MESSAGE"
+-msgid "TX message"
+-msgstr ""
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_DPRS_PTT"
+ msgid "D-PRS on PTT"
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index 1b248de9..5a85a0a9 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -5648,6 +5648,21 @@ msgctxt "SET_LABEL_KNOB_WHEN_LOCKED"
+ msgid "Knob when locked"
+ msgstr "Manopola da bloccata"
+ 
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_MSG_EMPTY"
++msgid "(empty)"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_TX_MESSAGE"
++msgid "TX message"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_MSGS_HINT"
++msgid "OK use  Hold edit"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_POSITION_FORMAT"
+ msgid "Position format"
+@@ -5883,11 +5898,6 @@ msgctxt "DSTAR_SET_TX_TONE"
+ msgid "TX tone"
+ msgstr ""
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "DSTAR_SET_TX_MESSAGE"
+-msgid "TX message"
+-msgstr ""
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_DPRS_PTT"
+ msgid "D-PRS on PTT"
+diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
+index 31e1e225..4e67a066 100644
+--- a/core/ui/lang/zh.po
++++ b/core/ui/lang/zh.po
+@@ -5650,6 +5650,21 @@ msgctxt "SET_LABEL_KNOB_WHEN_LOCKED"
+ msgid "Knob when locked"
+ msgstr "锁定时旋钮"
+ 
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_MSG_EMPTY"
++msgid "(empty)"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_TX_MESSAGE"
++msgid "TX message"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_MSGS_HINT"
++msgid "OK use  Hold edit"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_POSITION_FORMAT"
+ msgid "Position format"
+@@ -5885,11 +5900,6 @@ msgctxt "DSTAR_SET_TX_TONE"
+ msgid "TX tone"
+ msgstr ""
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "DSTAR_SET_TX_MESSAGE"
+-msgid "TX message"
+-msgstr ""
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_DPRS_PTT"
+ msgid "D-PRS on PTT"
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index 3e61a09b..6f40c891 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -10905,11 +10905,72 @@ static const set_item_t s_lock[] = {
+ #if CONFIG_DSTAR && CONFIG_CHANNEL_EDIT
+ static char dstar_message[DSTAR_MESSAGE_CHARS + 1];
+ 
+-static void keep_dstar_message(void)
++// Settings > Modes > D-STAR > TX message: the five message memories (the ID-92's) and Off; OK sends the one picked
++// with every transmission, hold OK (or OK on an empty one) edits it (EA1NK, 2026-12-24)
++static ui_dstar_msgs_t dstar_msgs;
++static uint8_t dstar_msg_edit;
++
++static void dstar_msgs_save(void)
+ {
+-	if (!ui_svc_dstar_message(dstar_message, true))
++	if (!ui_svc_dstar_msgs(&dstar_msgs, true))
+ 		ui_toast(TR(TOAST_SAVE_FAILED, "Couldn't save: try again"));
+ }
++
++static void keep_dstar_msg(void)
++{
++	str_copy(dstar_msgs.text[dstar_msg_edit], sizeof dstar_msgs.text[0], dstar_message);
++	if (dstar_message[0])
++		dstar_msgs.active = dstar_msg_edit;	// what was just written is what goes out
++	else if (dstar_msgs.active == dstar_msg_edit)
++		dstar_msgs.active = DSTAR_MSG_NONE;
++	dstar_msgs_save();
++}
++
++static uint16_t dstar_msgs_count(void) { return 1u + DSTAR_MSG_MEMS; }
++
++static void dstar_msgs_enter(void) { ui_svc_dstar_msgs(&dstar_msgs, false); }
++
++static void dstar_msgs_item(uint16_t row, ui_item_t *it)
++{
++	bool on = row == 0 ? dstar_msgs.active == DSTAR_MSG_NONE : dstar_msgs.active == row - 1u;
++	if (row == 0) {
++		str_copy(it->label, sizeof it->label, TR(VALUE_OFF, "Off"));
++	} else {
++		const char *t = dstar_msgs.text[row - 1u];
++		str_copy(it->label, sizeof it->label, t[0] ? t : TR(DSTAR_MSG_EMPTY, "(empty)"));
++		it->num = (char)('0' + row);
++		if (!t[0])
++			it->flags |= UI_ITEM_DIM;
++	}
++	str_copy(it->value, sizeof it->value, on ? TR(VALUE_ON, "On") : "");
++}
++
++static void dstar_msgs_select(uint16_t row, bool hold)
++{
++	if (row > DSTAR_MSG_MEMS)
++		return;
++	if (row == 0) {
++		dstar_msgs.active = DSTAR_MSG_NONE;
++		dstar_msgs_save();
++		return;
++	}
++	uint8_t i = (uint8_t)(row - 1u);
++	if (hold || !dstar_msgs.text[i][0]) {
++		dstar_msg_edit = i;
++		str_copy(dstar_message, sizeof dstar_message, dstar_msgs.text[i]);
++		ui_menu_text_open(dstar_message, DSTAR_MESSAGE_CHARS, keep_dstar_msg);
++		text_prefix = TEXT_MESSAGE;
++		return;
++	}
++	dstar_msgs.active = i;
++	dstar_msgs_save();
++}
++
++const ui_scr_def_t ui_dstar_msgs_screen = {
++	.name = "dstar-msgs", .flags = SF_LIST | SF_FIELD, .prefix = TRN(DSTAR_SET_TX_MESSAGE, "TX message"),
++	.hint = TRN(DSTAR_MSGS_HINT, "OK use  Hold edit"), .count = dstar_msgs_count, .item = dstar_msgs_item,
++	.select = dstar_msgs_select, .enter = dstar_msgs_enter,
++};
+ #endif
+ 
+ static const set_item_t s_location[] = {
+@@ -11910,9 +11971,7 @@ static void group_select(uint16_t i, bool hold)
+ 		case SA_MY_RADIO: ui_push(SCR_DMR_ID, 0); break;
+ #if CONFIG_DSTAR && CONFIG_CHANNEL_EDIT
+ 		case SA_DSTAR_MESSAGE:
+-			ui_svc_dstar_message(dstar_message, false);
+-			ui_menu_text_open(dstar_message, DSTAR_MESSAGE_CHARS, keep_dstar_message);
+-			text_prefix = TEXT_MESSAGE;
++			ui_push(SCR_DSTAR_MSGS, 0);	// the message memories
+ 			break;
+ #endif
+ #if CONFIG_STARTUP_PIN
+@@ -13098,6 +13157,9 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
+ #if CONFIG_DSTAR
+ 	[SCR_DSTAR_RX] = &ui_dstar_received_screen, [SCR_DSTAR_MESSAGE] = &ui_dstar_message_screen,
+ 	[SCR_DSTAR_HEARD] = &ui_dstar_heard_screen, [SCR_DSTAR_CALL] = &ui_dstar_call_screen,
++#if CONFIG_CHANNEL_EDIT
++	[SCR_DSTAR_MSGS] = &ui_dstar_msgs_screen,
++#endif
+ #endif
+ #if CONFIG_YSF
+ 	[SCR_YSF_WX] = &wx_screen, [SCR_YSF_ROOMS] = &wx_page_screen,
+diff --git a/core/ui/ui_nav.h b/core/ui/ui_nav.h
+index 00728caa..fea1eb48 100644
+--- a/core/ui/ui_nav.h
++++ b/core/ui/ui_nav.h
+@@ -78,7 +78,7 @@ typedef enum {
+ 	SCR_YSF_WX, SCR_YSF_ROOMS, SCR_YSF_GM, SCR_YSF_GM_MEMBER,
+ #endif
+ #if CONFIG_DSTAR
+-	SCR_DSTAR_RX, SCR_DSTAR_MESSAGE, SCR_DSTAR_HEARD, SCR_DSTAR_CALL,
++	SCR_DSTAR_RX, SCR_DSTAR_MESSAGE, SCR_DSTAR_HEARD, SCR_DSTAR_CALL, SCR_DSTAR_MSGS,
+ #endif
+ #if CONFIG_CHANNEL_EDIT && (CONFIG_AIR_AES || CONFIG_NXDN)
+ 	SCR_KEY_TEXT,			// a key or a number typed on the radio (Quick settings VFO key: *; Trunk table)
+@@ -174,7 +174,8 @@ extern ui_target_t ui_target;		// the target of SCR_ACTIONS / SCR_COMPOSE
+ 
+ const radio_view_t *ui_view(void);
+ #if CONFIG_DSTAR
+-extern const ui_scr_def_t ui_dstar_received_screen, ui_dstar_message_screen, ui_dstar_heard_screen, ui_dstar_call_screen;
++extern const ui_scr_def_t ui_dstar_received_screen, ui_dstar_message_screen, ui_dstar_heard_screen, ui_dstar_call_screen,
++	ui_dstar_msgs_screen;
+ // The D-STAR calls heard (ID-92's RX history): from the view at each tick
+ void ui_dstar_log_update(const radio_view_t *v, uint32_t now);
+ #endif
+diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
+index 3d312458..f0eae83f 100644
+--- a/core/ui/ui_svc.h
++++ b/core/ui/ui_svc.h
+@@ -636,6 +636,16 @@ typedef struct {
+ void ui_svc_boot_text(char line1[17], char line2[17]);
+ #if CONFIG_DSTAR
+ bool ui_svc_dstar_message(char text[DSTAR_MESSAGE_CHARS + 1], bool save);
++// The D-STAR TX message memories (the ID-92's; EA1NK, 2026-12-24): five texts and the one sent (active, 0xFF none).
++// Saving writes them (CODEPLUG_KEY_DSTAR_MSGS) and the active text where the radio and the CPS read the message
++// (DSTAR_MESSAGE_KEY), so how it goes out doesn't change. Before any is saved, memory 1 holds the message in use
++#define DSTAR_MSG_MEMS	5u
++#define DSTAR_MSG_NONE	0xFFu
++typedef struct {
++	uint8_t active;
++	char text[DSTAR_MSG_MEMS][DSTAR_MESSAGE_CHARS + 1];
++} ui_dstar_msgs_t;
++bool ui_svc_dstar_msgs(ui_dstar_msgs_t *m, bool save);
+ #endif
+ #if CONFIG_NXDN
+ #include "nxdn/nxdn_codeplug.h"
+diff --git a/core/ui/ui_svc_storage.c b/core/ui/ui_svc_storage.c
+index 091abdf8..e526500b 100644
+--- a/core/ui/ui_svc_storage.c
++++ b/core/ui/ui_svc_storage.c
+@@ -1382,6 +1382,56 @@ static void dstar_message_job(void *ctx)
+ 		save_failed(TRN(STORE_ERR_CODEPLUG_WRITE, "Couldn't write the codeplug: not saved"));
+ }
+ 
++#define DSTAR_MSGS_LEN	(2u + DSTAR_MSG_MEMS * DSTAR_MESSAGE_CHARS)
++static ui_dstar_msgs_t pending_dstar_msgs;
++
++static void dstar_msgs_job(void *ctx)
++{
++	(void)ctx;
++	const ui_dstar_msgs_t *m = &pending_dstar_msgs;
++	uint8_t b[DSTAR_MSGS_LEN];
++	memset(b, 0, sizeof b);
++	b[0] = 1;	// version
++	b[1] = m->active;
++	for (unsigned i = 0; i < DSTAR_MSG_MEMS; i++)
++		memcpy(&b[2 + i * DSTAR_MESSAGE_CHARS], m->text[i], strnlen(m->text[i], DSTAR_MESSAGE_CHARS));
++	const char *sent = m->active < DSTAR_MSG_MEMS ? m->text[m->active] : "";
++	bool ok = codeplug_kv_set(CODEPLUG_KEY_DSTAR_MSGS, b, sizeof b) &&
++		(sent[0] ? codeplug_kv_set(DSTAR_MESSAGE_KEY, sent, (uint16_t)strlen(sent)) :
++			codeplug_kv_remove(DSTAR_MESSAGE_KEY));
++	if (!ok)
++		save_failed(TRN(STORE_ERR_CODEPLUG_WRITE, "Couldn't write the codeplug: not saved"));
++}
++
++bool ui_svc_dstar_msgs(ui_dstar_msgs_t *m, bool save)
++{
++	if (save) {
++		if (job_busy())
++			return false;
++		pending_dstar_msgs = *m;
++		return storage_job_post(dstar_msgs_job, NULL);
++	}
++	uint8_t b[DSTAR_MSGS_LEN];
++	memset(m, 0, sizeof *m);
++	m->active = DSTAR_MSG_NONE;
++	int n = codeplug_kv_get(CODEPLUG_KEY_DSTAR_MSGS, b, sizeof b);
++	if (n == (int)sizeof b && b[0] == 1) {
++		for (unsigned i = 0; i < DSTAR_MSG_MEMS; i++)
++			for (unsigned k = 0; k < DSTAR_MESSAGE_CHARS; k++) {
++				uint8_t c = b[2 + i * DSTAR_MESSAGE_CHARS + k];
++				if (c == 0)
++					break;
++				m->text[i][k] = c >= ' ' && c <= '~' ? (char)c : ' ';
++			}
++		m->active = b[1] < DSTAR_MSG_MEMS && m->text[b[1]][0] ? b[1] : DSTAR_MSG_NONE;
++		return true;
++	}
++	// None saved yet: memory 1 is the message in use (a CPS may have set it)
++	dstar_message_read(m->text[0]);
++	m->active = m->text[0][0] ? 0 : DSTAR_MSG_NONE;
++	return true;
++}
++
+ bool ui_svc_dstar_message(char text[DSTAR_MESSAGE_CHARS + 1], bool save)
+ {
+ 	if (!save) {
+diff --git a/core/ui/ui_svc_stub.c b/core/ui/ui_svc_stub.c
+index 0f5a6483..0b63db6a 100644
+--- a/core/ui/ui_svc_stub.c
++++ b/core/ui/ui_svc_stub.c
+@@ -21,6 +21,14 @@ WEAK const ui_recent_t *ui_recent_get(uint8_t i) { (void)i; return NULL; }
+ // What each package provides, ORed; a package defines its own ui_svc_feat_* when it connects its calls
+ WEAK uint32_t ui_svc_feat_voice(void) { return 0; }
+ #if CONFIG_DSTAR
++WEAK bool ui_svc_dstar_msgs(ui_dstar_msgs_t *m, bool save)
++{
++	if (!save) {
++		memset(m, 0, sizeof *m);
++		m->active = DSTAR_MSG_NONE;
++	}
++	return !save;
++}
+ WEAK bool ui_svc_dstar_message(char text[DSTAR_MESSAGE_CHARS + 1], bool save)
+ {
+ 	static char message[DSTAR_MESSAGE_CHARS + 1];
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index 8e2b9c86..86ca27f9 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -808,7 +808,7 @@ static bool kv_held;	// a CPS session holds the flash, or another firmware's cod
+ static struct {
+ 	uint16_t key;
+ 	uint8_t len;
+-	uint8_t v[96];		// a system record is CODEPLUG_SYS_HDR + its block
++	uint8_t v[128];		// a system record is CODEPLUG_SYS_HDR + its block; D-STAR's message memories 102
+ } kv_t3[KV_T3_MAX];
+ static uint8_t kv_t3_n;
+ static void kv_t3_set(uint16_t key, const void *v, uint8_t len)
+@@ -896,7 +896,7 @@ static bool kv_set(uint16_t key, const uint8_t *v, uint16_t len)
+ 	} else if (key == CODEPLUG_KEY_ARS_SERVER && len == 4) {
+ 		kv_ars_present = true;
+ 		kv_ars = v[0] | (uint32_t)v[1] << 8 | (uint32_t)v[2] << 16 | (uint32_t)v[3] << 24;
+-	} else if (key >= 0x100u || key == CODEPLUG_KEY_DSTAR_SUFFIX) {
++	} else if (key >= 0x100u || key == CODEPLUG_KEY_DSTAR_SUFFIX || key == CODEPLUG_KEY_DSTAR_MSGS) {
+ 		kv_t3_set(key, v, (uint8_t)len);	// record keys, including the conventional digital channel tags
+ 		if (key >= CODEPLUG_KEY_CH_TAG && key < 0x0800u)
+ 			kv_serial++;	// as codeplug_kv_write: a tag written is a change
+@@ -14812,6 +14812,35 @@ static void dstar_metadata_call(dstar_engine_t *far, const dstar_header_t *heade
+ 	CHECK(!sm.view.dstar.rx);
+ }
+ 
++// The D-STAR TX message memories (Settings > Modes > D-STAR > TX message): the message in use as memory 1 at first,
++// the active one written where the radio and the CPS read the message, Off removing it, and the record read back
++static void test_dstar_msgs(void)
++{
++	ui_dstar_msgs_t m;
++	char sent[DSTAR_MESSAGE_CHARS + 1];
++	setup_codeplug();
++	start();
++	(void)codeplug_kv_remove(CODEPLUG_KEY_DSTAR_MSGS);
++	CHECK(codeplug_kv_set(DSTAR_MESSAGE_KEY, "PEPE SANTIAGO", 13));
++	CHECK(ui_svc_dstar_msgs(&m, false) && m.active == 0 && !strcmp(m.text[0], "PEPE SANTIAGO") && !m.text[1][0]);
++	strcpy(m.text[1], "ID-92 PORTATIL");
++	m.active = 1;
++	CHECK(ui_svc_dstar_msgs(&m, true));
++	storage_job_poll();
++	dstar_message_read(sent);
++	CHECK(!strcmp(sent, "ID-92 PORTATIL"));
++	ui_dstar_msgs_t back;
++	CHECK(ui_svc_dstar_msgs(&back, false) && back.active == 1 && !strcmp(back.text[0], "PEPE SANTIAGO") &&
++	      !strcmp(back.text[1], "ID-92 PORTATIL") && !back.text[4][0]);
++	back.active = DSTAR_MSG_NONE;	// Off: nothing sent
++	CHECK(ui_svc_dstar_msgs(&back, true));
++	storage_job_poll();
++	dstar_message_read(sent);
++	CHECK(sent[0] == 0);
++	CHECK(ui_svc_dstar_msgs(&back, false) && back.active == DSTAR_MSG_NONE && !strcmp(back.text[1], "ID-92 PORTATIL"));
++	(void)codeplug_kv_remove(CODEPLUG_KEY_DSTAR_MSGS);
++}
++
+ static void test_dstar_memory(void)
+ {
+ 	static const dstar_engine_hooks_t hooks = { .rx = { dstar_far_start, dstar_far_voice, dstar_far_end } };
+@@ -16443,6 +16472,9 @@ static void test_satellite_over_kind(void)
+ 
+ int main(int argc, char **argv)
+ {
++#if CONFIG_DSTAR && CONFIG_CHANNEL_EDIT
++	test_dstar_msgs();	// first: the tests after it fill the codeplug's settings sector
++#endif
+ #if CONFIG_CW
+ 	test_cw_rssi_edges();
+ 	test_cw_tool();
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index 595e83b2..fda97572 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -1627,6 +1627,15 @@ static void changed(void)
+ }
+ 
+ #if CONFIG_DSTAR
++static ui_dstar_msgs_t sim_dstar_msgs = { .active = DSTAR_MSG_NONE };
++bool ui_svc_dstar_msgs(ui_dstar_msgs_t *m, bool save)	// in RAM, as the radio's would read back
++{
++	if (save)
++		sim_dstar_msgs = *m;
++	else
++		*m = sim_dstar_msgs;
++	return true;
++}
+ void radio_req_dstar_reply_call(const char call[8])
+ {
+ 	char c[9];
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index 4ae306e3..198fbd94 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -1205,8 +1205,18 @@ static const flow_t flows[] = {
+ #if CONFIG_DSTAR_TX_EQ
+ 	// Settings > Modes > D-STAR: My callsign, My suffix, then the tone
+ #define DSTAR_TONE MODES_DSTAR " down down"
++#if CONFIG_DSTAR_TX_EQ
++#define DSTAR_TX_MESSAGE DSTAR_TONE " down"
++#else
++#define DSTAR_TX_MESSAGE MODES_DSTAR " down down"
++#endif
+ 	{ "S D-STAR tone defaults to Treble", DSTAR_TONE, "", "focus=TX_tone shows=Treble", 0, false },
+ 	{ "S D-STAR tone normal", DSTAR_TONE, "ok", "focus=TX_tone shows=Normal", 1, false },
++#if CONFIG_CHANNEL_EDIT
++	// The TX message memories (the ID-92's) in Modes > D-STAR: Off and five, an empty one opens the editor
++	{ "S D-STAR message memories", DSTAR_TX_MESSAGE, "ok", "screen=dstar-msgs focus=Off", 1, false },
++	{ "S D-STAR empty message memory edits", DSTAR_TX_MESSAGE " ok down", "ok", "screen=text", 1, false },
++#endif
+ 	{ "S D-STAR tone low cut", DSTAR_TONE " ok", "ok", "focus=TX_tone shows=Low_cut", 1, false },
+ 	{ "S D-STAR tone bright", DSTAR_TONE " ok ok", "ok", "focus=TX_tone shows=Bright", 1, false },
+ 	{ "S D-STAR tone returns to Treble", DSTAR_TONE " ok ok ok", "ok", "focus=TX_tone shows=Treble", 1, false },

@@ -1,0 +1,198 @@
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index 62fc87a7..cff0499a 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -2528,6 +2528,16 @@ msgctxt "MSG_ROW_NEW_NXDN"
+ msgid "New NXDN message"
+ msgstr "Nuevo mensaje NXDN"
+ 
++#: core/ui/ui_menus.c
++msgctxt "MSG_ROW_NEW_DMR"
++msgid "New DMR message"
++msgstr "Nuevo mensaje DMR"
++
++#: core/ui/ui_menus.c
++msgctxt "MSG_ROW_DSTAR"
++msgid "D-STAR TX message"
++msgstr "Mensaje TX D-STAR"
++
+ #: core/ui/ui_menus.c
+ msgctxt "MSG_ROW_NEW_YSF"
+ msgid "New Yaesu message"
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index ced953a5..282ebd54 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -2528,6 +2528,16 @@ msgctxt "MSG_ROW_NEW_NXDN"
+ msgid "New NXDN message"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "MSG_ROW_NEW_DMR"
++msgid "New DMR message"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "MSG_ROW_DSTAR"
++msgid "D-STAR TX message"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "MSG_ROW_NEW_YSF"
+ msgid "New Yaesu message"
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index bfb1196d..5b47bb55 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -2528,6 +2528,16 @@ msgctxt "MSG_ROW_NEW_NXDN"
+ msgid "New NXDN message"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "MSG_ROW_NEW_DMR"
++msgid "New DMR message"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "MSG_ROW_DSTAR"
++msgid "D-STAR TX message"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "MSG_ROW_NEW_YSF"
+ msgid "New Yaesu message"
+diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
+index 0d692442..f881b81a 100644
+--- a/core/ui/lang/zh.po
++++ b/core/ui/lang/zh.po
+@@ -2530,6 +2530,16 @@ msgctxt "MSG_ROW_NEW_NXDN"
+ msgid "New NXDN message"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "MSG_ROW_NEW_DMR"
++msgid "New DMR message"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "MSG_ROW_DSTAR"
++msgid "D-STAR TX message"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "MSG_ROW_NEW_YSF"
+ msgid "New Yaesu message"
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index 2aafef37..ced96f3f 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -519,7 +519,9 @@ static char message_buffer[UI_MSG_TEXT_MAX + 48];
+ static char aprs_to[AX25_CALL_LEN + 4];
+ static char aprs_compose_to[AX25_CALL_LEN + 4];
+ // How a message goes out: DMR's, APRS's, or a Yaesu's (aprs_to and the radio ID beside it)
+-enum { SEND_DMR, SEND_APRS, SEND_YSF, SEND_GM, SEND_NXDN };	// SEND_GM: the Group Monitor row, not a way to send
++// SEND_GM, SEND_NEW_DMR, SEND_DSTAR: rows of the Messages list (Group Monitor, a contact to write to, D-STAR's TX
++// message), not ways to send
++enum { SEND_DMR, SEND_APRS, SEND_YSF, SEND_GM, SEND_NXDN, SEND_NEW_DMR, SEND_DSTAR };
+ static char ysf_to_id[6];
+ static uint8_t aprs_message_flags;
+ static uint8_t compose_by;		// SEND_*
+@@ -1118,24 +1120,52 @@ static bool aprs_new_available(void)
+ #endif
+ }
+ 
++// A DMR message goes to a contact (Contacts, then Message); D-STAR's is the text every transmission carries
++static bool dmr_new_available(void)
++{
++	return (feats() & UI_FEAT_SMS) && ui_view()->ch.mode == RADIO_MODE_DMR && !ui_view()->ch.rx_only;
++}
++
++static bool dstar_new_available(void)
++{
++	return CONFIG_DSTAR && CONFIG_CHANNEL_EDIT && (ui_view()->ch.kind == CODEPLUG_KIND_DSTAR ||
++	       (ui_view()->ch.kind == CODEPLUG_KIND_NONE && ui_view()->ch.mode == RADIO_MODE_DSTAR));
++}
++
++// The rows after the messages, in order: the ways a new one can go out on this channel
++static uint8_t msgs_news(uint8_t out[6])
++{
++	uint8_t n = 0;
++	if (gm_row_available())
++		out[n++] = SEND_GM;
++	if (aprs_new_available())
++		out[n++] = SEND_APRS;
++	if (ysf_new_available())
++		out[n++] = SEND_YSF;
++	if (nxdn_new_available())
++		out[n++] = SEND_NXDN;
++	if (dmr_new_available())
++		out[n++] = SEND_NEW_DMR;
++	if (dstar_new_available())
++		out[n++] = SEND_DSTAR;
++	return n;
++}
++
+ static uint16_t msgs_count(void)
+ {
+-	return ui_svc_msg_count() + ui_svc_aprs_msg_count() + (aprs_new_available() ? 1u : 0u) + (ysf_new_available() ? 1u : 0u) +
+-	       (gm_row_available() ? 1u : 0u) + (nxdn_new_available() ? 1u : 0u);
++	uint8_t news[6];
++	return (uint16_t)(ui_svc_msg_count() + ui_svc_aprs_msg_count() + msgs_news(news));
+ }
+ 
+-// The rows after the messages: how a new one would go out, SEND_DMR for a message's row
++// What a row is: SEND_DMR for a message's, else how a new one would go out
+ static uint8_t msgs_new_row(uint16_t i)
+ {
+ 	uint16_t n = ui_svc_msg_count() + ui_svc_aprs_msg_count();
++	uint8_t news[6];
+ 	if (i < n)
+ 		return SEND_DMR;
+ 	i = (uint16_t)(i - n);
+-	if (gm_row_available() && i-- == 0)
+-		return SEND_GM;
+-	if (aprs_new_available() && i-- == 0)
+-		return SEND_APRS;
+-	return ysf_new_available() ? SEND_YSF : SEND_NXDN;
++	return i < msgs_news(news) ? news[i] : SEND_DMR;
+ }
+ 
+ // Both inboxes are newest first. Merge their small RAM lists by age for the shared Messages screen.
+@@ -1179,7 +1209,9 @@ static void msgs_item(uint16_t i, ui_item_t *it)
+ 	}
+ 	if (by != SEND_DMR) {
+ 		str_copy(it->label, sizeof it->label, by == SEND_APRS ? TR(MSG_ROW_NEW_APRS, "New APRS message") :
+-			RADIO_NXDN_TEXT && by == SEND_NXDN ? TR(MSG_ROW_NEW_NXDN, "New NXDN message") : TR(MSG_ROW_NEW_YSF, "New Yaesu message"));
++			RADIO_NXDN_TEXT && by == SEND_NXDN ? TR(MSG_ROW_NEW_NXDN, "New NXDN message") :
++			by == SEND_NEW_DMR ? TR(MSG_ROW_NEW_DMR, "New DMR message") :
++			by == SEND_DSTAR ? TR(MSG_ROW_DSTAR, "D-STAR TX message") : TR(MSG_ROW_NEW_YSF, "New Yaesu message"));
+ 		return;
+ 	}
+ 	bool aprs;
+@@ -1230,6 +1262,12 @@ static void msgs_select(uint16_t i, bool hold)
+ 		ysf_compose("ALL");
+ 	else if (RADIO_NXDN_TEXT && by == SEND_NXDN)
+ 		nxdn_compose("");
++	else if (by == SEND_NEW_DMR)
++		ui_push(SCR_CONTACTS, 0);	// a contact, then Message
++#if CONFIG_DSTAR && CONFIG_CHANNEL_EDIT
++	else if (by == SEND_DSTAR)
++		ui_push(SCR_DSTAR_MSGS, 0);	// the message memories: the one chosen goes with every transmission
++#endif
+ #if CONFIG_YSF
+ 	else if (by == SEND_GM)
+ 		ui_push(SCR_YSF_GM, 0);
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index e3156a63..f9c3a6a2 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -1564,6 +1564,9 @@ static const flow_t flows[] = {
+ 	// Messages: a new NXDN message on an NXDN channel, to the unit Modes > NXDN checks
+ 	{ "X NXDN new message row", "dlmode:nxdn", "ok 2", "shows=New_NXDN_message", 2, false },
+ 	{ "X NXDN new message composes to the unit", "dlmode:nxdn ok 2 up", "ok", "screen=compose", 1, false },
++	// The other ways to write: on a DMR channel a contact (Contacts, then Message)
++	{ "M new DMR message row", "dlmode:dmr", "ok 2", "shows=New_DMR_message", 2, false },
++	{ "M new DMR message opens Contacts", "dlmode:dmr ok 2 up", "ok", "screen=contacts", 1, false },
+ 	{ "X NXDN unit to check typed", MODES_NXDN " up up up up up up", "ok 2 0 0 1 ok",
+ 	  "focus=Unit_to_check shows=2001", 6, false },
+ 	{ "X NXDN unit to check over int16", MODES_NXDN " up up up up up up", "ok 6 5 5 1 9 ok",

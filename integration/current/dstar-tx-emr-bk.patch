@@ -1,0 +1,257 @@
+diff --git a/core/dstar/radio_dstar.c b/core/dstar/radio_dstar.c
+index b1c765ce..741cf93a 100644
+--- a/core/dstar/radio_dstar.c
++++ b/core/dstar/radio_dstar.c
+@@ -77,6 +77,18 @@ static dstar_radio_t *radio;
+ // Quick reply's URCALL (EA1NK, 2026-12-24): the radio task's, outside the lent window so a begin can clear it
+ static uint8_t reply_ur[8];
+ static volatile bool reply_on;
++// Our calls' emergency and break-in flags (EA1NK, 2026-12-24): RAM, so an emergency doesn't outlive a restart
++static uint8_t tx_flags;
++
++uint8_t radio_dstar_tx_flags(void)
++{
++	return __atomic_load_n(&tx_flags, __ATOMIC_ACQUIRE);
++}
++
++void radio_dstar_set_tx_flags(uint8_t flags)
++{
++	__atomic_store_n(&tx_flags, (uint8_t)(flags & (DSTAR_FLAG_EMERGENCY | DSTAR_FLAG_BREAK_IN)), __ATOMIC_RELEASE);
++}
+ #ifdef HAL_VOCODER_WINDOW
+ static void *stack_top;
+ #else
+@@ -564,6 +576,7 @@ bool radio_dstar_set_tx_route(const channel_t *channel, uint16_t number)
+ 		return false;
+ 	if (reply_on)	// the channel's RPT1 and RPT2 stay: a gateway routes the call to the callsign
+ 		memcpy(radio->header.ur, reply_ur, sizeof reply_ur);
++	radio->header.flags[0] |= radio_dstar_tx_flags();
+ 	return true;
+ }
+ 
+@@ -618,6 +631,7 @@ bool radio_dstar_poll(radio_dstar_view_t *view)
+ 	}
+ 	if (reply_on)
+ 		trimmed(v.reply_to, reply_ur);
++	v.tx_flags = radio_dstar_tx_flags();
+ 	if (r) {
+ 		uint8_t b[8];
+ 		v.flags = LOAD(r->rx_flags);
+diff --git a/core/dstar/radio_dstar.h b/core/dstar/radio_dstar.h
+index 56b2dcfa..8c1ec5cc 100644
+--- a/core/dstar/radio_dstar.h
++++ b/core/dstar/radio_dstar.h
+@@ -30,6 +30,7 @@ typedef struct {
+ 	char reply_from[9];
+ 	// Quick reply (Icom's RX->CS): the URCALL PTT sends for now in place of the channel's, empty when none
+ 	char reply_to[9];
++	uint8_t tx_flags;	// what our calls set in flag 1: DSTAR_FLAG_EMERGENCY, DSTAR_FLAG_BREAK_IN
+ } radio_dstar_view_t;
+ 
+ typedef struct {
+@@ -57,6 +58,9 @@ bool radio_dstar_poll(radio_dstar_view_t *view);
+ bool radio_dstar_reply(bool on);
+ // The same to a given callsign (8 characters); false when it has none
+ bool radio_dstar_reply_call(const uint8_t call[8]);
++// Our calls' emergency and break-in flags (STD 6.0 4.1.1 c bits 3 and 5), RAM only: any task
++uint8_t radio_dstar_tx_flags(void);
++void radio_dstar_set_tx_flags(uint8_t flags);
+ extern const radio_air_ops_t radio_dstar_air;
+ 
+ #endif
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index 6d44134a..4ba804fb 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -5898,6 +5898,16 @@ msgctxt "DSTAR_SET_TX_TONE"
+ msgid "TX tone"
+ msgstr "Tono TX"
+ 
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_EMR"
++msgid "Emergency (EMR)"
++msgstr "Emergencia (EMR)"
++
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_BK"
++msgid "Break-in (BK)"
++msgstr "Interrupción (BK)"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_DPRS_PTT"
+ msgid "D-PRS on PTT"
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index 7cedc225..9fe6a7b4 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -5898,6 +5898,16 @@ msgctxt "DSTAR_SET_TX_TONE"
+ msgid "TX tone"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_EMR"
++msgid "Emergency (EMR)"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_BK"
++msgid "Break-in (BK)"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_DPRS_PTT"
+ msgid "D-PRS on PTT"
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index 5a85a0a9..f88d927c 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -5898,6 +5898,16 @@ msgctxt "DSTAR_SET_TX_TONE"
+ msgid "TX tone"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_EMR"
++msgid "Emergency (EMR)"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_BK"
++msgid "Break-in (BK)"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_DPRS_PTT"
+ msgid "D-PRS on PTT"
+diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
+index 4e67a066..e5bf29a9 100644
+--- a/core/ui/lang/zh.po
++++ b/core/ui/lang/zh.po
+@@ -5900,6 +5900,16 @@ msgctxt "DSTAR_SET_TX_TONE"
+ msgid "TX tone"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_EMR"
++msgid "Emergency (EMR)"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_BK"
++msgid "Break-in (BK)"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_DPRS_PTT"
+ msgid "D-PRS on PTT"
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index 6f40c891..dfadce21 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -11163,6 +11163,9 @@ static const set_item_t s_mode_dstar[] = {
+ #if CONFIG_CHANNEL_EDIT
+ 	ACTION(TRN(DSTAR_SET_TX_MESSAGE, "TX message"), "D-STAR DV text", SA_DSTAR_MESSAGE),
+ #endif
++	// Our calls' emergency and break-in flags (STD 6.0 4.1.1): RAM only, a restart turns them off
++	TOGGLE(TRN(DSTAR_SET_EMR, "Emergency (EMR)"), "D-STAR emergency flag transmit", UI_SET_DSTAR_EMR),
++	TOGGLE(TRN(DSTAR_SET_BK, "Break-in (BK)"), "D-STAR break-in flag interrupt", UI_SET_DSTAR_BK),
+ #if CONFIG_APRS && CONFIG_POSITION
+ 	TOGGLE(TRN(SET_LABEL_DPRS_PTT, "D-PRS on PTT"), "D-STAR APRS position", UI_SET_DSTAR_DPRS),
+ #endif
+diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
+index 6bbb72fa..e55a16d2 100644
+--- a/core/ui/ui_screens.c
++++ b/core/ui/ui_screens.c
+@@ -4979,6 +4979,8 @@ static void classic_air_fields(const radio_view_t *v, bool rx, bool tx, char *ta
+             if (v->dstar.flags & DSTAR_FLAG_BREAK_IN) sb_str(&d, " BK");
+         } else {
+             sb_str(&d, "D-STAR DV");
++            if (v->dstar.tx_flags & DSTAR_FLAG_EMERGENCY) sb_str(&d, " EMR");	// what our calls go out with
++            if (v->dstar.tx_flags & DSTAR_FLAG_BREAK_IN) sb_str(&d, " BK");
+         }
+         break;
+ #endif
+diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
+index f0eae83f..c279c59a 100644
+--- a/core/ui/ui_svc.h
++++ b/core/ui/ui_svc.h
+@@ -543,6 +543,8 @@ typedef enum {
+ 	UI_SET_DPMR_CODE,	// its channel code, -1 automatic, 0 to 63
+ 	UI_SET_DPMR_OWN,	// our address as typed, 0 none
+ 	UI_SET_DPMR_DST,	// the address PTT calls, as typed, 0 none
++	UI_SET_DSTAR_EMR,	// D-STAR: our calls with the emergency flag, 0 / 1, RAM only (radio_dstar_tx_flags)
++	UI_SET_DSTAR_BK,	// D-STAR: our calls with the break-in flag, 0 / 1, RAM only
+ 	UI_SET_COUNT
+ } ui_setting_t;
+ 
+diff --git a/core/ui/ui_svc_storage.c b/core/ui/ui_svc_storage.c
+index e526500b..004cf22d 100644
+--- a/core/ui/ui_svc_storage.c
++++ b/core/ui/ui_svc_storage.c
+@@ -186,6 +186,12 @@ static __attribute__((noinline)) int32_t setting_get(uint8_t id);
+ 
+ int32_t ui_svc_setting_get(uint8_t id)
+ {
++#if CONFIG_DSTAR
++	if (id == UI_SET_DSTAR_EMR)
++		return (radio_dstar_tx_flags() & DSTAR_FLAG_EMERGENCY) != 0;
++	if (id == UI_SET_DSTAR_BK)
++		return (radio_dstar_tx_flags() & DSTAR_FLAG_BREAK_IN) != 0;
++#endif
+ #if CONFIG_NXDN
+ 	if (id == UI_SET_DPMR_CSF || id == UI_SET_DPMR_CODE || id == UI_SET_DPMR_OWN || id == UI_SET_DPMR_DST)
+ 		return dpmr_setting_get(id);
+@@ -582,6 +588,15 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
+ 	}
+ #endif
+ 	switch (id) {
++#if CONFIG_DSTAR
++	case UI_SET_DSTAR_EMR:
++	case UI_SET_DSTAR_BK: {
++		uint8_t bit = id == UI_SET_DSTAR_EMR ? DSTAR_FLAG_EMERGENCY : DSTAR_FLAG_BREAK_IN;
++		uint8_t f = radio_dstar_tx_flags();
++		radio_dstar_set_tx_flags(value ? (uint8_t)(f | bit) : (uint8_t)(f & ~bit));
++		return true;
++	}
++#endif
+ 	case UI_SET_KEY_TONES:
+ 	case UI_SET_TONE_VOLUME:
+ 	case UI_SET_TOT_S:
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index 86ca27f9..9ad6ac03 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -15140,6 +15140,21 @@ static void test_dstar_memory(void)
+ 		radio_req_dstar_reply(false);
+ 		run(50);
+ 		CHECK(sm.view.dstar.reply_to[0] == 0);
++		// Our emergency and break-in flags (Modes > D-STAR): in the header with the channel's repeater flag, then off
++		CHECK(ui_svc_setting_set(UI_SET_DSTAR_EMR, 1) && ui_svc_setting_set(UI_SET_DSTAR_BK, 1));
++		run(50);
++		CHECK(sm.view.dstar.tx_flags == (DSTAR_FLAG_EMERGENCY | DSTAR_FLAG_BREAK_IN) &&
++		      ui_svc_setting_get(UI_SET_DSTAR_EMR) == 1);
++		headers = dstar_far.headers;
++		air_session_tx_clear(&far.session);
++		req(RREQ_PTT, 1);
++		run(800);
++		req(RREQ_PTT, 0);
++		run(500);
++		CHECK(dstar_far.headers == headers + 1 &&
++		      dstar_far.header.flags[0] == (before.flags[0] | DSTAR_FLAG_EMERGENCY | DSTAR_FLAG_BREAK_IN));
++		CHECK(ui_svc_setting_set(UI_SET_DSTAR_EMR, 0) && ui_svc_setting_set(UI_SET_DSTAR_BK, 0));
++		CHECK(radio_dstar_tx_flags() == 0);
+ 		// A callsign from the log, any station heard, not only the last one; the caller's MY suffix in the view
+ 		radio_req_dstar_reply_call("EA1XYZ  ");
+ 		run(50);
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index 4a70a96f..5016067f 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -1222,6 +1222,8 @@ static const flow_t flows[] = {
+ 	{ "S D-STAR message memories", DSTAR_TX_MESSAGE, "ok", "screen=dstar-msgs focus=Off", 1, false },
+ 	{ "S D-STAR empty message memory edits", DSTAR_TX_MESSAGE " ok down", "ok", "screen=text", 1, false },
+ #endif
++	// Our calls' emergency flag, after TX message in Modes > D-STAR: on, and EMR on Home's detail line
++	{ "S D-STAR emergency transmit", DSTAR_TX_MESSAGE " down", "ok", "focus=Emergency_(EMR)", 1, false },
+ 	{ "S D-STAR tone low cut", DSTAR_TONE " ok", "ok", "focus=TX_tone shows=Low_cut", 1, false },
+ 	{ "S D-STAR tone bright", DSTAR_TONE " ok ok", "ok", "focus=TX_tone shows=Bright", 1, false },
+ 	{ "S D-STAR tone returns to Treble", DSTAR_TONE " ok ok ok", "ok", "focus=TX_tone shows=Treble", 1, false },

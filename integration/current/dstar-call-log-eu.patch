@@ -1,0 +1,841 @@
+diff --git a/core/dstar/radio_dstar.c b/core/dstar/radio_dstar.c
+index f1d233fd..b1c765ce 100644
+--- a/core/dstar/radio_dstar.c
++++ b/core/dstar/radio_dstar.c
+@@ -60,7 +60,7 @@ typedef struct {
+ 	bool streaming, sending, rx_recovering, rx_buffering;
+ 	uint8_t source[8];
+ 	// The last received header's flag 1, UR, RPT1, RPT2 (EA1NK, 2026-12-24: STD 6.0 4.1.1 on the screens)
+-	uint8_t rx_flags, rx_ur[8], rx_rpt1[8], rx_rpt2[8];
++	uint8_t rx_flags, rx_ur[8], rx_rpt1[8], rx_rpt2[8], rx_suffix[4];
+ 	uint8_t reply, reply_seq, reply_from[8];
+ 	uint32_t reply_ms;
+ 	uint32_t message_version;
+@@ -226,6 +226,8 @@ static void receive_source(dstar_radio_t *r, const dstar_header_t *header)
+ 		STORE(r->rx_rpt1[i], printable(header->rpt1[i]));
+ 		STORE(r->rx_rpt2[i], printable(header->rpt2[i]));
+ 	}
++	for (unsigned i = 0; i < 4; i++)
++		STORE(r->rx_suffix[i], printable(header->suffix[i]));
+ 	STORE(r->rx_flags, header->flags[0]);
+ }
+ 
+@@ -565,6 +567,19 @@ bool radio_dstar_set_tx_route(const channel_t *channel, uint16_t number)
+ 	return true;
+ }
+ 
++bool radio_dstar_reply_call(const uint8_t call[8])
++{
++	bool any = false;
++	for (unsigned i = 0; i < 8; i++)
++		any = any || (call[i] != ' ' && call[i] != 0);
++	if (!any)
++		return false;
++	for (unsigned i = 0; i < 8; i++)
++		reply_ur[i] = printable(call[i] ? call[i] : ' ');
++	reply_on = true;
++	return true;
++}
++
+ bool radio_dstar_reply(bool on)
+ {
+ 	if (!on) {
+@@ -572,16 +587,9 @@ bool radio_dstar_reply(bool on)
+ 		return true;
+ 	}
+ 	uint8_t call[8];
+-	bool any = false;
+-	for (unsigned i = 0; i < 8; i++) {
++	for (unsigned i = 0; i < 8; i++)
+ 		call[i] = radio ? LOAD(radio->source[i]) : ' ';
+-		any = any || call[i] != ' ';
+-	}
+-	if (!any)
+-		return false;
+-	memcpy(reply_ur, call, sizeof call);
+-	reply_on = true;
+-	return true;
++	return radio_dstar_reply_call(call);
+ }
+ 
+ bool radio_dstar_poll(radio_dstar_view_t *view)
+@@ -619,6 +627,11 @@ bool radio_dstar_poll(radio_dstar_view_t *view)
+ 		trimmed(v.rpt1, b);
+ 		for (unsigned i = 0; i < 8; i++) b[i] = LOAD(r->rx_rpt2[i]);
+ 		trimmed(v.rpt2, b);
++		for (unsigned i = 0; i < 4; i++) b[i] = LOAD(r->rx_suffix[i]);
++		for (unsigned i = 4; i < 8; i++) b[i] = ' ';
++		char sfx[9];
++		trimmed(sfx, b);
++		memcpy(v.suffix, sfx, sizeof v.suffix - 1);
+ 		if (LOAD(r->reply) != 0 && hal_millis() - LOAD(r->reply_ms) < DSTAR_REPLY_HOLD_MS) {
+ 			v.reply = LOAD(r->reply);
+ 			v.reply_seq = LOAD(r->reply_seq);
+diff --git a/core/dstar/radio_dstar.h b/core/dstar/radio_dstar.h
+index a595b46a..56b2dcfa 100644
+--- a/core/dstar/radio_dstar.h
++++ b/core/dstar/radio_dstar.h
+@@ -23,7 +23,7 @@ typedef struct {
+ 	bool rx, played;
+ 	// The last header heard (kept after the call): flag 1, and its UR, RPT1 and RPT2 trimmed
+ 	uint8_t flags;
+-	char ur[9], rpt1[9], rpt2[9];
++	char ur[9], rpt1[9], rpt2[9], suffix[5];	// suffix: the caller's MY suffix (Icom's /ID92), trimmed
+ 	// The last header that carried a control result (DSTAR_RESULT_*, 0 none), from whom, and its number (a new one
+ 	// counts up): a repeater's or gateway's answer to our call. Gone DSTAR_REPLY_HOLD_MS after it was heard
+ 	uint8_t reply, reply_seq;
+@@ -55,6 +55,8 @@ bool radio_dstar_poll(radio_dstar_view_t *view);
+ // Quick reply, from the radio task: URCALL to the last caller heard (true; false when none was heard), or the
+ // channel's again. A new channel or mode ends it (radio_dstar_begin)
+ bool radio_dstar_reply(bool on);
++// The same to a given callsign (8 characters); false when it has none
++bool radio_dstar_reply_call(const uint8_t call[8]);
+ extern const radio_air_ops_t radio_dstar_air;
+ 
+ #endif
+diff --git a/core/radio/radio.h b/core/radio/radio.h
+index 72be0cc2..c8ce8d37 100644
+--- a/core/radio/radio.h
++++ b/core/radio/radio.h
+@@ -855,6 +855,8 @@ void radio_req_dmr_contact(uint16_t index);
+ void radio_req_dmr_call_back(void);
+ // D-STAR: URCALL to the last caller until the channel changes (true), or the channel's again (false)
+ void radio_req_dstar_reply(bool on);
++// D-STAR: URCALL to this callsign (8 characters, space padded) until the channel changes
++void radio_req_dstar_reply_call(const char call[8]);
+ void radio_req_dmr_target_clear(void);
+ // On-the-fly channel changes (temporary, P7; undone by radio_req_clear_temporary, kept by a save to the channel).
+ // Refused while transmitting and in hotspot mode. Timeslot and color code only on a DMR channel (or in the DMR VFO);
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index ee55a7a8..70ac9d10 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -12975,10 +12975,24 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
+ 		break;
+ 	}
+ #if CONFIG_DSTAR
+-	case RREQ_DSTAR_REPLY:
+-		if (sm->view.ch.mode == RADIO_MODE_DSTAR && radio_dstar_reply(req->arg != 0))
++	case RREQ_DSTAR_REPLY: {
++		bool ok = false;
++		if (sm->view.ch.mode == RADIO_MODE_DSTAR) {
++			if ((uint32_t)req->arg > 1u) {	// a callsign: arg and arg2, little endian
++				uint8_t call[8];
++				for (unsigned i = 0; i < 4; i++) {
++					call[i] = (uint8_t)((uint32_t)req->arg >> (8 * i));
++					call[4 + i] = (uint8_t)(req->arg2 >> (8 * i));
++				}
++				ok = radio_dstar_reply_call(call);
++			} else {
++				ok = radio_dstar_reply(req->arg != 0);
++			}
++		}
++		if (ok)
+ 			changed(sm);
+ 		break;
++	}
+ #endif
+ 	case RREQ_DMR_CALL_BACK: {
+ 		const dmr_call_view_t *cv = dmr_call_view();
+diff --git a/core/radio/radio_sm.h b/core/radio/radio_sm.h
+index f0d93606..3b22692c 100644
+--- a/core/radio/radio_sm.h
++++ b/core/radio/radio_sm.h
+@@ -237,7 +237,8 @@ typedef enum {
+ 	RREQ_MONITOR_TOGGLE,	// FM latch: arg 1 from a held Monitor key, 0 from an ordinary press/hold
+ 	RREQ_BCAST_TOGGLE,	// assigned key: temporary broadcast FM
+ 	RREQ_RDS_LEAVE,		// back to our station from another one's traffic news
+-	RREQ_DSTAR_REPLY,	// D-STAR: arg 1 URCALL to the last caller for now (Icom's RX->CS), 0 the channel's again
++	RREQ_DSTAR_REPLY,	// D-STAR: arg 1 URCALL to the last caller for now (Icom's RX->CS), 0 the channel's again;
++				// otherwise arg and arg2 are a callsign's 8 characters, little endian (a call from the log)
+ } radio_req_type_t;
+ 
+ #if CONFIG_MONITOR_SCAN
+diff --git a/core/radio/radio_task.c b/core/radio/radio_task.c
+index b7b3869d..bc305c53 100644
+--- a/core/radio/radio_task.c
++++ b/core/radio/radio_task.c
+@@ -929,7 +929,7 @@ void radio_req_dmr_target(uint32_t id, bool private_call)
+ }
+ void radio_req_dmr_contact(uint16_t index) { post(RREQ_DMR_CONTACT, index, 0); }
+ void radio_req_dmr_call_back(void) { post(RREQ_DMR_CALL_BACK, 0, 0); }
+-void radio_req_dstar_reply(bool on) { post(RREQ_DSTAR_REPLY, on ? 1 : 0, 0); }
++
+ void radio_req_dmr_target_clear(void) { post(RREQ_DMR_TARGET_CLEAR, 0, 0); }
+ void radio_req_dmr_timeslot(uint8_t ts) { post(RREQ_DMR_TS, ts, 0); }
+ void radio_req_dmr_color_code(uint8_t cc) { post(RREQ_DMR_CC, cc, 0); }
+@@ -954,6 +954,17 @@ static void post_pair(uint8_t type, int32_t arg, uint32_t arg2, TickType_t wait)
+ 	send(&req, wait);
+ }
+ 
++void radio_req_dstar_reply(bool on) { post(RREQ_DSTAR_REPLY, on ? 1 : 0, 0); }
++void radio_req_dstar_reply_call(const char call[8])
++{
++	uint32_t a = 0, b = 0;
++	for (unsigned i = 0; i < 4; i++) {
++		a |= (uint32_t)(uint8_t)call[i] << (8 * i);
++		b |= (uint32_t)(uint8_t)call[4 + i] << (8 * i);
++	}
++	post_pair(RREQ_DSTAR_REPLY, (int32_t)a, b, 0);
++}
++
+ #if CONFIG_DMR || CONFIG_P25 || CONFIG_NXDN || CONFIG_YSF
+ void radio_req_mode(uint8_t mode) { post(RREQ_MODE, mode, 0); }
+ void radio_req_vfo_mode(uint8_t mode, uint8_t variant) { post_pair(RREQ_MODE, mode, variant, 0); }
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index eb6c8933..9ab40e13 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -113,7 +113,7 @@ msgctxt "TALK_TOAST_TALKING_TO"
+ msgid "Talking to "
+ msgstr "Hablando a "
+ 
+-#: core/ui/ui_app.c core/ui/ui_menus.c core/ui/ui_screens.c
++#: core/ui/ui_app.c core/ui/ui_dstar.c core/ui/ui_menus.c core/ui/ui_screens.c
+ msgctxt "EMPTY_NO_CALLS_HEARD"
+ msgid "No calls heard yet"
+ msgstr "Aún no se recibieron llamadas"
+@@ -1498,6 +1498,11 @@ msgctxt "DSTAR_RX_DISTANCE"
+ msgid "Distance"
+ msgstr "Distancia"
+ 
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_RX_HEARD"
++msgid "Calls heard"
++msgstr "Llamadas oídas"
++
+ #: core/ui/ui_dstar.c core/ui/ui_screens.c
+ msgctxt "DSTAR_RX_TITLE"
+ msgid "D-STAR RX"
+@@ -1513,6 +1518,51 @@ msgctxt "DSTAR_RX_NO_TEXT"
+ msgid "No received text"
+ msgstr "Sin texto recibido"
+ 
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_HEARD_HINT"
++msgid "OK call  Back"
++msgstr "OK llamada  Atrás"
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_SUFFIX"
++msgid "Suffix"
++msgstr "Sufijo"
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_UR"
++msgid "To (UR)"
++msgstr "A (UR)"
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_RPT1"
++msgid "RPT1"
++msgstr "RPT1"
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_RPT2"
++msgid "RPT2"
++msgstr "RPT2"
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_AGE"
++msgid "Heard"
++msgstr "Oída"
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_REPLY"
++msgid "Reply"
++msgstr "Responder"
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_TITLE"
++msgid "D-STAR call"
++msgstr "Llamada D-STAR"
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_HINT"
++msgid "OK reply  Back"
++msgstr "OK responder  Atrás"
++
+ #: core/ui/ui_dual.c core/ui/ui_screens.c
+ msgctxt "CHIP_NO_TONE"
+ msgid "No tone"
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index 4c4a332e..3dd8023a 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -113,7 +113,7 @@ msgctxt "TALK_TOAST_TALKING_TO"
+ msgid "Talking to "
+ msgstr "Parle avec "
+ 
+-#: core/ui/ui_app.c core/ui/ui_menus.c core/ui/ui_screens.c
++#: core/ui/ui_app.c core/ui/ui_dstar.c core/ui/ui_menus.c core/ui/ui_screens.c
+ msgctxt "EMPTY_NO_CALLS_HEARD"
+ msgid "No calls heard yet"
+ msgstr "Aucun appel reçu"
+@@ -1498,6 +1498,11 @@ msgctxt "DSTAR_RX_DISTANCE"
+ msgid "Distance"
+ msgstr "Distance"
+ 
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_RX_HEARD"
++msgid "Calls heard"
++msgstr ""
++
+ #: core/ui/ui_dstar.c core/ui/ui_screens.c
+ msgctxt "DSTAR_RX_TITLE"
+ msgid "D-STAR RX"
+@@ -1513,6 +1518,51 @@ msgctxt "DSTAR_RX_NO_TEXT"
+ msgid "No received text"
+ msgstr "Aucun texte reçu"
+ 
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_HEARD_HINT"
++msgid "OK call  Back"
++msgstr ""
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_SUFFIX"
++msgid "Suffix"
++msgstr ""
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_UR"
++msgid "To (UR)"
++msgstr ""
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_RPT1"
++msgid "RPT1"
++msgstr ""
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_RPT2"
++msgid "RPT2"
++msgstr ""
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_AGE"
++msgid "Heard"
++msgstr ""
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_REPLY"
++msgid "Reply"
++msgstr ""
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_TITLE"
++msgid "D-STAR call"
++msgstr ""
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_HINT"
++msgid "OK reply  Back"
++msgstr ""
++
+ #: core/ui/ui_dual.c core/ui/ui_screens.c
+ msgctxt "CHIP_NO_TONE"
+ msgid "No tone"
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index accc1f90..82eb2d7a 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -113,7 +113,7 @@ msgctxt "TALK_TOAST_TALKING_TO"
+ msgid "Talking to "
+ msgstr "Parli con "
+ 
+-#: core/ui/ui_app.c core/ui/ui_menus.c core/ui/ui_screens.c
++#: core/ui/ui_app.c core/ui/ui_dstar.c core/ui/ui_menus.c core/ui/ui_screens.c
+ msgctxt "EMPTY_NO_CALLS_HEARD"
+ msgid "No calls heard yet"
+ msgstr "Nessuna chiamata ancora"
+@@ -1498,6 +1498,11 @@ msgctxt "DSTAR_RX_DISTANCE"
+ msgid "Distance"
+ msgstr "Distanza"
+ 
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_RX_HEARD"
++msgid "Calls heard"
++msgstr ""
++
+ #: core/ui/ui_dstar.c core/ui/ui_screens.c
+ msgctxt "DSTAR_RX_TITLE"
+ msgid "D-STAR RX"
+@@ -1513,6 +1518,51 @@ msgctxt "DSTAR_RX_NO_TEXT"
+ msgid "No received text"
+ msgstr "Nessun testo ricevuto"
+ 
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_HEARD_HINT"
++msgid "OK call  Back"
++msgstr ""
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_SUFFIX"
++msgid "Suffix"
++msgstr ""
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_UR"
++msgid "To (UR)"
++msgstr ""
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_RPT1"
++msgid "RPT1"
++msgstr ""
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_RPT2"
++msgid "RPT2"
++msgstr ""
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_AGE"
++msgid "Heard"
++msgstr ""
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_REPLY"
++msgid "Reply"
++msgstr ""
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_TITLE"
++msgid "D-STAR call"
++msgstr ""
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_HINT"
++msgid "OK reply  Back"
++msgstr ""
++
+ #: core/ui/ui_dual.c core/ui/ui_screens.c
+ msgctxt "CHIP_NO_TONE"
+ msgid "No tone"
+diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
+index 067d8c8d..92f9f76e 100644
+--- a/core/ui/lang/zh.po
++++ b/core/ui/lang/zh.po
+@@ -115,7 +115,7 @@ msgctxt "TALK_TOAST_TALKING_TO"
+ msgid "Talking to "
+ msgstr "正在呼叫 "
+ 
+-#: core/ui/ui_app.c core/ui/ui_menus.c core/ui/ui_screens.c
++#: core/ui/ui_app.c core/ui/ui_dstar.c core/ui/ui_menus.c core/ui/ui_screens.c
+ msgctxt "EMPTY_NO_CALLS_HEARD"
+ msgid "No calls heard yet"
+ msgstr "暂无通话记录"
+@@ -1500,6 +1500,11 @@ msgctxt "DSTAR_RX_DISTANCE"
+ msgid "Distance"
+ msgstr "距离"
+ 
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_RX_HEARD"
++msgid "Calls heard"
++msgstr ""
++
+ #: core/ui/ui_dstar.c core/ui/ui_screens.c
+ msgctxt "DSTAR_RX_TITLE"
+ msgid "D-STAR RX"
+@@ -1515,6 +1520,51 @@ msgctxt "DSTAR_RX_NO_TEXT"
+ msgid "No received text"
+ msgstr "无接收文本"
+ 
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_HEARD_HINT"
++msgid "OK call  Back"
++msgstr ""
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_SUFFIX"
++msgid "Suffix"
++msgstr ""
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_UR"
++msgid "To (UR)"
++msgstr ""
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_RPT1"
++msgid "RPT1"
++msgstr ""
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_RPT2"
++msgid "RPT2"
++msgstr ""
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_AGE"
++msgid "Heard"
++msgstr ""
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_REPLY"
++msgid "Reply"
++msgstr ""
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_TITLE"
++msgid "D-STAR call"
++msgstr ""
++
++#: core/ui/ui_dstar.c
++msgctxt "DSTAR_CALL_HINT"
++msgid "OK reply  Back"
++msgstr ""
++
+ #: core/ui/ui_dual.c core/ui/ui_screens.c
+ msgctxt "CHIP_NO_TONE"
+ msgid "No tone"
+diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
+index 5df14d93..1aa7cf77 100644
+--- a/core/ui/ui_app.c
++++ b/core/ui/ui_app.c
+@@ -3390,6 +3390,22 @@ void ui_dstar_reply_toggle(void)
+ 	sb_str(&b, view->dstar.source);
+ 	ui_toast(msg);
+ }
++
++void ui_dstar_reply_to(const char *call)
++{
++	static char msg[32];
++	char padded[8];
++	sbuf_t b;
++	memset(padded, ' ', sizeof padded);
++	for (unsigned i = 0; i < sizeof padded && call[i]; i++)
++		padded[i] = call[i];
++	radio_req_dstar_reply_call(padded);
++	sb_init(&b, msg, sizeof msg);
++	sb_str(&b, TR(DSTAR_REPLY_TO, "Reply to"));
++	sb_chr(&b, ' ');
++	sb_str(&b, call);
++	ui_toast(msg);
++}
+ #endif
+ 
+ static void call_back_key(void)
+@@ -4018,6 +4034,7 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
+ #endif
+ #if CONFIG_DSTAR
+ 	dstar_notices(v);
++	ui_dstar_log_update(v, now);
+ #endif
+ #if CONFIG_DMR
+ 	recent_update(v);
+diff --git a/core/ui/ui_dstar.c b/core/ui/ui_dstar.c
+index 9178c3df..f6078459 100644
+--- a/core/ui/ui_dstar.c
++++ b/core/ui/ui_dstar.c
+@@ -15,7 +15,47 @@ __attribute__((weak)) void ui_svc_dstar_received(ui_dstar_received_t *out)
+ }
+ 
+ enum { DS_FROM, DS_MESSAGE, DS_MESSAGE_AGE, DS_RX_LAT, DS_RX_LON, DS_POSITION_AGE,
+-       DS_OWN_SOURCE, DS_OWN_LAT, DS_OWN_LON, DS_DISTANCE, DS_COUNT };
++       DS_OWN_SOURCE, DS_OWN_LAT, DS_OWN_LON, DS_DISTANCE, DS_HEARD, DS_COUNT };
++
++// The calls heard, newest first (ID-92's RX history; EA1NK, 2026-12-24): each call's header and its text, from the
++// view, RAM only
++#define DSTAR_LOG	10
++typedef struct {
++	char from[9], suffix[5], ur[9], rpt1[9], rpt2[9];
++	char message[DSTAR_MESSAGE_CHARS + 1];
++	uint32_t ms;
++	uint8_t flags;
++} dstar_log_t;
++static dstar_log_t dlog[DSTAR_LOG];
++static uint8_t dlog_n, dlog_sel;
++static uint32_t dlog_now;
++
++void ui_dstar_log_update(const radio_view_t *v, uint32_t now)
++{
++	static bool was_rx;
++	dlog_now = now;
++	bool rx = v->ch.mode == RADIO_MODE_DSTAR && v->dstar.rx && v->dstar.source[0];
++	if (rx && (!was_rx || strcmp(v->dstar.source, dlog[0].from))) {	// a new call
++		memmove(&dlog[1], &dlog[0], sizeof dlog[0] * (DSTAR_LOG - 1));
++		dstar_log_t *e = &dlog[0];
++		memset(e, 0, sizeof *e);
++		str_copy(e->from, sizeof e->from, v->dstar.source);
++		str_copy(e->suffix, sizeof e->suffix, v->dstar.suffix);
++		str_copy(e->ur, sizeof e->ur, v->dstar.ur);
++		str_copy(e->rpt1, sizeof e->rpt1, v->dstar.rpt1);
++		str_copy(e->rpt2, sizeof e->rpt2, v->dstar.rpt2);
++		e->flags = v->dstar.flags;
++		e->ms = now;
++		if (dlog_n < DSTAR_LOG)
++			dlog_n++;
++	}
++	if (rx && dlog_n) {
++		dlog[0].ms = now;	// heard until now
++		if (v->dstar.message[0])
++			str_copy(dlog[0].message, sizeof dlog[0].message, v->dstar.message);
++	}
++	was_rx = rx;
++}
+ 
+ static ui_dstar_received_t received;
+ static uint16_t message_first, message_max;
+@@ -34,7 +74,7 @@ static void received_item(uint16_t row, ui_item_t *it)
+ 		TRN(DSTAR_RX_LAT, "RX latitude"), TRN(DSTAR_RX_LON, "RX longitude"),
+ 		TRN(DSTAR_RX_POSITION_AGE, "Position age"), TRN(DSTAR_RX_OWN_SOURCE, "My source"),
+ 		TRN(DSTAR_RX_OWN_LAT, "My latitude"), TRN(DSTAR_RX_OWN_LON, "My longitude"),
+-		TRN(DSTAR_RX_DISTANCE, "Distance")
++		TRN(DSTAR_RX_DISTANCE, "Distance"), TRN(DSTAR_RX_HEARD, "Calls heard")
+ 	};
+ 	if (row >= DS_COUNT)
+ 		return;
+@@ -75,6 +115,9 @@ static void received_item(uint16_t row, ui_item_t *it)
+ 		available = received.own_source != UI_DSTAR_POS_NONE;
+ 		if (available) sb_degrees(&b, row == DS_OWN_LAT ? received.own_lat_e7 : received.own_lon_e7);
+ 		break;
++	case DS_HEARD:
++		sb_u32(&b, dlog_n, 1);
++		break;
+ 	case DS_DISTANCE:
+ 		available = received.distance_valid;
+ 		if (available) {
+@@ -102,6 +145,8 @@ static void received_select(uint16_t row, bool hold)
+ 	(void)hold;
+ 	if (row == DS_MESSAGE && received.rx.has_message)
+ 		ui_push(SCR_DSTAR_MESSAGE, 0);
++	else if (row == DS_HEARD)
++		ui_push(SCR_DSTAR_HEARD, 0);
+ 	else if (row == DS_FROM && received.rx.source[0]) {
+ 		ui_dstar_reply_toggle();	// reply to the station (or off again), back where the PTT is
+ 		ui_pop();
+@@ -149,4 +194,89 @@ const ui_scr_def_t ui_dstar_message_screen = {
+ 	.name = "dstar-message", .flags = 0, .draw = message_draw,
+ 	.key = message_key, .enter = message_enter,
+ };
++// Quick > D-STAR RX > Calls heard: the log, newest first; OK opens a call
++static uint16_t heard_count(void)
++{
++	return dlog_n;
++}
++
++static void heard_item(uint16_t row, ui_item_t *it)
++{
++	if (row >= dlog_n)
++		return;
++	const dstar_log_t *e = &dlog[row];
++	sbuf_t b;
++	sb_init(&b, it->label, sizeof it->label);
++	sb_str(&b, e->from);
++	if (e->suffix[0]) {
++		sb_chr(&b, '/');
++		sb_str(&b, e->suffix);
++	}
++	sb_init(&b, it->value, sizeof it->value);
++	sb_age(&b, dlog_now - e->ms);
++}
++
++static void heard_select(uint16_t row, bool hold)
++{
++	(void)hold;
++	if (row < dlog_n) {
++		dlog_sel = (uint8_t)row;
++		ui_push(SCR_DSTAR_CALL, 0);
++	}
++}
++
++const ui_scr_def_t ui_dstar_heard_screen = {
++	.name = "dstar-heard", .flags = SF_LIST | SF_FIELD, .prefix = TRN(DSTAR_RX_HEARD, "Calls heard"),
++	.hint = TRN(DSTAR_HEARD_HINT, "OK call  Back"), .empty = TRN(EMPTY_NO_CALLS_HEARD, "No calls heard yet"),
++	.count = heard_count, .item = heard_item, .select = heard_select,
++};
++
++// One call heard: its header, text and age, and Reply (URCALL to the caller for now)
++enum { DC_FROM, DC_SUFFIX, DC_UR, DC_RPT1, DC_RPT2, DC_MESSAGE, DC_AGE, DC_REPLY, DC_COUNT };
++
++static uint16_t call_count(void)
++{
++	return dlog_sel < dlog_n ? DC_COUNT : 0;
++}
++
++static void call_item(uint16_t row, ui_item_t *it)
++{
++	static const tr_id_t names[] = {
++		TRN(DSTAR_RX_FROM, "Station"), TRN(DSTAR_CALL_SUFFIX, "Suffix"), TRN(DSTAR_CALL_UR, "To (UR)"),
++		TRN(DSTAR_CALL_RPT1, "RPT1"), TRN(DSTAR_CALL_RPT2, "RPT2"), TRN(WORD_MESSAGE, "Message"),
++		TRN(DSTAR_CALL_AGE, "Heard"), TRN(DSTAR_CALL_REPLY, "Reply")
++	};
++	if (row >= DC_COUNT || dlog_sel >= dlog_n)
++		return;
++	const dstar_log_t *e = &dlog[dlog_sel];
++	str_copy(it->label, sizeof it->label, tr(names[row]));
++	sbuf_t b;
++	sb_init(&b, it->value, sizeof it->value);
++	const char *text = NULL;
++	switch (row) {
++	case DC_FROM: text = e->from; break;
++	case DC_SUFFIX: text = e->suffix; break;
++	case DC_UR: text = e->ur; break;
++	case DC_RPT1: text = e->rpt1; break;
++	case DC_RPT2: text = e->rpt2; break;
++	case DC_MESSAGE: text = e->message; break;
++	case DC_AGE: sb_age(&b, dlog_now - e->ms); return;
++	case DC_REPLY: text = e->from; break;
++	}
++	sb_str(&b, text && text[0] ? text : "--");
++}
++
++static void call_select(uint16_t row, bool hold)
++{
++	(void)hold;
++	if ((row == DC_REPLY || row == DC_FROM) && dlog_sel < dlog_n) {	// the station's row too, as in D-STAR RX
++		ui_dstar_reply_to(dlog[dlog_sel].from);
++		ui_pop();
++	}
++}
++
++const ui_scr_def_t ui_dstar_call_screen = {
++	.name = "dstar-call", .flags = SF_LIST | SF_FIELD, .prefix = TRN(DSTAR_CALL_TITLE, "D-STAR call"),
++	.hint = TRN(DSTAR_CALL_HINT, "OK reply  Back"), .count = call_count, .item = call_item, .select = call_select,
++};
+ #endif
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index 59bc4e31..7437a56c 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -13136,6 +13136,7 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
+ 
+ #if CONFIG_DSTAR
+ 	[SCR_DSTAR_RX] = &ui_dstar_received_screen, [SCR_DSTAR_MESSAGE] = &ui_dstar_message_screen,
++	[SCR_DSTAR_HEARD] = &ui_dstar_heard_screen, [SCR_DSTAR_CALL] = &ui_dstar_call_screen,
+ #endif
+ #if CONFIG_YSF
+ 	[SCR_YSF_WX] = &wx_screen, [SCR_YSF_ROOMS] = &wx_page_screen,
+diff --git a/core/ui/ui_nav.h b/core/ui/ui_nav.h
+index 8c902e99..69eace60 100644
+--- a/core/ui/ui_nav.h
++++ b/core/ui/ui_nav.h
+@@ -78,7 +78,7 @@ typedef enum {
+ 	SCR_YSF_WX, SCR_YSF_ROOMS, SCR_YSF_GM, SCR_YSF_GM_MEMBER,
+ #endif
+ #if CONFIG_DSTAR
+-	SCR_DSTAR_RX, SCR_DSTAR_MESSAGE,
++	SCR_DSTAR_RX, SCR_DSTAR_MESSAGE, SCR_DSTAR_HEARD, SCR_DSTAR_CALL,
+ #endif
+ #if CONFIG_CHANNEL_EDIT && (CONFIG_AIR_AES || CONFIG_NXDN)
+ 	SCR_KEY_TEXT,			// a key or a number typed on the radio (Quick settings VFO key: *; Trunk table)
+@@ -179,7 +179,9 @@ extern ui_target_t ui_target;		// the target of SCR_ACTIONS / SCR_COMPOSE
+ 
+ const radio_view_t *ui_view(void);
+ #if CONFIG_DSTAR
+-extern const ui_scr_def_t ui_dstar_received_screen, ui_dstar_message_screen;
++extern const ui_scr_def_t ui_dstar_received_screen, ui_dstar_message_screen, ui_dstar_heard_screen, ui_dstar_call_screen;
++// The D-STAR calls heard (ID-92's RX history): from the view at each tick
++void ui_dstar_log_update(const radio_view_t *v, uint32_t now);
+ #endif
+ #if CONFIG_RSSI_GRAPH
+ extern const ui_scr_def_t ui_rssi_graph_screen;
+@@ -201,6 +203,7 @@ void ui_go_home(void);
+ void ui_toast(const char *text);
+ #if CONFIG_DSTAR
+ void ui_dstar_reply_toggle(void);	// D-STAR quick reply: to the last caller, or off again
++void ui_dstar_reply_to(const char *call);	// D-STAR quick reply to this callsign (from the log)
+ #endif
+ // Save temporary channel changes and tell the user why a save cannot start
+ bool ui_try_save_channel(void);
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index 1735254a..5463fa45 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -4880,6 +4880,15 @@ void radio_req_dmr_color_code(uint8_t cc) { req(RREQ_DMR_CC, cc); }
+ void radio_req_vfo_sfr(uint8_t a) { req(RREQ_VFO_SFR, a); }
+ void radio_req_mode(uint8_t mode) { req(RREQ_MODE, mode); }
+ void radio_req_dstar_reply(bool on) { req(RREQ_DSTAR_REPLY, on ? 1 : 0); }
++void radio_req_dstar_reply_call(const char call[8])
++{
++	uint32_t a = 0, b = 0;
++	for (unsigned i = 0; i < 4; i++) {
++		a |= (uint32_t)(uint8_t)call[i] << (8 * i);
++		b |= (uint32_t)(uint8_t)call[4 + i] << (8 * i);
++	}
++	radio_sm_request(&sm, &(radio_req_t){ .type = RREQ_DSTAR_REPLY, .arg = (int32_t)a, .arg2 = b }, now);
++}
+ void radio_req_vfo_mode(uint8_t mode, uint8_t variant)
+ {
+ 	radio_sm_request(&sm, &(radio_req_t){ .type = RREQ_MODE, .arg = mode, .arg2 = variant }, now);
+@@ -15174,6 +15183,16 @@ static void test_dstar_memory(void)
+ 		radio_req_dstar_reply(false);
+ 		run(50);
+ 		CHECK(sm.view.dstar.reply_to[0] == 0);
++		// A callsign from the log, any station heard, not only the last one; the caller's MY suffix in the view
++		radio_req_dstar_reply_call("EA1XYZ  ");
++		run(50);
++		CHECK(!strcmp(sm.view.dstar.reply_to, "EA1XYZ"));
++		char suffix[5] = "";
++		for (unsigned i = 0, n = 0; i < 4; i++)
++			if (reply.suffix[i] != ' ') suffix[n++] = (char)reply.suffix[i];
++		CHECK(!strcmp(sm.view.dstar.suffix, suffix));
++		radio_req_dstar_reply(false);
++		run(50);
+ 		// None heard: nothing to reply to (a fresh start of the engine clears the caller and the reply)
+ 		radio_req_dstar_reply(true);
+ 		run(50);
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index dedc453d..e94c0021 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -1634,6 +1634,15 @@ static void changed(void)
+ }
+ 
+ #if CONFIG_DSTAR
++void radio_req_dstar_reply_call(const char call[8])
++{
++	char c[9];
++	memcpy(c, call, 8);
++	c[8] = 0;
++	for (int i = 7; i >= 0 && c[i] == ' '; i--) c[i] = 0;
++	str_copy(view.dstar.reply_to, sizeof view.dstar.reply_to, c);
++	changed();
++}
+ void radio_req_dstar_reply(bool on)	// as the radio: the last caller, while one was heard
+ {
+ 	if (on && view.dstar.source[0])
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index 7938bc47..4ae306e3 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -867,6 +867,11 @@ static const flow_t flows[] = {
+ 	// Quick reply (Icom's RX->CS): OK on the station in Quick > D-STAR RX
+ 	{ "D-STAR quick reply from D-STAR RX", "dstar dlmode:dstar dstarmessage:HI", "quick 9 ok",
+ 	  "toast=Reply_to_N0CALL", 3, false },
++	// The calls heard (ID-92's RX history): the last row of D-STAR RX, a call's detail, Reply from it
++	{ "D-STAR calls heard", "dstar dlmode:dstar dstarmessage:HI", "quick 9 up ok", "screen=dstar-heard shows=N0CALL",
++	  4, false },
++	{ "D-STAR reply from a call heard", "dstar dlmode:dstar dstarmessage:HI", "quick 9 up ok ok up ok",
++	  "toast=Reply_to_N0CALL", 7, false },
+ 	{ "D-STAR Recent: the talker", "dstar dlmode:dstar dstarmessage:HELLO dstarrxend", "ok 3",
+ 	  "screen=recent count=1 shows=N0CALL", 2, false },
+ 	{ "D-STAR Recent: our own call", "dstar dlmode:dstar ptt wait:3000", "ok 3", "screen=recent count=1 shows=CQCQCQ",
+@@ -3494,7 +3499,7 @@ static void dstar_received_checks(void)
+ 		}
+ 		sim_reset(sim_geom_find(sizes[g]), SIM_MAP_K);
+ 		if (!sim_run("dstar dlmode:dstar dstarmessage:GPS_TEST dstarposition:423601000,-710000000 dstarrxend "
+-			"quick 9 up expect:focus=Distance expect:shows=4.8_km "
++			"quick 9 up up expect:focus=Distance expect:shows=4.8_km "
+ 			"up expect:focus=My_longitude expect:shows=-71.0589 "
+ 			"up expect:focus=My_latitude expect:shows=42.3601 "
+ 			"up expect:focus=My_source expect:shows=GPS "
+@@ -3505,14 +3510,14 @@ static void dstar_received_checks(void)
+ 		}
+ 	}
+ 	sim_reset(sim_geom_find("240x320"), SIM_MAP_K);
+-	if (!sim_run("dstar dlmode:dstar dstarmessage:NO_POSITION quick 9 up "
++	if (!sim_run("dstar dlmode:dstar dstarmessage:NO_POSITION quick 9 up up "
+ 		"expect:focus=Distance expect:shows=-- expect:hides=0_m "
+ 		"dstarposition:423601000,-710000000 expect:shows=4.8_km "
+ 		"dstarnofix expect:shows=-- expect:hides=4.8_km", err, sizeof err)) {
+ 		printf("FAIL D-STAR range needs both positions: %s\n", err); fails++;
+ 	}
+ 	sim_reset(sim_geom_find("240x320"), SIM_MAP_K);
+-	if (!sim_run("dstar dlmode:dstar dstarposition:423601000,-710589000 quick 9 up "
++	if (!sim_run("dstar dlmode:dstar dstarposition:423601000,-710589000 quick 9 up up "
+ 		"expect:focus=Distance expect:shows=0_m", err, sizeof err)) {
+ 		printf("FAIL D-STAR valid zero range: %s\n", err); fails++;
+ 	}

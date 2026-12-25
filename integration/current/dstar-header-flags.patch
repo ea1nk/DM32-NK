@@ -1,0 +1,568 @@
+diff --git a/core/debuglink/debuglink_view.c b/core/debuglink/debuglink_view.c
+index f7739e96..c3724b37 100644
+--- a/core/debuglink/debuglink_view.c
++++ b/core/debuglink/debuglink_view.c
+@@ -70,7 +70,8 @@ static const char *state_key(uint8_t s)
+ // The channel's mode (radio_mode_t) as the view names it
+ static const char *mode_key(uint8_t m)
+ {
+-	static const char *const names[] = { "fm", "dmr", "p25", "nxdn", "ysf", "m17" };
++	static const char *const names[] = { "fm", "dmr", "p25", "nxdn", "ysf", "m17", "dstar", "auto", "tetra_tmo",
++					     "tetra_dmo" };
+ 	return m < sizeof(names) / sizeof(names[0]) ? names[m] : "?";
+ }
+ 
+@@ -105,6 +106,14 @@ static void core_section(const radio_view_t *v, dl_text_t *t)
+ 			l.block ? "block" : l.n != 0 ? "list" : "off", l.n, (unsigned)l.refused, (unsigned)l.last_hz);
+ 	}
+ 	dl_text(t, "mode=%s\n", mode_key(v->ch.mode));
++#if CONFIG_DSTAR
++	// D-STAR: the call heard now or the last one, its header's flag 1, UR, RPT1, RPT2, and the last control result a
++	// header carried (a repeater's answer, STD 6.0 4.1.1: 1 unrelayable, 2 no response, 3 ACK, 4 resend, 6 auto reply)
++	dl_text(t, "dstar.rx=%u\ndstar.src=%s\ndstar.ur=%s\ndstar.rpt1=%s\ndstar.rpt2=%s\ndstar.flags=0x%02x\n",
++		v->dstar.rx, v->dstar.source, v->dstar.ur, v->dstar.rpt1, v->dstar.rpt2, v->dstar.flags);
++	dl_text(t, "dstar.reply=%u\ndstar.reply_seq=%u\ndstar.reply_from=%s\ndstar.msg=%s\n", v->dstar.reply,
++		v->dstar.reply_seq, v->dstar.reply_from, v->dstar.message);
++#endif
+ 	dl_text(t, "am=%u\nbcast=%u\nbcast_fault=%u\nbcast_khz=%u\n", v->am, v->bcast, v->bcast_fault, (unsigned)v->bcast_khz);
+ 	dl_text(t, "vfo=%u\nvfo_index=%u\n", v->vfo, v->vfo_index);
+ #if CONFIG_SATELLITE_TLE
+diff --git a/core/dstar/radio_dstar.c b/core/dstar/radio_dstar.c
+index 0ee30d7c..8a630913 100644
+--- a/core/dstar/radio_dstar.c
++++ b/core/dstar/radio_dstar.c
+@@ -59,6 +59,10 @@ typedef struct {
+ 	bool speaker, tx_slow, keyed;
+ 	bool streaming, sending, rx_recovering, rx_buffering;
+ 	uint8_t source[8];
++	// The last received header's flag 1, UR, RPT1, RPT2 (EA1NK, 2026-12-24: STD 6.0 4.1.1 on the screens)
++	uint8_t rx_flags, rx_ur[8], rx_rpt1[8], rx_rpt2[8];
++	uint8_t reply, reply_seq, reply_from[8];
++	uint32_t reply_ms;
+ 	uint32_t message_version;
+ 	char message[DSTAR_MESSAGE_CHARS + 1];
+ 	dstar_header_t header;
+@@ -201,12 +205,51 @@ static void receive_data(const uint8_t *line, unsigned length, void *ctx)
+ 	received_store(&record);
+ }
+ 
++static uint8_t printable(uint8_t ch)
++{
++	return ch >= ' ' && ch <= '~' ? ch : ' ';
++}
++
+ static void receive_source(dstar_radio_t *r, const dstar_header_t *header)
+ {
+ 	for (unsigned i = 0; i < 8; i++) {
+ 		uint8_t ch = header ? header->my[i] : ' ';
+-		STORE(r->source[i], ch >= ' ' && ch <= '~' ? ch : ' ');
++		STORE(r->source[i], printable(ch));
++	}
++	if (!header)
++		return;
++	for (unsigned i = 0; i < 8; i++) {
++		STORE(r->rx_ur[i], printable(header->ur[i]));
++		STORE(r->rx_rpt1[i], printable(header->rpt1[i]));
++		STORE(r->rx_rpt2[i], printable(header->rpt2[i]));
+ 	}
++	STORE(r->rx_flags, header->flags[0]);
++}
++
++// A call's opening header with a control result: a repeater's or gateway's answer, once per call (not again from the
++// header the slow data repeats)
++static void receive_reply(dstar_radio_t *r, const dstar_header_t *header)
++{
++	uint8_t result = header->flags[0] & DSTAR_FLAG_RESULT;
++	if (result == DSTAR_RESULT_NULL || result == DSTAR_RESULT_SPARE)
++		return;
++	for (unsigned i = 0; i < 8; i++)
++		STORE(r->reply_from[i], printable(header->my[i]));
++	STORE(r->reply_ms, hal_millis());
++	STORE(r->reply, result);
++	STORE(r->reply_seq, (uint8_t)(LOAD(r->reply_seq) + 1u));
++}
++
++// Eight header characters, the spaces at both ends off
++static void trimmed(char out[9], const uint8_t *in)
++{
++	unsigned first = 0, end = 8;
++	while (first < end && in[first] == ' ')
++		first++;
++	while (end > first && in[end - 1] == ' ')
++		end--;
++	memset(out, 0, 9);
++	memcpy(out, in + first, end - first);
+ }
+ 
+ static void late_header(const dstar_header_t *header, void *ctx)
+@@ -224,6 +267,8 @@ static void start(const dstar_header_t *header, void *ctx)
+ {
+ 	dstar_radio_t *r = ctx;
+ 	receive_source(r, header);
++	if (header)
++		receive_reply(r, header);
+ 	receive_message(NULL, r);
+ 	STORE(r->call, (uint8_t)(LOAD(r->call) + 1u));
+ }
+@@ -536,6 +581,22 @@ bool radio_dstar_poll(radio_dstar_view_t *view)
+ 		for (unsigned i = 8; i != 0 && v.source[i - 1] == ' '; i--)
+ 			v.source[i - 1] = '\0';
+ 	}
++	if (r) {
++		uint8_t b[8];
++		v.flags = LOAD(r->rx_flags);
++		for (unsigned i = 0; i < 8; i++) b[i] = LOAD(r->rx_ur[i]);
++		trimmed(v.ur, b);
++		for (unsigned i = 0; i < 8; i++) b[i] = LOAD(r->rx_rpt1[i]);
++		trimmed(v.rpt1, b);
++		for (unsigned i = 0; i < 8; i++) b[i] = LOAD(r->rx_rpt2[i]);
++		trimmed(v.rpt2, b);
++		if (LOAD(r->reply) != 0 && hal_millis() - LOAD(r->reply_ms) < DSTAR_REPLY_HOLD_MS) {
++			v.reply = LOAD(r->reply);
++			v.reply_seq = LOAD(r->reply_seq);
++			for (unsigned i = 0; i < 8; i++) b[i] = LOAD(r->reply_from[i]);
++			trimmed(v.reply_from, b);
++		}
++	}
+ 	if (r && LOAD(r->keyed)) {
+ 		const uint8_t *ur = r->header.ur;
+ 		unsigned first = 0, end = sizeof r->header.ur;
+diff --git a/core/dstar/radio_dstar.h b/core/dstar/radio_dstar.h
+index d334efb1..c99f8ee2 100644
+--- a/core/dstar/radio_dstar.h
++++ b/core/dstar/radio_dstar.h
+@@ -8,9 +8,26 @@
+ #include "radio/radio_air.h"
+ #include "dv_frame.h"
+ 
++// A received header's flag 1 (JARL STD 6.0 4.1.1 c): bits 2-0 the control result, bit 3 emergency, bit 5 break-in
++#define DSTAR_FLAG_EMERGENCY	0x08u
++#define DSTAR_FLAG_BREAK_IN	0x20u
++#define DSTAR_FLAG_RESULT	0x07u
++enum {	// bits 2-0
++	DSTAR_RESULT_NULL, DSTAR_RESULT_UNRELAYABLE, DSTAR_RESULT_NO_RESPONSE, DSTAR_RESULT_ACK, DSTAR_RESULT_RESEND,
++	DSTAR_RESULT_SPARE, DSTAR_RESULT_AUTO_REPLY, DSTAR_RESULT_CONTROL
++};
++#define DSTAR_REPLY_HOLD_MS	10000u	// a repeater's reply comes after our transmission: kept this long for the screens
++
+ typedef struct {
+ 	char source[9], destination[9], message[DSTAR_MESSAGE_CHARS + 1];
+ 	bool rx, played;
++	// The last header heard (kept after the call): flag 1, and its UR, RPT1 and RPT2 trimmed
++	uint8_t flags;
++	char ur[9], rpt1[9], rpt2[9];
++	// The last header that carried a control result (DSTAR_RESULT_*, 0 none), from whom, and its number (a new one
++	// counts up): a repeater's or gateway's answer to our call. Gone DSTAR_REPLY_HOLD_MS after it was heard
++	uint8_t reply, reply_seq;
++	char reply_from[9];
+ } radio_dstar_view_t;
+ 
+ typedef struct {
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index 482df040..6dcf7e73 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -53,6 +53,41 @@ msgctxt "CPLUG_TOAST_NOT_SAVED"
+ msgid "Not saved"
+ msgstr "No guardado"
+ 
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_UNRELAYABLE"
++msgid "Repeater: can't relay"
++msgstr "Repetidor: no reenvía"
++
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_NO_RESPONSE"
++msgid "Repeater: no answer"
++msgstr "Repetidor: sin respuesta"
++
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_ACK"
++msgid "Repeater: ACK"
++msgstr "Repetidor: ACK"
++
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_RESEND"
++msgid "Repeater: resend"
++msgstr "Repetidor: repetir"
++
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_AUTO"
++msgid "Auto reply"
++msgstr "Respuesta auto"
++
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_CONTROL"
++msgid "Repeater control"
++msgstr "Control del repetidor"
++
++#: core/ui/ui_app.c
++msgctxt "DSTAR_TOAST_EMERGENCY"
++msgid "D-STAR emergency call"
++msgstr "D-STAR: emergencia"
++
+ #: core/ui/ui_app.c core/ui/ui_menus.c core/ui/ui_screens.c
+ msgctxt "VALUE_ALL_CALL"
+ msgid "All call"
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index 22303e0c..2275eade 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -53,6 +53,41 @@ msgctxt "CPLUG_TOAST_NOT_SAVED"
+ msgid "Not saved"
+ msgstr "Non enregistré"
+ 
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_UNRELAYABLE"
++msgid "Repeater: can't relay"
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_NO_RESPONSE"
++msgid "Repeater: no answer"
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_ACK"
++msgid "Repeater: ACK"
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_RESEND"
++msgid "Repeater: resend"
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_AUTO"
++msgid "Auto reply"
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_CONTROL"
++msgid "Repeater control"
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "DSTAR_TOAST_EMERGENCY"
++msgid "D-STAR emergency call"
++msgstr ""
++
+ #: core/ui/ui_app.c core/ui/ui_menus.c core/ui/ui_screens.c
+ msgctxt "VALUE_ALL_CALL"
+ msgid "All call"
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index bacb02c1..3a0a4cf0 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -53,6 +53,41 @@ msgctxt "CPLUG_TOAST_NOT_SAVED"
+ msgid "Not saved"
+ msgstr "Non salvato"
+ 
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_UNRELAYABLE"
++msgid "Repeater: can't relay"
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_NO_RESPONSE"
++msgid "Repeater: no answer"
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_ACK"
++msgid "Repeater: ACK"
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_RESEND"
++msgid "Repeater: resend"
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_AUTO"
++msgid "Auto reply"
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_CONTROL"
++msgid "Repeater control"
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "DSTAR_TOAST_EMERGENCY"
++msgid "D-STAR emergency call"
++msgstr ""
++
+ #: core/ui/ui_app.c core/ui/ui_menus.c core/ui/ui_screens.c
+ msgctxt "VALUE_ALL_CALL"
+ msgid "All call"
+diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
+index 9ebfcc27..3b4dcde4 100644
+--- a/core/ui/lang/zh.po
++++ b/core/ui/lang/zh.po
+@@ -55,6 +55,41 @@ msgctxt "CPLUG_TOAST_NOT_SAVED"
+ msgid "Not saved"
+ msgstr "未保存"
+ 
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_UNRELAYABLE"
++msgid "Repeater: can't relay"
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_NO_RESPONSE"
++msgid "Repeater: no answer"
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_ACK"
++msgid "Repeater: ACK"
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_RESEND"
++msgid "Repeater: resend"
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_AUTO"
++msgid "Auto reply"
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "DSTAR_REPLY_CONTROL"
++msgid "Repeater control"
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "DSTAR_TOAST_EMERGENCY"
++msgid "D-STAR emergency call"
++msgstr ""
++
+ #: core/ui/ui_app.c core/ui/ui_menus.c core/ui/ui_screens.c
+ msgctxt "VALUE_ALL_CALL"
+ msgid "All call"
+diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
+index 2b44369c..d4075a9c 100644
+--- a/core/ui/ui_app.c
++++ b/core/ui/ui_app.c
+@@ -584,6 +584,45 @@ static void recent_text_update(const radio_view_t *v)
+ }
+ #endif
+ 
++#if CONFIG_DSTAR
++// D-STAR notices from the headers heard (JARL STD 6.0 4.1.1 c): a repeater's or gateway's answer to our call, once
++// per answer, and an emergency call, once per call (EA1NK, 2026-12-24)
++static void dstar_notices(const radio_view_t *v)
++{
++	static uint8_t seen_reply;
++	static bool emergency_told;
++	if (v->ch.mode != RADIO_MODE_DSTAR)
++		return;
++	if (v->dstar.reply == 0)
++		seen_reply = 0;	// none held: the next one is new, whatever its number (it starts over with the engine)
++	else if (v->dstar.reply_seq != seen_reply) {
++		seen_reply = v->dstar.reply_seq;
++		static char msg[40];
++		sbuf_t b;
++		sb_init(&b, msg, sizeof msg);
++		switch (v->dstar.reply) {
++		case DSTAR_RESULT_UNRELAYABLE: sb_str(&b, TR(DSTAR_REPLY_UNRELAYABLE, "Repeater: can't relay")); break;
++		case DSTAR_RESULT_NO_RESPONSE: sb_str(&b, TR(DSTAR_REPLY_NO_RESPONSE, "Repeater: no answer")); break;
++		case DSTAR_RESULT_ACK: sb_str(&b, TR(DSTAR_REPLY_ACK, "Repeater: ACK")); break;
++		case DSTAR_RESULT_RESEND: sb_str(&b, TR(DSTAR_REPLY_RESEND, "Repeater: resend")); break;
++		case DSTAR_RESULT_AUTO_REPLY:
++			sb_str(&b, TR(DSTAR_REPLY_AUTO, "Auto reply"));
++			if (v->dstar.reply_from[0]) {
++				sb_chr(&b, ' ');
++				sb_str(&b, v->dstar.reply_from);
++			}
++			break;
++		default: sb_str(&b, TR(DSTAR_REPLY_CONTROL, "Repeater control")); break;
++		}
++		ui_toast(msg);
++	}
++	bool emergency = v->dstar.rx && (v->dstar.flags & DSTAR_FLAG_EMERGENCY);
++	if (emergency && !emergency_told)
++		ui_toast(TR(DSTAR_TOAST_EMERGENCY, "D-STAR emergency call"));
++	emergency_told = emergency;
++}
++#endif
++
+ #if CONFIG_P25 || CONFIG_NXDN
+ static void recent_air_update(const radio_view_t *v)
+ {
+@@ -3908,6 +3947,9 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
+ #if RECENT_TEXT
+ 	recent_text_update(v);
+ #endif
++#if CONFIG_DSTAR
++	dstar_notices(v);
++#endif
+ #if CONFIG_DMR
+ 	recent_update(v);
+ 	// "DMR modem off" only once it's been off a while: a channel or mode change (APRS on FM and back, a retune)
+diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
+index e3c0a5dd..e4586b6f 100644
+--- a/core/ui/ui_screens.c
++++ b/core/ui/ui_screens.c
+@@ -4970,7 +4970,16 @@ static void classic_air_fields(const radio_view_t *v, bool rx, bool tx, char *ta
+ #endif
+ #if CONFIG_DSTAR
+     case RADIO_MODE_DSTAR:
+-        sb_str(&b, v->dstar.destination); sb_str(&d, "D-STAR DV"); break;
++        sb_str(&b, rx && v->dstar.ur[0] ? v->dstar.ur : v->dstar.destination);
++        if (rx) {	// the header heard: through which repeater, and its emergency and break-in flags (STD 6.0 4.1.1)
++            sb_str(&d, "DV");
++            if (v->dstar.rpt1[0] && strcmp(v->dstar.rpt1, "DIRECT")) { sb_chr(&d, ' '); sb_str(&d, v->dstar.rpt1); }
++            if (v->dstar.flags & DSTAR_FLAG_EMERGENCY) sb_str(&d, " EMR");
++            if (v->dstar.flags & DSTAR_FLAG_BREAK_IN) sb_str(&d, " BK");
++        } else {
++            sb_str(&d, "D-STAR DV");
++        }
++        break;
+ #endif
+     default: break;
+     }
+diff --git a/docs/spec/debuglink.md b/docs/spec/debuglink.md
+index 689daeb7..62cbae96 100644
+--- a/docs/spec/debuglink.md
++++ b/docs/spec/debuglink.md
+@@ -331,7 +331,7 @@ short. View 5: the `cps.*` and `cpsf.*` keys moved from `storage` to `cps` (27),
+ 
+ | # | Section | Keys |
+ |---|---|---|
+-| 0 | `core` | `view state tx_deny can_tx txlim txlim.n txlim.refused txlim.last_hz mode am bcast bcast_fault bcast_khz vfo vfo_index` (`am` 1: received in AM, the air band; `bcast` 1: heard on the broadcast receiver, `bcast_fault` 1 when it didn't answer, `bcast_khz` the frequency the receiver reports; [airband-and-broadcast.md](airband-and-broadcast.md)) (which VFO: 0, or 1 the second; `radio-features.md` 2.1) `zone_index zone_pos zone_size zone_count zone_name channel_number channel_name rx_hz tx_hz power power_name power_count power_names tx_drive pa_keyup pa_keyup.last bands temporary temp squelch monitor tone_ok rssi_dbm noise tx_elapsed_ms tot_s last_rx_ms last_tx_ms tx_auto wakes vfo_step_hz vfo_drop codeplug hotspot`, `vfo_drop` a saved VFO's mode (`radio_mode_t` + 1) that this build or board can't run, so the VFO came back at power-up in the default mode instead (0 none), `bands` the board's bands in Hz (`lo-hi`, comma separated), `last_tx_ms` when the last transmission began (0 none), `tx_auto` 1 when that transmission is the radio's own (a data list such as ARS, a roaming probe, an APRS beacon), `wakes` 1 while the radio state lights the screen (`radio_view_wakes`, [ui.md](ui.md)), `rssi_dbm` is the raw reading in FM and idle, and the peak of the last `RADIO_RSSI_HOLD_MS` (120 ms, two TDMA frames) while the DMR stack runs; `call.rssi_dbm` is the modem's per-burst level, else the held one; `txlim` the test TX limit (op 35): `off`, `block` or `list`, with `txlim.n` frequencies; `txlim.refused` keyings it refused since the start, the last at `txlim.last_hz`; `power_names` every power level's name at the channel's transmit frequency, lowest first, `/` between (`board_power_name`: a radio whose top level differs by band names it per band); `tx_drive` (radios with `hal_radio_t.tx_drive_level`) the PA drive of each power level at the channel's transmit frequency, lowest first, `/` between (0: the level doesn't transmit there); `pa_keyup` (radios with the DMR PA key-up, [pa-keyup.md](pa-keyup.md)) its constants blend/top/hold % and boost/hold/PA µs before the first symbol (RADIO op 37), and `pa_keyup.last` the last key-up's boost/hold/drive (boost 0: none); `req_handled req_dropped` (radio requests taken by the radio task; lost to a full queue), `ch_read_errors` (reads of a used channel that failed: flash read or record decode), `serial` |
++| 0 | `core` | `view state tx_deny can_tx txlim txlim.n txlim.refused txlim.last_hz mode am bcast bcast_fault bcast_khz vfo vfo_index` (`am` 1: received in AM, the air band; `bcast` 1: heard on the broadcast receiver, `bcast_fault` 1 when it didn't answer, `bcast_khz` the frequency the receiver reports; [airband-and-broadcast.md](airband-and-broadcast.md)) (which VFO: 0, or 1 the second; `radio-features.md` 2.1) `zone_index zone_pos zone_size zone_count zone_name channel_number channel_name rx_hz tx_hz power power_name power_count power_names tx_drive pa_keyup pa_keyup.last bands temporary temp squelch monitor tone_ok rssi_dbm noise tx_elapsed_ms tot_s last_rx_ms last_tx_ms tx_auto wakes vfo_step_hz vfo_drop codeplug hotspot`, `vfo_drop` a saved VFO's mode (`radio_mode_t` + 1) that this build or board can't run, so the VFO came back at power-up in the default mode instead (0 none), `bands` the board's bands in Hz (`lo-hi`, comma separated), `last_tx_ms` when the last transmission began (0 none), `tx_auto` 1 when that transmission is the radio's own (a data list such as ARS, a roaming probe, an APRS beacon), `wakes` 1 while the radio state lights the screen (`radio_view_wakes`, [ui.md](ui.md)), `rssi_dbm` is the raw reading in FM and idle, and the peak of the last `RADIO_RSSI_HOLD_MS` (120 ms, two TDMA frames) while the DMR stack runs; `call.rssi_dbm` is the modem's per-burst level, else the held one; `txlim` the test TX limit (op 35): `off`, `block` or `list`, with `txlim.n` frequencies; `txlim.refused` keyings it refused since the start, the last at `txlim.last_hz`; `power_names` every power level's name at the channel's transmit frequency, lowest first, `/` between (`board_power_name`: a radio whose top level differs by band names it per band); `tx_drive` (radios with `hal_radio_t.tx_drive_level`) the PA drive of each power level at the channel's transmit frequency, lowest first, `/` between (0: the level doesn't transmit there); `pa_keyup` (radios with the DMR PA key-up, [pa-keyup.md](pa-keyup.md)) its constants blend/top/hold % and boost/hold/PA µs before the first symbol (RADIO op 37), and `pa_keyup.last` the last key-up's boost/hold/drive (boost 0: none); `req_handled req_dropped` (radio requests taken by the radio task; lost to a full queue), `ch_read_errors` (reads of a used channel that failed: flash read or record decode), `serial`; `dstar.rx dstar.src dstar.ur dstar.rpt1 dstar.rpt2 dstar.flags dstar.reply dstar.reply_seq dstar.reply_from dstar.msg` (CONFIG_DSTAR) the D-STAR call heard or the last one: its header's flag 1 and routing, and the last control result a header carried (JARL STD 6.0 4.1.1: 1 unrelayable, 2 no response, 3 ACK, 4 resend, 6 automatic reply), held 10 s |
+ | 1 | `channel` | `ch.name ch.rx_hz ch.tx_hz ch.mode ch.kind ch.bw ch.rx_tone ch.tx_tone ch.power ch.rx_only ch.color_code ch.timeslot ch.contact ch.listen_list ch.dmr_id ch.dmo ch.tone_burst ch.sfr` (`ch.sfr`: the stored SFR bytes A,B, `0,0` = none; `ch.kind`: the channel's kind, [channel-modes.md](channel-modes.md) 4, 0 a plain channel); with a tone search detector, `tone_search` (idle, wait, check, found, no_match) and `tone_search_tone` (the matching tone as `type:value`, `none:0` until a match) |
+ | 2 | `dmr` | `dmr.built dmr.active dmr.codec dmr.killed dmr.state dmr.phase dmr.tx_error dmr.own_id dmr.cc dmr.ts dmr.rx_cc dmr.rx_ts dmr.rmo dmr.repeater_up dmr.sfr_role dmr.sfr_rpt dmr.sfr_rx dmr.sfr_cwid dmr.sfr_cw dmr.sfr_cwid_sent dmr.sfr_cwid_cut dmr.target_id dmr.target_private dmr.target_name dmr.reply_active dmr.reply_s dmr.hear_all dmr.hear_all_latch dmr.focus_id dmr.focus_private dmr.one_shot dmr.underruns dmr.target_manual dmr.privacy dmr.alias_tx dmr.tx_alias voice.tx_mic_level_db voice.tx_mic_spread_db voice.tx_mic_zc voice.tx_mic_blocks`, and where the modem driver keeps them (`hal_dmr_modem_t.health`) `dmr.modem_stalls dmr.modem_stuck`, after the first of either `dmr.modem_lost_ms dmr.modem_lost_regs` (`dmr.modem_*`: modem interrupts the driver found lost and recovered from: transmissions dropped with no slot interrupt, requests found pending with no handler run; the first one's uptime in ms and four words in hex, the interrupt controller's as the driver's source lists them; any count above 0 is a lost interrupt) (`dmr.killed`: a Tier III kill is kept, no DMR until a factory reset; `dmr.tx_alias`: the alias text our calls send, empty when none; `voice.tx_mic_*`: the latest transmission's mic blocks (20 ms each, the board's samples before the gain scaling) as content, which a peak can't show: the 90th percentile block's level from the sample-to-sample differences (a high pass, so hum doesn't count; dB re 1 LSB rms in 3 dB steps), that minus the 10th percentile's (speech 20 dB and more, a floor or a hum a few), the median zero crossings a block (speech 5-40, white noise about 80) and the blocks counted; a cut mic reads as the ADC's floor: low level, no spread; in this section because `dmr_stats` is near the reply size) |
+ | 3 | `dmr_call` | `call.src call.dst call.group call.to_us call.encrypted call.emergency call.pi_header call.src_name call.dst_name call.late_entry call.alias_complete call.fid call.svc call.pi_alg call.pi_key call.alias call.rssi_dbm call.ms`, the same with `last.` (`src` to `dst_name`) and `last.ms`. Why received calls ended and what the filters dropped: `call.rx_end_term call.rx_end_sync call.rx_end_fade` (terminator, sync lost, faded), `call.rx_ts_dropped call.rx_cc_dropped` (wrong slot, wrong color code). The reverse channel heard while sending ([dmr-modem.md](dmr-modem.md)): `call.rc_good call.rc_bad call.rc_ceased call.rc_last`, here because `dmr_stats` fills a reply. The caller's ETSI GPS Info ([dmr-voice.md](dmr-voice.md) GPS Info): `call.gps_valid` (and `last.`), when 1 `call.gps_lat call.gps_lon` (degrees, 7 decimals) `call.gps_err` (position error code 0-7), when our own position is known `call.gps_dist_m call.gps_bearing` (degrees from north) |
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index a9fbb93e..0bbe284f 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -454,6 +454,7 @@ static uint32_t air_clock_step;		// microseconds board.air's clock moves at each
+ #if (CONFIG_P25 && CONFIG_NXDN && CONFIG_YSF) || CONFIG_M17 || CONFIG_DSTAR
+ static const char *interop_dir;
+ static FILE *interop_capture;
++static uint8_t interop_side;		// whose TX the capture records: 0 the radio under test, 1 the far station
+ 
+ static void capture_start(const char *name)
+ {
+@@ -589,7 +590,7 @@ static void air_step1(uint8_t i)
+ 	}
+ 	air_tx_chunk_t c = p->q[0];
+ #if (CONFIG_P25 && CONFIG_NXDN && CONFIG_YSF) || CONFIG_M17 || CONFIG_DSTAR
+-	if (i == 0 && interop_capture)
++	if (i == interop_side && interop_capture)
+ 		for (uint16_t n = 0; n < c.nsyms; n++)
+ 			fputc(air_sym_get(c.syms, n), interop_capture);
+ #endif
+@@ -14998,6 +14999,9 @@ static void test_dstar_memory(void)
+ 	run(600);
+ 	CHECK(sm.view.dstar.rx && sm.view.dstar.played && !strcmp(sm.view.dstar.source, "N0CALL"));
+ 	CHECK(!strcmp(sm.view.dstar.message, "DM32 FT TEST"));
++	// The header heard: its UR, RPT1, RPT2 and flag 1 in the view, no control result in it
++	CHECK(!strcmp(sm.view.dstar.ur, "REF030CL") && !strcmp(sm.view.dstar.rpt1, "ZL2CWA B") &&
++	      !strcmp(sm.view.dstar.rpt2, "ZL2CWA G") && sm.view.dstar.flags == reply.flags[0] && sm.view.dstar.reply == 0);
+ 	// A beep shares the PCM stream and does not take it from D-STAR.
+ #if CONFIG_BEEP
+ 	int starts = aud.starts, stops = aud.stops;
+@@ -15044,6 +15048,42 @@ static void test_dstar_memory(void)
+ 	position_set_cfg(&saved_position, now);
+ #endif
+ 
++	// A repeater's answer (STD 6.0 4.1.1 c, bits 2-0 = 010 no response): kept for the screens after the call, once
++	{
++		dstar_header_t answer = reply;
++		dstar_tx_data_t data = far.tx_data;	// the caller's message and position, which the checks below expect
++		memcpy(answer.my, "EA1NK  B", 8);	// a callsign of the bench's own, as its capture goes on air
++		memcpy(answer.ur, "EA1NK   ", 8);
++		answer.flags[0] = DSTAR_RESULT_NO_RESPONSE;
++		memset(far.tx_data.message, 0, sizeof far.tx_data.message);
++		far.tx_data.dprs_len = 0;
++		air_session_tx_clear(&far.session);
++		interop_side = 1;
++		capture_start("dstar_reply");	// the answer as a bench signal (tools/fork/air_hackrf.py dstar)
++		CHECK(dstar_engine_prime(&far, &answer) && air_session_tx_go(&far.session));
++		run(600);
++		dstar_engine_stop(&far);
++		run(500);
++		capture_end();
++		interop_side = 0;
++		CHECK(!sm.view.dstar.rx && sm.view.dstar.reply == DSTAR_RESULT_NO_RESPONSE &&
++		      !strcmp(sm.view.dstar.reply_from, "EA1NK  B") && !strcmp(sm.view.dstar.ur, "EA1NK"));
++		uint8_t seq = sm.view.dstar.reply_seq;
++		// An emergency call: the flag in the view, and no new answer
++		answer = reply;
++		answer.flags[0] = DSTAR_FLAG_EMERGENCY;
++		air_session_tx_clear(&far.session);
++		CHECK(dstar_engine_prime(&far, &answer) && air_session_tx_go(&far.session));
++		run(600);
++		CHECK(sm.view.dstar.rx && (sm.view.dstar.flags & DSTAR_FLAG_EMERGENCY) && sm.view.dstar.reply_seq == seq);
++		dstar_engine_stop(&far);
++		run(500);
++		// The answer goes once its hold is over
++		run(DSTAR_REPLY_HOLD_MS);
++		CHECK(sm.view.dstar.reply == 0);
++		far.tx_data = data;
++	}
++
+ 	// Sustained transmit overload still unkeys. No retune or power cycle is needed for the retry.
+ 	air_clock_step = 30000;
+ 	req(RREQ_PTT, 1);
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index a5b4dddf..e3cfe91c 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -5049,6 +5049,33 @@ static bool run_token(char *t, char *err, size_t len)
+ 		advance(100);
+ 		return true;
+ 	}
++	if (strcmp(t, "dstarheader") == 0 && arg != NULL) {	// dstarheader:UR,RPT1,FLAG1 (hex): the header heard, '_' a space
++		char ur[9] = "", rpt1[9] = "";
++		unsigned flags = 0;
++		if (sscanf(arg, "%8[^,],%8[^,],%x", ur, rpt1, &flags) != 3)
++			return false;
++		for (char *p = ur; *p; ++p) if (*p == '_') *p = ' ';
++		for (char *p = rpt1; *p; ++p) if (*p == '_') *p = ' ';
++		str_copy(view.dstar.ur, sizeof view.dstar.ur, ur);
++		str_copy(view.dstar.rpt1, sizeof view.dstar.rpt1, rpt1);
++		view.dstar.flags = (uint8_t)flags;
++		changed();
++		advance(100);
++		return true;
++	}
++	if (strcmp(t, "dstarreply") == 0 && arg != NULL) {	// dstarreply:RESULT,FROM: a repeater's answer (DSTAR_RESULT_*)
++		unsigned result = 0;
++		char from[9] = "";
++		if (sscanf(arg, "%u,%8s", &result, from) < 1)
++			return false;
++		for (char *p = from; *p; ++p) if (*p == '_') *p = ' ';
++		view.dstar.reply = (uint8_t)result;
++		view.dstar.reply_seq++;
++		str_copy(view.dstar.reply_from, sizeof view.dstar.reply_from, from);
++		changed();
++		advance(100);
++		return true;
++	}
+ 	if (strcmp(t, "dstarrxend") == 0) {
+ 		memset(&view.dstar, 0, sizeof view.dstar);
+ 		view.state = RS_IDLE;
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index dc7d2ea5..34a0474e 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -858,6 +858,12 @@ static const flow_t flows[] = {
+ #if CONFIG_DSTAR
+ #if CONFIG_RECENT_ALL_MODES
+ 	// Recent keeps the talker's own call sign (MY), not the reflector, and our own call with what it was sent to
++	// The headers' flag 1 (JARL STD 6.0 4.1.1): a repeater's answer and an emergency call as toasts, the repeater and
++	// flags on the call's detail line
++	{ "D-STAR repeater answer", "dstar dlmode:dstar", "dstarreply:2,EA1RPT_B", "toast=Repeater:_no_answer", 0, false },
++	{ "D-STAR auto reply names who", "dstar dlmode:dstar", "dstarreply:6,EA1ABC", "toast=Auto_reply_EA1ABC", 0, false },
++	{ "D-STAR emergency call", "dstar dlmode:dstar", "dstarheader:CQCQCQ,EA1RPT_B,48 dstarmessage:HELP",
++	  "toast=D-STAR_emergency_call", 0, false },	// the detail line (DV EA1RPT B EMR) is the 240x320 layouts' only
+ 	{ "D-STAR Recent: the talker", "dstar dlmode:dstar dstarmessage:HELLO dstarrxend", "ok 3",
+ 	  "screen=recent count=1 shows=N0CALL", 2, false },
+ 	{ "D-STAR Recent: our own call", "dstar dlmode:dstar ptt wait:3000", "ok 3", "screen=recent count=1 shows=CQCQCQ",

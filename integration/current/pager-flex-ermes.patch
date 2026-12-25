@@ -1,0 +1,295 @@
+diff --git a/core/radio/radio.h b/core/radio/radio.h
+index b052a258..837cdbf4 100644
+--- a/core/radio/radio.h
++++ b/core/radio/radio.h
+@@ -773,6 +773,7 @@ enum {
+ 	CW_SEND_CQ, CW_SEND_CALL, CW_SEND_73, CW_SEND_TEXT, CW_RX_RF_START,
+-	CW_RX_ACARS, CW_RX_AIS, CW_RX_POCSAG, CW_RX_VDL2
++	CW_RX_ACARS, CW_RX_AIS, CW_RX_POCSAG, CW_RX_VDL2, CW_RX_FLEX, CW_RX_ERMES
+ };
+ void radio_req_cw(uint8_t action, uint8_t wpm, uint16_t pitch_hz);
+-enum { RADIO_DATA_OFF, RADIO_DATA_ACARS, RADIO_DATA_AIS, RADIO_DATA_POCSAG, RADIO_DATA_VDL2 };
++enum { RADIO_DATA_OFF, RADIO_DATA_ACARS, RADIO_DATA_AIS, RADIO_DATA_POCSAG, RADIO_DATA_VDL2, RADIO_DATA_FLEX, RADIO_DATA_ERMES };
++// FLEX and ERMES pages are kept with POCSAG's (radio_pocsag_get): the prefix of each says which
+ #define RADIO_DAPNET		439987500u	// amateur paging in Europe
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index 18e284f3..0ef9a208 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -11573,2 +11573,4 @@ static void monitor_tick(radio_sm_t *sm, uint32_t now_ms)
+ #include "radio/vdl2_rx.h"
++#include "radio/flex_rx.h"
++#include "radio/ermes_rx.h"
+ #pragma GCC diagnostic pop
+@@ -11600,2 +11602,6 @@ static void data_rx_reset(radio_sm_t *sm)
+ 		vdl2_reset(sm->data_rx);
++	else if (sm->view.cw.data_mode == RADIO_DATA_FLEX)
++		flex_reset(sm->data_rx);
++	else if (sm->view.cw.data_mode == RADIO_DATA_ERMES)
++		ermes_reset(sm->data_rx);
+ 	else
+@@ -11811,2 +11817,36 @@ static void pocsag_feed(radio_sm_t *sm, pocsag_rx_t *r, const int16_t *pcm, unsi
+ 
++// FLEX and ERMES: each page kept with POCSAG's
++static void pager_keep(radio_sm_t *sm, const char *s, uint32_t now_ms)
++{
++	data_text_t t;
++	size_t n = strlen(s);
++	if (n > sizeof t.s - 1u)
++		n = sizeof t.s - 1u;
++	memcpy(t.s, s, n);
++	t.s[n] = 0;
++	t.len = (uint8_t)n;
++	t.sequence = 0;
++	text_keep(sm, KEPT_POCSAG, &t, now_ms);
++}
++
++static void flex_feed(radio_sm_t *sm, flex_rx_t *r, const int16_t *pcm, unsigned n, uint32_t now_ms)
++{
++	uint16_t good = r->good, bad = r->bad;
++	for (unsigned i = 0; i < n; i++)
++		if (flex_sample(r, pcm[i]))
++			pager_keep(sm, r->last.s, now_ms);
++	sm->view.cw.data_ok += (uint16_t)(r->good - good);
++	sm->view.cw.data_bad += (uint16_t)(r->bad - bad);
++}
++
++static void ermes_feed(radio_sm_t *sm, ermes_rx_t *r, const int16_t *pcm, unsigned n, uint32_t now_ms)
++{
++	uint16_t good = r->good, bad = r->bad_msgs;
++	for (unsigned i = 0; i < n; i++)
++		if (ermes_sample(r, pcm[i]))
++			pager_keep(sm, r->last.s, now_ms);
++	sm->view.cw.data_ok += (uint16_t)(r->good - good);
++	sm->view.cw.data_bad += (uint16_t)(r->bad_msgs - bad);
++}
++
+ // VDL2: a frame with a right FCS read; its ACARS kept as ACARS's, the rest (link frames, other protocols) only counted
+@@ -11836,2 +11876,4 @@ typedef union {		// one at a time
+ 	vdl2_rx_t vdl2;
++	flex_rx_t flex;
++	ermes_rx_t ermes;
+ } data_scratch_t;
+@@ -12000,3 +12042,4 @@ static void cw_tool_request(radio_sm_t *sm, uint32_t control, uint32_t now_ms)
+ 	unsigned mode = action == CW_RX_ACARS ? RADIO_DATA_ACARS : action == CW_RX_AIS ? RADIO_DATA_AIS :
+-			action == CW_RX_POCSAG ? RADIO_DATA_POCSAG : action == CW_RX_VDL2 ? RADIO_DATA_VDL2 : RADIO_DATA_OFF;
++			action == CW_RX_POCSAG ? RADIO_DATA_POCSAG : action == CW_RX_VDL2 ? RADIO_DATA_VDL2 :
++			action == CW_RX_FLEX ? RADIO_DATA_FLEX : action == CW_RX_ERMES ? RADIO_DATA_ERMES : RADIO_DATA_OFF;
+ 	if (sm->data_rx && action != CW_CANCEL && action != CW_RX_STOP)
+@@ -12017,2 +12060,4 @@ static void cw_tool_request(radio_sm_t *sm, uint32_t control, uint32_t now_ms)
+ 	case CW_RX_VDL2:
++	case CW_RX_FLEX:
++	case CW_RX_ERMES:
+ 		// VDL2 is D8PSK: on the air band, where FM channels receive AM, it needs the discriminator
+@@ -12204,2 +12249,10 @@ static void cw_receive_audio(radio_sm_t *sm, uint32_t now_ms)
+ 		}
++		if (sm->data_rx && sm->view.cw.data_mode == RADIO_DATA_FLEX) {
++			flex_feed(sm, sm->data_rx, samples, n, now_ms);
++			continue;
++		}
++		if (sm->data_rx && sm->view.cw.data_mode == RADIO_DATA_ERMES) {
++			ermes_feed(sm, sm->data_rx, samples, n, now_ms);
++			continue;
++		}
+ 		if (sm->data_rx) {
+diff --git a/core/radio/radio_task.c b/core/radio/radio_task.c
+index 2e542eb5..8ace7da6 100644
+--- a/core/radio/radio_task.c
++++ b/core/radio/radio_task.c
+@@ -816,3 +816,3 @@ void radio_req_cw(uint8_t action, uint8_t wpm, uint16_t pitch_hz)
+ {
+-	if (action != CW_PREVIEW_TEXT && action != CW_SEND_TEXT && action <= CW_RX_VDL2)
++	if (action != CW_PREVIEW_TEXT && action != CW_SEND_TEXT && action <= CW_RX_ERMES)
+ 		post(RREQ_CW_TOOL, cw_control(action, wpm, pitch_hz), pdMS_TO_TICKS(50));
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index 3b0492d8..fb1b50aa 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -4796,5 +4796,5 @@ msgstr "Pulse 1, sin escaneo"
+ #: core/ui/ui_menus.c
+-msgctxt "POCSAG_HINT"
+-msgid "1 DAPNET  0 Empty"
+-msgstr "1 DAPNET  0 Vacíos"
++msgctxt "PAGER_HINT"
++msgid "1 POCSAG 2 FLEX 3 ERMES"
++msgstr "1 POCSAG 2 FLEX 3 ERMES"
+ 
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index 6f49d2e0..dbc7d4e2 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -4796,5 +4796,5 @@ msgstr "Tapez 1, sans balayage"
+ #: core/ui/ui_menus.c
+-msgctxt "POCSAG_HINT"
+-msgid "1 DAPNET  0 Empty"
+-msgstr "1 DAPNET  0 Vides"
++msgctxt "PAGER_HINT"
++msgid "1 POCSAG 2 FLEX 3 ERMES"
++msgstr ""
+ 
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index 4c40f1f5..67577f54 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -4796,5 +4796,5 @@ msgstr "Premi 1, ferma scansione"
+ #: core/ui/ui_menus.c
+-msgctxt "POCSAG_HINT"
+-msgid "1 DAPNET  0 Empty"
+-msgstr "1 DAPNET  0 Vuoti"
++msgctxt "PAGER_HINT"
++msgid "1 POCSAG 2 FLEX 3 ERMES"
++msgstr ""
+ 
+diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
+index 6b92e45d..46c7f510 100644
+--- a/core/ui/lang/zh.po
++++ b/core/ui/lang/zh.po
+@@ -4798,4 +4798,4 @@ msgstr ""
+ #: core/ui/ui_menus.c
+-msgctxt "POCSAG_HINT"
+-msgid "1 DAPNET  0 Empty"
++msgctxt "PAGER_HINT"
++msgid "1 POCSAG 2 FLEX 3 ERMES"
+ msgstr ""
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index 9432ba8a..dbed471b 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -9566,2 +9566,16 @@ static bool acars_load(uint8_t store, uint16_t id)
+ 
++// A page, "NUMBER FIELD text": the number up to the first space (FLEX's capcodes reach ten digits), the field up to
++// the second (POCSAG's function and rate, FLEX's F and mode, ERMES's E), then the text, if any
++static const char *page_field(void)
++{
++	const char *s = strchr(acars_msg.text, ' ');
++	return s != NULL ? s + 1 : acars_msg.text + strlen(acars_msg.text);
++}
++
++static const char *page_text(void)
++{
++	const char *f = page_field(), *s = strchr(f, ' ');
++	return s != NULL ? s + 1 : f + strlen(f);
++}
++
+ // The message's own text, past the sequence number and flight its first ten characters are from an aircraft
+@@ -9570,3 +9584,3 @@ static const char *acars_parse(const char **flight)
+ {
+-	const char *t = acars_msg.text + RADIO_ACARS_BODY;
++	const char *t = acars_page ? page_text() : acars_msg.text + RADIO_ACARS_BODY;
+ 	*flight = NULL;
+@@ -9591,3 +9605,3 @@ static void acars_name(char *out, size_t cap)
+ 	acars_parse(&flight);
+-	for (unsigned i = 0; i < 7u; i++)
++	for (unsigned i = 0; acars_page ? c[i] != 0 && c[i] != ' ' : i < 7u; i++)	// a page's number whole
+ 		if (c[i] != '.' && c[i] != ' ')
+@@ -9999,4 +10013,4 @@ static const ui_scr_def_t ais_ship_screen = {
+ // --- POCSAG (pager messages, as the amateurs' DAPNET): on while the screen is open ---
+-// The last messages by their text, newest first; OK opens one, under its number. 1 tunes DAPNET's frequency, 0 keeps or
+-// drops the pages without text. Kept, opened and wrapped as ACARS's
++// The last messages by their text, newest first; OK opens one, under its number. 1 held tunes DAPNET's frequency, 0
++// keeps or drops the pages without text. Kept, opened and wrapped as ACARS's
+ static uint16_t pocsag_count(void)
+@@ -10009,2 +10023,10 @@ static const char *pocsag_body(void) { return data_body(TR(POCSAG_DENIED, "Press
+ 
++// The pager protocol listened for on this screen: POCSAG, FLEX or ERMES (keys 1, 2, 3, on the frequency tuned; 1 held,
++// POCSAG on DAPNET's). Their pages share the list
++static uint8_t pager_rx = CW_RX_POCSAG;
++static const char *pager_title(void)
++{
++	return pager_rx == CW_RX_FLEX ? "FLEX" : pager_rx == CW_RX_ERMES ? "ERMES" : "POCSAG";
++}
++
+ static void pocsag_item(uint16_t i, ui_item_t *it)
+@@ -10016,3 +10038,3 @@ static void pocsag_item(uint16_t i, ui_item_t *it)
+ 	} else {
+-		str_copy(it->label, sizeof it->label, acars_msg.text + RADIO_ACARS_BODY);
++		str_copy(it->label, sizeof it->label, page_text());
+ 		it->flags |= UI_ITEM_PREVIEW;
+@@ -10030,3 +10052,3 @@ static void pocsag_select(uint16_t i, bool hold)
+ 
+-static void pocsag_enter(void) { radio_req_cw(CW_RX_POCSAG, 0, 0); }
++static void pocsag_enter(void) { radio_req_cw(pager_rx, 0, 0); }
+ 
+@@ -10035,2 +10057,8 @@ static bool pocsag_key(const input_event_t *ev)
+ 	static bool empty;
++	// 1 held: POCSAG on DAPNET's frequency
++	if (ev->gesture == GESTURE_LONG && ev->action == ACT_DIGIT_0 + 1) {
++		pager_rx = CW_RX_POCSAG;
++		data_tune(RADIO_DAPNET, CW_RX_POCSAG);
++		return true;
++	}
+ 	if (ev->gesture != GESTURE_PRESS)
+@@ -10042,4 +10070,7 @@ static bool pocsag_key(const input_event_t *ev)
+ 			TR(ACARS_EMPTY_OFF, "Messages without text: off"));
+-	} else if (ev->action == ACT_DIGIT_0 + 1) {
+-		data_tune(RADIO_DAPNET, CW_RX_POCSAG);
++	} else if (ev->action >= ACT_DIGIT_0 + 1 && ev->action <= ACT_DIGIT_0 + 3) {	// POCSAG, FLEX or ERMES, on this frequency
++		pager_rx = ev->action == ACT_DIGIT_0 + 1 ? CW_RX_POCSAG : ev->action == ACT_DIGIT_0 + 2 ? CW_RX_FLEX : CW_RX_ERMES;
++		radio_req_cw(CW_RX_STOP, 0, 0);
++		pocsag_enter();
++		ui_toast(pager_title());
+ 	} else if (ev->action == ACT_SELECT && !ui_view()->cw.data_mode) {	// refused, or the channel changed: try again
+@@ -10053,4 +10084,4 @@ static bool pocsag_key(const input_event_t *ev)
+ static const ui_scr_def_t pocsag_screen = {
+-	.name = "pocsag", .flags = SF_LIST, .prefix = TRX(POCSAG_TITLE, "POCSAG"),
+-	.hint = TRN(POCSAG_HINT, "1 DAPNET  0 Empty"), .empty = TRN(ACARS_NONE, "No message yet"),
++	.name = "pocsag", .flags = SF_LIST, .title = pager_title,
++	.hint = TRN(PAGER_HINT, "1 POCSAG 2 FLEX 3 ERMES"), .empty = TRN(ACARS_NONE, "No message yet"),
+ 	.body = pocsag_body, .count = pocsag_count, .item = pocsag_item, .select = pocsag_select, .key = pocsag_key,
+@@ -10065,4 +10096,12 @@ static const char *pocsag_msg_body(void)
+ 	sb_init(&b, text, sizeof text);
+-	sb_chr(&b, acars_msg.text[8]);
+-	sb_str(&b, acars_msg.text[9] == '5' ? " 512 bit/s  " : acars_msg.text[9] == '1' ? " 1200 bit/s  " : " 2400 bit/s  ");
++	const char *f = page_field();
++	if (f[0] == 'F') {		// FLEX: its mode
++		sb_str(&b, f[1] == '1' ? "FLEX 1600 bit/s  " : f[1] == '2' ? "FLEX 3200 bit/s  " :
++			   f[1] == '3' ? "FLEX 3200/4  " : "FLEX 6400 bit/s  ");
++	} else if (f[0] == 'E') {
++		sb_str(&b, "ERMES 3125 bit/s  ");
++	} else {			// POCSAG: the function, A - D, and the rate
++		sb_chr(&b, f[0]);
++		sb_str(&b, f[1] == '5' ? " 512 bit/s  " : f[1] == '1' ? " 1200 bit/s  " : " 2400 bit/s  ");
++	}
+ 	sb_age_long(&b, ui_st.now_ms - acars_msg.ms);
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index 08dce03c..1702ecd5 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -2047,2 +2047,4 @@ void radio_req_cw(uint8_t command, uint8_t wpm, uint16_t pitch)
+ 	case CW_RX_VDL2:
++	case CW_RX_FLEX:
++	case CW_RX_ERMES:
+ 		view.cw.refused = (view.am || radio_am_channel(&view.ch)) != (command == CW_RX_ACARS) || view.scan ||
+@@ -2051,3 +2053,4 @@ void radio_req_cw(uint8_t command, uint8_t wpm, uint16_t pitch)
+ 		view.cw.data_mode = !view.cw.active ? RADIO_DATA_OFF : command == CW_RX_ACARS ? RADIO_DATA_ACARS :
+-			command == CW_RX_AIS ? RADIO_DATA_AIS : command == CW_RX_POCSAG ? RADIO_DATA_POCSAG : RADIO_DATA_VDL2;
++			command == CW_RX_AIS ? RADIO_DATA_AIS : command == CW_RX_POCSAG ? RADIO_DATA_POCSAG :
++			command == CW_RX_FLEX ? RADIO_DATA_FLEX : command == CW_RX_ERMES ? RADIO_DATA_ERMES : RADIO_DATA_VDL2;
+ 		view.cw.data_ok = view.cw.data_bad = 0;
+diff --git a/tests/host/uiSignalToolsTest.c b/tests/host/uiSignalToolsTest.c
+index 723abb13..979b9d07 100644
+--- a/tests/host/uiSignalToolsTest.c
++++ b/tests/host/uiSignalToolsTest.c
+@@ -429,3 +429,6 @@ static void pocsag_test(const sim_geom_t *screen)
+ 	CHECK(!sim_view()->cw.data_mode && strcmp(list->body(), "Press 1, stop scan") == 0);
+-	CHECK(run("1") && sim_view()->ch.rx_hz == RADIO_DAPNET && sim_view()->cw.data_mode == RADIO_DATA_POCSAG);
++	// 1 held tunes DAPNET's frequency; 1 alone listens for POCSAG where the radio is
++	CHECK(run("long:1") && sim_view()->ch.rx_hz == RADIO_DAPNET && sim_view()->cw.data_mode == RADIO_DATA_POCSAG);
++	CHECK(run("2") && sim_view()->cw.data_mode == RADIO_DATA_FLEX && sim_view()->ch.rx_hz == RADIO_DAPNET);
++	CHECK(run("1") && sim_view()->cw.data_mode == RADIO_DATA_POCSAG && sim_view()->ch.rx_hz == RADIO_DAPNET);
+ 	CHECK(run("page:2000123_D1_M50AIB12AB_is_not_a_flight_in_a_page:_it_stays_whole_73"));
+@@ -441,2 +444,14 @@ static void pocsag_test(const sim_geom_t *screen)
+ 	CHECK(strncmp(item.label, "M50AIB12AB is", 13) == 0);
++	// FLEX and ERMES pages share the list: a capcode of nine digits, and ERMES's one-letter field (the list took the
++	// text from a fixed place, POCSAG's, and lost ERMES's first character)
++	CHECK(run("back expect:screen=pocsag page:420150413_F4_Long_capcode_page page:2800853_E_EA1NK:_ERMES_test"));
++	list->item(0, &item);
++	CHECK(strncmp(item.label, "EA1NK: ERMES", 12) == 0);
++	list->item(1, &item);
++	CHECK(strncmp(item.label, "Long capcode", 12) == 0);
++	list->select(0, false);
++	CHECK(strcmp(msg->title(), "2800853") == 0 && strncmp(msg->body(), "ERMES 3125 bit/s", 16) == 0);
++	CHECK(run("back expect:screen=pocsag"));
++	list->select(1, false);
++	CHECK(strcmp(msg->title(), "420150413") == 0 && strncmp(msg->body(), "FLEX 6400 bit/s", 15) == 0);
+ 	CHECK(run("back expect:screen=pocsag back") && !sim_view()->cw.data_mode && sim_rec.tx_count == 0);

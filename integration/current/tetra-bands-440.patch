@@ -1,0 +1,26 @@
+diff --git a/core/tetra/tetra_scan.c b/core/tetra/tetra_scan.c
+index f70b3b5..f701109 100644
+--- a/core/tetra/tetra_scan.c
++++ b/core/tetra/tetra_scan.c
+@@ -23,6 +23,8 @@ const tetra_band_t tetra_bands[TETRA_BANDS] = {
+ 	// Appended, so a saved band keeps its number: the emergency services' uplink (direct mode and terminals there), and
+ 	// the lower 10 MHz. 380-400 at once doesn't fit TETRA_SCAN_CHANS
+ 	{ 380000000u, 385000000u }, { 380000000u, 390000000u },
++	// 440-460, as lyra's search has them (#584): with 460-470 above, the whole 440-470 MHz range
++	{ 440000000u, 450000000u }, { 450000000u, 460000000u },
+ };
+ 
+ static void tuned(tetra_scan_t *s, uint32_t hz, uint32_t now)
+diff --git a/core/tetra/tetra_scan.h b/core/tetra/tetra_scan.h
+index 18f66bf..15adf77 100644
+--- a/core/tetra/tetra_scan.h
++++ b/core/tetra/tetra_scan.h
+@@ -61,7 +61,7 @@ typedef struct {
+ 
+ // The bands TETRA uses, for a choice: the downlinks, as portapack-tetra's
+ typedef struct { uint32_t lo_hz, hi_hz; } tetra_band_t;
+-#define TETRA_BANDS		8
++#define TETRA_BANDS		10
+ extern const tetra_band_t tetra_bands[TETRA_BANDS];
+ 
+ // The band searched: false (and no band) when it has more than TETRA_SCAN_CHANS channels

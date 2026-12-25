@@ -1,0 +1,255 @@
+diff --git a/core/ui/gfx.c b/core/ui/gfx.c
+index c5812a13..52d30d7b 100644
+--- a/core/ui/gfx.c
++++ b/core/ui/gfx.c
+@@ -14,7 +14,8 @@ static int clip_x0, clip_y0, clip_x1, clip_y1;	// panel coordinates, x1, y1 excl
+ // The viewport (the board's safe area): every drawing call takes coordinates relative to it
+ static int ox, oy, vw, vh;
+ static int ox_full, vw_full;	// the viewport without gfx_inset_x's margins
+-static uint32_t row_hash[GFX_MAX_ROWS];
++#define HASH_ROWS	4	// rows per hash (RadioFoundry #2214: a quarter of the table, about 960 B less RAM here)
++static uint32_t row_hash[(GFX_MAX_ROWS + HASH_ROWS - 1u) / HASH_ROWS];	// of each group of rows as last sent (hash_rows)
+ static bool all_dirty;
+ static volatile uint32_t frames_begun, frames_done;
+ #if CONFIG_NET_WEBCTL
+@@ -897,11 +898,14 @@ int gfx_pill(const font_t *f, int x, int y, int h, const char *s, color_t fg, co
+ 	return w;
+ }
+ 
+-static uint32_t hash_row(int y)
++// One hash for HASH_ROWS rows from y (fewer at the bottom of the panel): a quarter of the table of a hash per row, and
++// still 32 bits, so a change is missed about once in 4 billion. A change to one row of the group sends the whole group
++static uint32_t hash_rows(int y)
+ {
+ 	const uint8_t *p = (const uint8_t *)fb_words + y * stride;
++	int n = (y + HASH_ROWS < height ? HASH_ROWS : height - y) * stride;
+ 	uint32_t h = 2166136261u;	// FNV-1a
+-	for (int i = 0; i < stride; i++)
++	for (int i = 0; i < n; i++)
+ 		h = (h ^ p[i]) * 16777619u;
+ 	return h;
+ }
+@@ -932,9 +936,14 @@ void gfx_flush(void)
+ #endif
+ 	int band = -1;
+ 	for (int y = 0; y < height; y++) {
+-		uint32_t h = hash_row(y);
+-		bool changed = all_dirty || h != row_hash[y];
+-		row_hash[y] = h;
++		bool changed;
++		if (y % HASH_ROWS == 0) {
++			uint32_t h = hash_rows(y);
++			changed = all_dirty || h != row_hash[y / HASH_ROWS];
++			row_hash[y / HASH_ROWS] = h;
++		} else {
++			changed = band >= 0;	// as the group's first row
++		}
+ #if CONFIG_NET_WEBCTL
+ 		if (changed)
+ 			row_new[y >> 3] |= (uint8_t)(1u << (y & 7));
+diff --git a/docs/dev/stack-check.md b/docs/dev/stack-check.md
+index 191dfb7c..d8ae20c3 100644
+--- a/docs/dev/stack-check.md
++++ b/docs/dev/stack-check.md
+@@ -71,9 +71,8 @@ The AMBE+2 codec runs on the audio task's stack: 4046 bytes measured on an STM32
+ `stm32_codec_call` counts 4104 with the veneer. The HR_C7000 builds call the same library by address with 4096 bytes
+ assumed (not measured on C-SKY).
+ 
+-A few C library paths need arguments RadioFoundry never passes and are cut with `lib` lines: newlib's `strstr` for needles of
+-32 characters or more, and the floating point conversions of `printf`. Check the comment in the table before adding a
+-call that breaks the assumption (a long `strstr` needle, `%f`).
++One C library path needs arguments RadioFoundry never passes and is cut with a `lib` line: the floating point conversions of
++`printf`. Check the comment in the table before adding a call that breaks the assumption (`%f`).
+ 
+ ## Reading the report
+ 
+diff --git a/platform/hrc7000/strstr.c b/platform/hrc7000/strstr.c
+new file mode 100644
+index 00000000..1225c7f1
+--- /dev/null
++++ b/platform/hrc7000/strstr.c
+@@ -0,0 +1,19 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 The RadioFoundry Authors
++// A small strstr in place of newlib's two-way search, 1.6 KB, for the few short strings searched here. The linker
++// takes it before newlib's.
++#include <stddef.h>
++#include <stdint.h>
++
++__attribute__((used)) char *strstr(const char *s, const char *find)
++{
++	for (;; s++) {
++		size_t i = 0;
++		while (find[i] != '\0' && s[i] == find[i])
++			i++;
++		if (find[i] == '\0')
++			return (char *)(uintptr_t)s;
++		if (s[i] == '\0')
++			return NULL;	// the text ended inside the match: no later start is longer
++	}
++}
+diff --git a/tests/host/Makefile b/tests/host/Makefile
+index c6c61f1f..c382c21b 100644
+--- a/tests/host/Makefile
++++ b/tests/host/Makefile
+@@ -1619,6 +1619,12 @@ TESTS   += hrc7000IrqStallTest
+ hrc7000IrqStallTest: hrc7000IrqStallTest.c $(ROOT)/platform/hrc7000/irq_stall.h
+ 	$(CC) $(CFLAGS) -Wshadow -o $@ hrc7000IrqStallTest.c
+ 
++# The HR_C7000's small text search (platform/hrc7000/strstr.c) against the computer's own
++TESTS   += hrc7000StrstrTest
++
++hrc7000StrstrTest: hrc7000StrstrTest.c $(ROOT)/platform/hrc7000/strstr.c
++	$(CC) $(CFLAGS) -Wshadow -o $@ hrc7000StrstrTest.c
++
+ # The HR_C7000 codec slot (platform/hrc7000/codec_slot.h): versions 1 and 2, the move, the refusals, and the slot
+ # tools/hrc7000_codec.py writes (docs/spec/codec-placement.md)
+ TESTS   += hrc7000CodecSlotTest
+@@ -1628,7 +1634,7 @@ hrc7000CodecSlotTest: hrc7000CodecSlotTest.c $(ROOT)/platform/hrc7000/codec_slot
+ 
+ run: run-platform
+ run-platform: bk4819Test at1141Test fd6818shTest superhetTest rfbusI2cTest hrc7000ClockTest hrc7000UartFormatTest hrc7000CodecSlotTest \
+-		hrc7000IrqStallTest hrc7000UartIdleTest hrc7000RfburstTest
++		hrc7000IrqStallTest hrc7000UartIdleTest hrc7000RfburstTest hrc7000StrstrTest
+ 	./bk4819Test
+ 	./at1141Test
+ 	./fd6818shTest
+@@ -1639,6 +1645,7 @@ run-platform: bk4819Test at1141Test fd6818shTest superhetTest rfbusI2cTest hrc70
+ 	./hrc7000UartIdleTest
+ 	./hrc7000IrqStallTest
+ 	./hrc7000RfburstTest
++	./hrc7000StrstrTest
+ 	python3 -I $(ROOT)/tools/hrc7000_codec.py --test-slot hrc7000_test_slot.bin
+ 	./hrc7000CodecSlotTest hrc7000_test_slot.bin
+ .PHONY: run-platform
+diff --git a/tests/host/gfxTest.c b/tests/host/gfxTest.c
+index 743b797d..548942ba 100644
+--- a/tests/host/gfxTest.c
++++ b/tests/host/gfxTest.c
+@@ -635,6 +635,35 @@ static void test_cjk_text(void)
+ }
+ #endif
+ 
++// Rows are hashed in groups of 4: a change to any row sends its group, and a panel whose height isn't a multiple of 4
++// ends with a shorter group (RadioFoundry #2214)
++static void test_row_groups(void)
++{
++	static hal_display_t d;
++	d = disp;
++	d.width = 160; d.height = 118; d.bpp = 16;
++	d.inset_top = d.inset_bottom = d.inset_left = d.inset_right = 0;
++	CHECK(gfx_init(&d) && gfx_height() == 118);
++	gfx_clear(0);
++	gfx_flush();
++	gfx_pixel(3, 5, RGB565(255, 0, 0));
++	flushes = flushed_rows = 0;
++	gfx_flush();
++	CHECK(flushes == 1 && flushed_rows == 4);
++	gfx_pixel(3, 8, RGB565(255, 0, 0));
++	gfx_pixel(3, 11, RGB565(0, 255, 0));
++	flushes = flushed_rows = 0;
++	gfx_flush();
++	CHECK(flushes == 1 && flushed_rows == 4);
++	gfx_pixel(3, 117, RGB565(255, 0, 0));
++	flushes = flushed_rows = 0;
++	gfx_flush();
++	CHECK(flushes == 1 && flushed_rows == 2);
++	flushes = 0;
++	gfx_flush();
++	CHECK(flushes == 0);
++}
++
+ int main(void)
+ {
+ 	mkdir("out", 0755);
+@@ -734,7 +763,7 @@ int main(void)
+ 	CHECK(gfx_row_next(0) < 0);
+ 	gfx_frame_begin();
+ 	CHECK(!gfx_frame_idle(&seq));
+-	gfx_fill(10, 50, 20, 4, RGB565(255, 0, 255));
++	gfx_fill(10, 48, 20, 4, RGB565(255, 0, 255));	// one group of hashed rows
+ 	flushed_rows = 0;
+ 	gfx_flush();
+ 	CHECK(gfx_frame_idle(&seq2) && seq2 == seq);
+@@ -802,6 +831,7 @@ int main(void)
+ 	test_pass_wait();
+ 	test_idle_pill_contrast();
+ 	test_night_green();
++	test_row_groups();
+ 	test_big_text();
+ 	test_hc_strip_white();
+ 	test_black_orange();
+diff --git a/tests/host/hrc7000StrstrTest.c b/tests/host/hrc7000StrstrTest.c
+new file mode 100644
+index 00000000..ed425b65
+--- /dev/null
++++ b/tests/host/hrc7000StrstrTest.c
+@@ -0,0 +1,54 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 The RadioFoundry Authors
++// The HR_C7000 build's strstr (platform/hrc7000/strstr.c) against this computer's own
++#include <stdio.h>
++#include <string.h>
++
++// Its own name here, so that the test doesn't replace the C library's under the sanitizers
++#define strstr	small_strstr
++#include "../../platform/hrc7000/strstr.c"
++#undef strstr
++
++static int failures;
++
++#define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
++
++static void search(const char *s, const char *find)
++{
++	CHECK(small_strstr(s, find) == strstr(s, find));
++}
++
++int main(void)
++{
++	search("", "");
++	search("", "a");
++	search("abc", "");
++	search("abc", "abc");
++	search("abc", "abcd");	// the text ends inside the match
++	search("aab", "ab");	// a match that starts inside a failed one
++	search("aaaab", "aab");
++	search("ababac", "abac");
++	search("pos=1&section=2", "section=");
++	search("section", "section=");
++	search("left  mid  end", "  ");
++	search("caf\xC3\xA9", "\xC3\xA9");
++	// Every text of up to 6 letters against every one of up to 3, over two letters
++	for (unsigned a = 0; a < 127; a++) {
++		for (unsigned b = 0; b < 15; b++) {
++			char s[8], f[8];
++			unsigned len = 0;
++			for (unsigned v = a + 1u; v > 1u; v >>= 1)
++				s[len++] = (v & 1u) ? 'a' : 'b';
++			s[len] = '\0';
++			len = 0;
++			for (unsigned v = b + 1u; v > 1u; v >>= 1)
++				f[len++] = (v & 1u) ? 'a' : 'b';
++			f[len] = '\0';
++			search(s, f);
++		}
++	}
++
++	if (failures == 0)
++		printf("hrc7000Strstr: all passed\n");
++	return failures != 0;
++}
+diff --git a/tools/stack_check_edges.txt b/tools/stack_check_edges.txt
+index f6cfd66c..ef309ceb 100644
+--- a/tools/stack_check_edges.txt
++++ b/tools/stack_check_edges.txt
+@@ -35,9 +35,6 @@ call enter_stub @flash_stub
+ # walk: check the reason still holds when adding a call.
+ # vPortYield (C-SKY port, assembly): saves the 17-word frame the port overhead already counts
+ lib vPortYield 0
+-# newlib's strstr takes its table-driven path (1 KB of stack on C-SKY) only for needles of 32 characters or more;
+-# every strstr in RadioFoundry searches for a short literal
+-lib two_way_long_needle 0
+ # Floating point conversions (%e %f %g) only: RadioFoundry formats with %d and %s (snprintf in core/dmr). Without them the
+ # C-SKY newlib's snprintf needs about 0.6 KB, with them 2 KB
+ lib _dtoa_r 0

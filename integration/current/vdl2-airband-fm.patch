@@ -1,0 +1,34 @@
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index 1aeb1e2..39ed60f 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -1223,4 +1223,4 @@ static bool tune(radio_sm_t *sm, uint32_t now_ms)
+ #if CONFIG_AM_RX
+-	sm->view.am = radio_am_channel(&sm->view.ch) ||
+-		(sm->view.vfo_am && radio_am_vfo_allowed(sm->view.ch.rx_hz));
++	sm->view.am = !sm->data_fm && (radio_am_channel(&sm->view.ch) ||
++		(sm->view.vfo_am && radio_am_vfo_allowed(sm->view.ch.rx_hz)));
+ #endif
+@@ -12066,2 +12066,7 @@ static void cw_tool_request(radio_sm_t *sm, uint32_t control, uint32_t now_ms)
+ 	case CW_RX_VDL2:
++		// VDL2 is D8PSK: on the air band, where FM channels receive AM, it needs the discriminator
++		if (mode == RADIO_DATA_VDL2 && sm->view.am && !sm->data_fm && radio_am_band(sm->view.ch.rx_hz)) {
++			sm->data_fm = true;
++			tune(sm, now_ms);
++		}
+ 		if (cw_channel_ok(sm, mode) && !sm->view.cw.preview && !sm->cw_audio_guard) {
+@@ -12110,2 +12115,6 @@ static void cw_tool_request(radio_sm_t *sm, uint32_t control, uint32_t now_ms)
+ 		cw_receive_stop(sm);
++		if (sm->data_fm) {
++			sm->data_fm = false;
++			tune(sm, now_ms);	// AM again on the air band
++		}
+ 		break;
+diff --git a/core/radio/radio_sm.h b/core/radio/radio_sm.h
+index 8aee4da..cface10 100644
+--- a/core/radio/radio_sm.h
++++ b/core/radio/radio_sm.h
+@@ -714,2 +714,3 @@ typedef struct {
+ #endif
++	bool data_fm;			// VDL2: the air band through the FM discriminator, not AM (read by tune)
+ #if CONFIG_CW

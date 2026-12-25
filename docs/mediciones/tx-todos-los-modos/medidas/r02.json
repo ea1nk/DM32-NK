@@ -1,0 +1,15 @@
+{
+ "adc_peak": 46.0,
+ "seconds": 3.46,
+ "offset_hz": 58.95522152768801,
+ "dev_p99_hz": 586.5823883507421,
+ "dev_p999_hz": 756.0550519835776,
+ "dev_rms_hz": 257.2317235759178,
+ "obw99_hz": 866.6992187499999,
+ "acp_lower_db": -44.729078844668905,
+ "acp_lower_floor_db": -45.154600293433845,
+ "acp_lower_net_db": null,
+ "acp_upper_db": -44.68759698780839,
+ "acp_upper_floor_db": -45.128138234403615,
+ "acp_upper_net_db": null
+}

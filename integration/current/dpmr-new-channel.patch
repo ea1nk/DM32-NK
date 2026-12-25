@@ -1,0 +1,52 @@
+SPDX-License-Identifier: AGPL-3.0-only
+Copyright (c) 2026 EA1NK
+
+A new dPMR channel (New from current) keeps its block: its rows never count as changed.
+
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index 5ee0a392..a2d81544 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -4444,8 +4444,10 @@ static bool ced_write(uint16_t num, bool as_new)
+ #endif
+ 	(void)as_new;
+ #if CONFIG_NXDN
+-	if (ced_ch.kind == CODEPLUG_KIND_DPMR && (ced_changed(CE_DPMR_ADDR) || ced_changed(CE_DPMR_CODE) ||
+-						  ced_changed(CE_DPMR_OWN) || ced_changed(CE_DPMR_DEST)))
++	// A new channel's rows never count as changed: its block goes whenever it has an address
++	if (ced_ch.kind == CODEPLUG_KIND_DPMR && ((ced_new && ced_dpmr.own != 0) || ced_changed(CE_DPMR_ADDR) ||
++						  ced_changed(CE_DPMR_CODE) || ced_changed(CE_DPMR_OWN) ||
++						  ced_changed(CE_DPMR_DEST)))
+ 		return ui_svc_write_channel_dpmr(num, &ced_ch, ced_src, &ced_dpmr);
+ #endif
+ #if CONFIG_DSTAR
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index 0066eef4..dc4b37f4 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -3699,6 +3699,11 @@ static bool check(const char *kv, char *err, size_t len)
+ 		const channel_t *saved = n_edits ? &sim_edits[n_edits - 1].ch : NULL;
+ 		snprintf(got, sizeof got, "%u", saved != NULL ? (unsigned)saved->kind : 0u);
+ 	}
++#if CONFIG_NXDN
++	else if (strcmp(key, "saved_dpmr_own") == 0) {	// the own address of the dPMR block stored, 0: none
++		snprintf(got, sizeof got, "%u", dpmr_has ? (unsigned)dpmr_saved.own : 0u);
++	}
++#endif
+ 	else if (strcmp(key, "saved_rxonly_hz") == 0) {
+ 		const channel_t *saved = n_edits ? &sim_edits[n_edits - 1].ch : NULL;
+ 		snprintf(got, sizeof got, "%u", saved != NULL && saved->rx_only ? (unsigned)saved->rx_hz : 0);
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index b32ab840..203697a6 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -366,6 +366,9 @@ static const flow_t flows[] = {
+ 	  "ok 1 2 3 4 5 6 7 ok down ok 7 6 5 4 3 quick quick ok", "focus=Destination shows=76543** shows=1234567", 22, false },
+ 	{ "dPMR channel: a Common ID over 255", "p25 dpmr dlmode:nxdn ok 5 up up up ok down down ok down down down",
+ 	  "ok 9 9 9 ok", "toast=ISF:_1_to_255", 5, false },
++	// A new channel (New from current) keeps its block too: ISF own ID 5 is address 0x05FFFF
++	{ "dPMR new channel: its block is saved", "p25 dpmr dlmode:nxdn ok 5 up up up ok down down ok down down down",
++	  "ok 5 ok long:ok", "writes=1 saved_kind=10 saved_dpmr_own=393215", 4, true },
+ 	{ "stored NXDN channel as FM: Save asks", "chkind:3,nxdn ok 5 ok down down ok", "long:ok",
+ 	  "screen=discard shows=Save_as_FM? shows=NXDN_settings_will_be shows=removed writes=0", 1, false },
+ #endif

@@ -1,0 +1,744 @@
+diff --git a/core/debuglink/debuglink_view_nxdn.c b/core/debuglink/debuglink_view_nxdn.c
+index 61ca62cc..9679e706 100644
+--- a/core/debuglink/debuglink_view_nxdn.c
++++ b/core/debuglink/debuglink_view_nxdn.c
+@@ -49,6 +49,13 @@ void debuglink_view_nxdn(const radio_view_t *v, dl_text_t *t)
+ 	dl_text(t, "nxdn.voice_held=%u\nnxdn.fec_bits=%u\nnxdn.ran_rejects=%u\nnxdn.rx_chunks=%u\n",
+ 		(unsigned)c.voice_held, (unsigned)c.fec_bits, (unsigned)c.ran_rejects, (unsigned)c.rx_chunks);
+ 	dl_text(t, "nxdn.tx_underruns=%u\nnxdn.tx_syms=%u\n", (unsigned)c.tx_underruns, (unsigned)c.tx_syms);
++	// Data calls heard (TS 1-B 5): how many, Icom positions taken to the station list, without a good Message CRC,
++	// and the last one's first octets
++	dl_text(t, "nxdn.data_rx=%u\nnxdn.data_pos=%u\nnxdn.data_no_crc=%u\n", (unsigned)c.data_rx, (unsigned)c.data_pos,
++		(unsigned)c.data_no_crc);
++	char hex[2 * RADIO_NXDN_DATA_HEX + 1];
++	if (radio_nxdn_last_data(hex, sizeof hex))
++		dl_text(t, "nxdn.data_last=%s\n", hex);
+ #else
+ 	(void)v;
+ 	dl_text(t, "nxdn.built=0\n");
+diff --git a/core/nxdn/nxdn.h b/core/nxdn/nxdn.h
+index af43645d..398658f1 100644
+--- a/core/nxdn/nxdn.h
++++ b/core/nxdn/nxdn.h
+@@ -85,6 +85,11 @@
+ #define NXDN_DCALL_BLOCK_BYTES	20
+ #define NXDN_DCALL_MAX_BLOCKS	5
+ #define NXDN_DATA_GPS		0x06
++#define NXDN_DCALL_CRC_BYTES	4	// the Message CRC after the user data, before the null pad octets (TS 1-B 5.5)
++#define NXDN_DCALL_RX_BLOCKS	8	// the longest packet taken on receive: 160 octets, an Icom position and a text
++// The Message CRC (TS 1-A 9.3): CRC-32 x^32+x^26+x^23+x^22+x^16+x^12+x^11+x^10+x^8+x^7+x^5+x^4+x^2+x+1, the register
++// set to ones, the bits in from the first octet's MSB, sent MSB first and not inverted
++uint32_t nxdn_msg_crc(const uint8_t *p, uint16_t n);
+ // Call type (6.5.x)
+ #define NXDN_CALL_BROADCAST	0
+ #define NXDN_CALL_GROUP		1		// conference group call
+@@ -128,8 +133,8 @@ static inline uint8_t nxdn_msg_type(const uint8_t *msg) { return msg[0] & 0x3F;
+ // ── Frame fields. hard: the frame (NXDN_FRAME_BYTES), soft: one value per symbol (AIR_SOFT_OUTER at +3) or NULL ──
+ // The decoders' memory, the caller's: the Viterbi decisions and the depunctured soft bits of a FACCH1, the longest
+ typedef struct {
+-	uint16_t dec[176];
+-	int8_t soft[352];
++	uint16_t dec[204];	// the UDCH's 203 steps, the longest
++	int8_t soft[408];
+ } nxdn_fec_work_t;
+ 
+ // FSW and LICH; the rest of the frame is left as it was
+@@ -168,6 +173,8 @@ int nxdn_lcac_get(const uint8_t *hard, const int8_t *soft, nxdn_fec_work_t *w, u
+ #define NXDN_UDCH_BYTES		23
+ #define NXDN_UDCH_MSG_BYTES	22
+ void nxdn_udch_put(uint8_t *frame, const uint8_t in[NXDN_UDCH_BYTES]);
++// The bit errors corrected, or -1 when the CRC failed
++int nxdn_udch_get(const uint8_t *hard, const int8_t *soft, nxdn_fec_work_t *w, uint8_t out[NXDN_UDCH_BYTES]);
+ // n = 0..3. The 72 bits as on air, descrambled: their FEC is the voice path's (docs/spec/nxdn.md 5)
+ void nxdn_vch_put(uint8_t *frame, uint8_t n, const uint8_t in[NXDN_EHR_BYTES]);
+ void nxdn_vch_get(const uint8_t *hard, uint8_t n, uint8_t out[NXDN_EHR_BYTES]);
+@@ -189,6 +196,7 @@ typedef struct {
+ 	int16_t rssi_dbm;
+ 	const uint8_t *hard;	// the frame as on air
+ 	const int8_t *soft;	// or NULL
++	const uint8_t *udch;	// a UDCH frame (a data call) of our RAN: its message, NXDN_UDCH_MSG_BYTES; else NULL
+ } nxdn_rx_frame_t;
+ 
+ typedef struct {
+@@ -210,6 +218,7 @@ typedef struct {
+ 	void (*cac)(const uint8_t *msg, void *ctx);
+ 	void *cac_ctx;
+ 	uint32_t cac_ok, cac_fail;
++	uint32_t udch_fail;	// UDCH frames whose CRC failed
+ } nxdn_rx_t;
+ 
+ extern const air_mode_t nxdn_air_mode;		// 4800 bit/s (2400 symbols/s, 6.25 kHz channel)
+@@ -231,11 +240,24 @@ typedef struct {
+ 	int16_t rssi_dbm;
+ } nxdn_call_t;
+ 
++// A data call heard (DCALL_HDR then DCALL blocks in UDCH frames)
++typedef struct {
++	uint16_t src, dst;
++	bool group;		// to a group, else to a unit
++	bool confirmed;		// its sender waits for an answer (DCALL_ACK)
++	bool crc_ok;
++	uint8_t len;
++	const uint8_t *data;
++} nxdn_data_t;
++
+ typedef struct {
+ 	void (*start)(const nxdn_call_t *c, void *ctx);
+ 	void (*update)(const nxdn_call_t *c, void *ctx);	// a field changed
+ 	void (*voice)(const uint8_t ehr[NXDN_EHR_BYTES], void *ctx);
+ 	void (*end)(void *ctx);
++	// A data call's packet, whole (TS 1-B 5.4, unconfirmed or confirmed; no answer is sent): the user data without
++	// the Message CRC and the pad octets. crc_ok: its Message CRC matched (false: none, or a wrong one). NULL: dropped
++	void (*data)(const nxdn_data_t *d, void *ctx);
+ } nxdn_call_sink_t;
+ 
+ typedef struct {
+@@ -259,6 +281,16 @@ typedef struct {
+ 	uint8_t sf_parts;		// bit k: part k is in
+ 	int8_t sf_next;			// the part expected next, -1 none
+ 	nxdn_call_stats_t stats;
++	// The data call coming in: its header's fields, the blocks in so far (bit k: block number k), and their octets
++	struct {
++		bool on;
++		uint16_t src, dst;
++		bool group, confirmed;
++		uint8_t blocks, pad;
++		uint16_t have;
++		uint8_t data[NXDN_DCALL_RX_BLOCKS * NXDN_DCALL_BLOCK_BYTES];
++	} dc;
++	uint32_t data_ok, data_bad;	// packets handed on, packets dropped (blocks missing or past NXDN_DCALL_RX_BLOCKS)
+ #if CONFIG_NXDN_SCRAMBLER
+ 	uint16_t scramble_key;	// the seed of this call; 0 means unavailable
+ 	volatile bool scramble_recheck;	// keyring changed; re-evaluate before the next voice frame
+@@ -300,6 +332,7 @@ typedef struct {
+ 	// A data call sent after the release (nxdn_call_tx_data): its blocks, how many, the next one to send
+ 	uint8_t data[NXDN_DCALL_MAX_BLOCKS * NXDN_DCALL_BLOCK_BYTES];
+ 	uint8_t data_blocks, data_next;
++	uint8_t data_pad;	// null octets after the Message CRC in the last block
+ #if CONFIG_NXDN_SCRAMBLER
+ 	uint16_t scramble_key;	// the seed of this transmission; 0 means clear or AES
+ #endif
+@@ -331,8 +364,8 @@ bool nxdn_call_tx_voice(nxdn_call_tx_t *t, const uint8_t ehr[NXDN_EHR_BYTES]);
+ // release frame
+ void nxdn_call_tx_end(nxdn_call_tx_t *t, const uint8_t silence[NXDN_EHR_BYTES]);
+ bool nxdn_call_tx_done(const nxdn_call_tx_t *t);
+-// After the voice call's release, send len octets (at most NXDN_DCALL_MAX_BLOCKS blocks; the last one filled with
+-// zeros) as one unconfirmed data call from the same unit to the same destination: DCALL_HDR, the blocks numbered down
++// After the voice call's release, send len octets with their Message CRC (at most NXDN_DCALL_MAX_BLOCKS blocks in all;
++// the last one filled with nulls) as one unconfirmed data call from the same unit to the same destination: DCALL_HDR, the blocks numbered down
+ // to 0, TX_REL, each in a UDCH frame. Between begin and nxdn_call_tx_end; not for bursts. False: too long, or too late
+ bool nxdn_call_tx_data(nxdn_call_tx_t *t, const uint8_t *data, uint8_t len);
+ 
+diff --git a/core/nxdn/nxdn_call.c b/core/nxdn/nxdn_call.c
+index 756b097a..e5ad9abb 100644
+--- a/core/nxdn/nxdn_call.c
++++ b/core/nxdn/nxdn_call.c
+@@ -259,6 +259,81 @@ static void type_d_frame(nxdn_call_rx_t *c, const nxdn_rx_frame_t *f, uint8_t pa
+ 	}
+ }
+ 
++// ── Data calls (TS 1-A 6.4.1.3-4, TS 1-B 5): DCALL_HDR, the blocks numbered down to 0, then TX_REL ──
++// A packet with every block in: the user data before its Message CRC and pad octets. A packet whose CRC doesn't hold
++// is still handed on, whole less its trailing nulls (our own builds before 2026-12-25 sent none), marked as such
++static void data_done(nxdn_call_rx_t *c)
++{
++	uint16_t total = (uint16_t)(c->dc.blocks * NXDN_DCALL_BLOCK_BYTES), n = total;
++	bool crc_ok = false;
++
++	if (c->dc.pad + NXDN_DCALL_CRC_BYTES <= total) {
++		uint16_t k = (uint16_t)(total - c->dc.pad - NXDN_DCALL_CRC_BYTES);
++		const uint8_t *q = &c->dc.data[k];
++		uint32_t got = (uint32_t)q[0] << 24 | (uint32_t)q[1] << 16 | (uint32_t)q[2] << 8 | q[3];
++
++		if (nxdn_msg_crc(c->dc.data, k) == got) {
++			crc_ok = true;
++			n = k;
++		}
++	}
++	if (!crc_ok)
++		while (n > 0 && c->dc.data[n - 1] == 0)
++			n--;
++	c->dc.on = false;
++	c->data_ok++;
++	if (c->sink->data && n > 0) {
++		nxdn_data_t d = { .src = c->dc.src, .dst = c->dc.dst, .group = c->dc.group, .confirmed = c->dc.confirmed,
++				  .crc_ok = crc_ok, .len = (uint8_t)n, .data = c->dc.data };
++		c->sink->data(&d, c->ctx);
++	}
++}
++
++static void data_msg_in(nxdn_call_rx_t *c, const uint8_t *m)
++{
++	switch (nxdn_msg_type(m)) {
++	case NXDN_MSG_DCALL_HDR: {
++		uint8_t blocks = (uint8_t)((m[8] & 0x0F) + 1);
++
++		if (c->dc.on)
++			c->data_bad++;		// the one before never came whole
++		c->dc.on = blocks <= NXDN_DCALL_RX_BLOCKS;
++		if (!c->dc.on) {
++			c->data_bad++;
++			break;
++		}
++		c->dc.src = (uint16_t)(m[3] << 8 | m[4]);
++		c->dc.dst = (uint16_t)(m[5] << 8 | m[6]);
++		c->dc.group = (m[2] >> 5) != NXDN_CALL_INDIVIDUAL;
++		c->dc.confirmed = (m[8] & 0x80) != 0;
++		c->dc.blocks = blocks;
++		c->dc.pad = m[9] >> 3;
++		c->dc.have = 0;
++		memset(c->dc.data, 0, sizeof c->dc.data);
++		break;
++	}
++	case NXDN_MSG_DCALL: {
++		uint8_t bn = m[1] & 0x0F;
++
++		if (!c->dc.on || bn >= c->dc.blocks)
++			break;
++		memcpy(&c->dc.data[(c->dc.blocks - 1 - bn) * NXDN_DCALL_BLOCK_BYTES], &m[2], NXDN_DCALL_BLOCK_BYTES);
++		c->dc.have |= (uint16_t)(1u << bn);
++		if (c->dc.have == (uint16_t)((1u << c->dc.blocks) - 1u))
++			data_done(c);
++		break;
++	}
++	case NXDN_MSG_TX_REL:
++		if (c->dc.on) {
++			c->dc.on = false;
++			c->data_bad++;		// released with blocks missing
++		}
++		break;
++	default:
++		break;
++	}
++}
++
+ static void on_frame(const nxdn_rx_frame_t *f, void *ctx)
+ {
+ 	nxdn_call_rx_t *c = ctx;
+@@ -282,6 +357,11 @@ static void on_frame(const nxdn_rx_frame_t *f, void *ctx)
+ 		type_d_frame(c, f, part);
+ 		return;
+ 	}
++	if (f->lich >= 0 && NXDN_LICH_USC(f->lich) == NXDN_USC_UDCH) {
++		if (f->udch)
++			data_msg_in(c, f->udch);
++		return;
++	}
+ 	if (c->type_d)
+ 		call_end(c);
+ 	if (f->lich < 0)
+@@ -384,7 +464,13 @@ static void on_frame(const nxdn_rx_frame_t *f, void *ctx)
+ 
+ static void on_lost(void *ctx)
+ {
+-	call_end(ctx);
++	nxdn_call_rx_t *c = ctx;
++
++	if (c->dc.on) {
++		c->dc.on = false;
++		c->data_bad++;
++	}
++	call_end(c);
+ }
+ 
+ void nxdn_call_rx_init(nxdn_call_rx_t *c, uint8_t ran, const nxdn_call_sink_t *sink, void *ctx)
+@@ -419,12 +505,13 @@ static void data_msg(const nxdn_call_tx_t *t, uint8_t state, uint8_t msg[NXDN_UD
+ 	switch (state) {
+ 	case TX_DHDR:
+ 		// DCALL_HDR: CC option, call type (the data call option 0: half duplex, 4800 bit/s), source, destination,
+-		// clear; packet information: unconfirmed, the blocks less one, no pad octets, the first fragment
++		// clear; packet information (TS 1-A 6.5.19): unconfirmed, the blocks less one, the pad octets after the
++		// Message CRC, the first fragment, one fragment (count 0)
+ 		memcpy(msg, t->rel, 7);
+ 		msg[0] = NXDN_MSG_DCALL_HDR;
+ 		msg[2] &= 0xE0;
+ 		msg[8] = (uint8_t)(t->data_blocks - 1);
+-		msg[9] = 0x08;
++		msg[9] = (uint8_t)(t->data_pad << 3 | 0x04);
+ 		break;
+ 	case TX_DATA: {
+ 		uint8_t left = (uint8_t)(t->data_blocks - 1 - t->data_next);
+@@ -637,12 +724,21 @@ void nxdn_call_tx_sent(nxdn_call_tx_t *t, uint16_t n)
+ 
+ bool nxdn_call_tx_data(nxdn_call_tx_t *t, const uint8_t *data, uint8_t len)
+ {
+-	if (t->burst || t->ending || t->state >= TX_DONE || len == 0 ||
+-	    len > NXDN_DCALL_MAX_BLOCKS * NXDN_DCALL_BLOCK_BYTES)
++	uint16_t total = (uint16_t)(len + NXDN_DCALL_CRC_BYTES);
++
++	if (t->burst || t->ending || t->state >= TX_DONE || len == 0 || total > sizeof t->data)
+ 		return false;
++	// The user data, its Message CRC MSB first, then null pad octets to the last block's end (TS 1-B 5.5 step 1.2)
++	uint32_t crc = nxdn_msg_crc(data, len);
++
+ 	memset(t->data, 0, sizeof t->data);
+ 	memcpy(t->data, data, len);
+-	t->data_blocks = (uint8_t)((len + NXDN_DCALL_BLOCK_BYTES - 1) / NXDN_DCALL_BLOCK_BYTES);
++	t->data[len] = (uint8_t)(crc >> 24);
++	t->data[len + 1] = (uint8_t)(crc >> 16);
++	t->data[len + 2] = (uint8_t)(crc >> 8);
++	t->data[len + 3] = (uint8_t)crc;
++	t->data_blocks = (uint8_t)((total + NXDN_DCALL_BLOCK_BYTES - 1) / NXDN_DCALL_BLOCK_BYTES);
++	t->data_pad = (uint8_t)(t->data_blocks * NXDN_DCALL_BLOCK_BYTES - total);
+ 	return true;
+ }
+ 
+diff --git a/core/nxdn/nxdn_engine.c b/core/nxdn/nxdn_engine.c
+index 876f694f..8d06fc9c 100644
+--- a/core/nxdn/nxdn_engine.c
++++ b/core/nxdn/nxdn_engine.c
+@@ -324,7 +324,16 @@ const air_mode_t dpmr_rx_mode = {
+ 	.head = dpmr_head, .rx_frame = dpmr_frame, .rx_lost = on_end,
+ };
+ 
+-static const nxdn_call_sink_t sink = { on_start, on_update, on_voice, on_end };
++// A data call heard: on to the radio core (a position, a text), whatever the voice squelch
++static void on_data(const nxdn_data_t *d, void *ctx)
++{
++	nxdn_engine_t *e = ctx;
++
++	if (e->hooks.rx_data)
++		e->hooks.rx_data(d, e->ctx);
++}
++
++static const nxdn_call_sink_t sink = { on_start, on_update, on_voice, on_end, on_data };
+ 
+ // ── Transmit ──
+ // Symbols to the session while its queue has room. A voice frame the encoder has not made yet is waited for as
+diff --git a/core/nxdn/nxdn_engine.h b/core/nxdn/nxdn_engine.h
+index fb805cde..8f582517 100644
+--- a/core/nxdn/nxdn_engine.h
++++ b/core/nxdn/nxdn_engine.h
+@@ -21,6 +21,8 @@ typedef struct {
+ 	void (*rx_update)(const nxdn_call_t *c, void *ctx);
+ 	void (*rx_voice)(const uint8_t ehr[NXDN_EHR_BYTES], void *ctx);
+ 	void (*rx_end)(void *ctx);
++	// A data call's packet, from the provider's task (nxdn_call_sink_t.data); NULL: dropped
++	void (*rx_data)(const nxdn_data_t *d, void *ctx);
+ 	// Trunked: a control channel message (CAC, NXDN_CAC_MSG_BYTES) of our RAN, from the provider's task. NULL: the
+ 	// receiver drops control channel frames
+ 	void (*rx_cac)(const uint8_t *msg, void *ctx);
+diff --git a/core/nxdn/nxdn_frame.c b/core/nxdn/nxdn_frame.c
+index 0c0428d2..1fa356b5 100644
+--- a/core/nxdn/nxdn_frame.c
++++ b/core/nxdn/nxdn_frame.c
+@@ -120,8 +120,7 @@ static const chan_t cac = { NXDN_CAC_BITS, 16, CRC16_POLY, 7, 0x5D, 12, NXDN_SAC
+ // Long CAC (inbound RCCH): 136 + 16 + 4 = 156 -> 312 -> of each 26 coded bits the 2nd, 8th, 10th, 12th and 20th erased
+ // (G2 of inputs 0, 3, 4, 5 and 9 of 13) -> 252, 21 x 12
+ static const chan_t lcac = { NXDN_LCAC_BITS, 16, CRC16_POLY, 13, 0x0C77, 12, NXDN_SACCH_SYM, 252 };
+-// UDCH: 184 + 15 + 4 = 203 -> 406 -> punctured as the CAC -> 348, 29 x 12. Behind the LICH (transmit only: its
+-// decoder would need a larger nxdn_fec_work_t)
++// UDCH: 184 + 15 + 4 = 203 -> 406 -> punctured as the CAC -> 348, 29 x 12. Behind the LICH
+ #define CRC15_POLY	0x4CC5	// x15 + x14 + x11 + x10 + x7 + x6 + x2 + 1
+ static const chan_t udch = { NXDN_UDCH_BITS, 15, CRC15_POLY, 7, 0x5D, 12, NXDN_SACCH_SYM, 348 };
+ 
+@@ -160,7 +159,7 @@ static void chan_put(const chan_t *c, uint8_t *frame, uint16_t sym0, const uint8
+ static int chan_get(const chan_t *c, const uint8_t *hard, const int8_t *soft, uint16_t sym0, nxdn_fec_work_t *w,
+ 		    uint8_t *data)
+ {
+-	uint8_t dec[24];
++	uint8_t dec[26];	// the UDCH's 203 bits, the longest
+ 	uint16_t n = (uint16_t)(c->data_bits + c->crc_width + 4), y = 0, crc;
+ 	int errs;
+ 
+@@ -221,6 +220,23 @@ void nxdn_udch_put(uint8_t *frame, const uint8_t in[NXDN_UDCH_BYTES])
+ 	chan_put(&udch, frame, udch.sym0, in);
+ }
+ 
++int nxdn_udch_get(const uint8_t *hard, const int8_t *soft, nxdn_fec_work_t *w, uint8_t out[NXDN_UDCH_BYTES])
++{
++	return chan_get(&udch, hard, soft, udch.sym0, w, out);
++}
++
++uint32_t nxdn_msg_crc(const uint8_t *p, uint16_t n)
++{
++	uint32_t r = 0xFFFFFFFFu;
++
++	for (uint16_t i = 0; i < n; i++) {
++		r ^= (uint32_t)p[i] << 24;
++		for (uint8_t b = 0; b < 8; b++)
++			r = r & 0x80000000u ? r << 1 ^ 0x04C11DB7u : r << 1;
++	}
++	return r;
++}
++
+ // A FACCH1 takes VCH 1-2 or VCH 3-4 (72 symbols)
+ void nxdn_facch1_put(uint8_t *frame, uint8_t half, const uint8_t in[NXDN_FACCH1_BYTES])
+ {
+diff --git a/core/nxdn/nxdn_rx.c b/core/nxdn/nxdn_rx.c
+index 00bea9aa..0fb05623 100644
+--- a/core/nxdn/nxdn_rx.c
++++ b/core/nxdn/nxdn_rx.c
+@@ -28,15 +28,15 @@ static bool cac_lich(int lich)
+ 	       NXDN_LICH_DIR(lich) == NXDN_DIR_OUTBOUND;
+ }
+ 
+-// A conventional or trunked voice channel's frame: RDCH/RTCH, SACCH (not UDCH); with a CAC hook, RCCH's CAC too
++// A conventional or trunked voice channel's frame: RDCH/RTCH, SACCH, or UDCH (a data call); with a CAC hook, RCCH's CAC
++// too
+ static bool lich_ok(const nxdn_rx_t *rx, const air_frame_t *f, int lich)
+ {
+ 	uint8_t inner = 0;
+ 
+ 	bool type_d = rx->type_d && rx->ran == NXDN_RAN_ANY && !rx->cac && lich == NXDN_RTCH2_VOICE;
+ 	if (!type_d && !(rx->cac && cac_lich(lich)) &&
+-	    (lich < 0 || (NXDN_LICH_RF(lich) != NXDN_RF_RDCH && NXDN_LICH_RF(lich) != NXDN_RF_RTCH) ||
+-	     NXDN_LICH_USC(lich) == NXDN_USC_UDCH))
++	    (lich < 0 || (NXDN_LICH_RF(lich) != NXDN_RF_RDCH && NXDN_LICH_RF(lich) != NXDN_RF_RTCH)))
+ 		return false;
+ 	for (uint8_t i = 0; i < 8; i++) {
+ 		if (f->soft) {
+@@ -62,8 +62,8 @@ static uint16_t rx_head(const air_frame_t *f, void *ctx)
+ 		rx->coasted = 0;
+ 		return NXDN_FRAME_SYMS;
+ 	}
+-	if (ok && cac_lich(lich)) {
+-		rx->cur_lich = (int16_t)lich;	// the CAC is read whole in rx_frame
++	if (ok && (cac_lich(lich) || NXDN_LICH_USC(lich) == NXDN_USC_UDCH)) {
++		rx->cur_lich = (int16_t)lich;	// the CAC and the UDCH are read whole in rx_frame
+ 		rx->coasted = 0;
+ 		return NXDN_FRAME_SYMS;
+ 	}
+@@ -107,6 +107,25 @@ static void rx_frame(const air_frame_t *f, void *ctx)
+ 		}
+ 		return;
+ 	}
++	uint8_t udch[NXDN_UDCH_BYTES];
++
++	fr.udch = NULL;
++	if (rx->cur_lich >= 0 && NXDN_LICH_USC(rx->cur_lich) == NXDN_USC_UDCH) {
++		// A data call's frame: no SACCH, no voice; its message once the CRC holds and the RAN is ours
++		rx->cur_errs = -1;
++		if (nxdn_udch_get(f->hard, f->soft, &rx->work, udch) < 0) {
++			rx->udch_fail++;
++			if (superframe(rx->last_lich)) {
++				// In a voice call, a LICH read as UDCH whose data doesn't hold is a voice frame's LICH hit by
++				// errors: placed by the call's order, as a lost LICH is (its SACCH and voice still tried)
++				rx->cur_lich = -1;
++				rx->cur_errs = (int8_t)nxdn_sacch_get(f->hard, f->soft, &rx->work, rx->cur_sacch);
++			}
++		} else if (rx->ran != NXDN_RAN_ANY && NXDN_SR_RAN(udch[0]) != rx->ran)
++			rx->ran_rejects++;
++		else
++			fr.udch = &udch[1];
++	}
+ 	fr.lich = rx->cur_lich;
+ 	fr.sacch_errs = rx->cur_errs;
+ 	for (uint8_t i = 0; i < NXDN_SACCH_BYTES; i++)
+diff --git a/core/radio/radio_nxdn.c b/core/radio/radio_nxdn.c
+index 3ab2e2df..8e187809 100644
+--- a/core/radio/radio_nxdn.c
++++ b/core/radio/radio_nxdn.c
+@@ -25,6 +25,10 @@
+ #include "crypto/air_nonce.h"
+ #include "nxdn/nxdn_aes.h"
+ #include "nxdn/nxdn_gps.h"
++#include "position/nmea.h"
++#if CONFIG_APRS_RX
++#include "aprs/aprs.h"
++#endif
+ #if CONFIG_POSITION
+ #include "position/position.h"
+ #endif
+@@ -536,8 +540,30 @@ static uint16_t v_key(uint8_t id, void *ctx)
+ }
+ #endif
+ 
++// A data call heard (the provider's task): kept for the radio task (radio_nxdn_poll), one at a time. One that comes
++// before the last was taken is dropped
++static struct {
++	uint8_t data[NXDN_DCALL_RX_BLOCKS * NXDN_DCALL_BLOCK_BYTES];
++	uint8_t len;
++	uint16_t src;
++	bool crc_ok;
++} rxd;
++static uint8_t rxd_seq, rxd_done;
++
++static void v_data(const nxdn_data_t *d, void *ctx)
++{
++	(void)ctx;
++	if (__atomic_load_n(&rxd_seq, __ATOMIC_ACQUIRE) != __atomic_load_n(&rxd_done, __ATOMIC_ACQUIRE))
++		return;
++	memcpy(rxd.data, d->data, d->len);
++	rxd.len = d->len;
++	rxd.src = d->src;
++	rxd.crc_ok = d->crc_ok;
++	__atomic_store_n(&rxd_seq, (uint8_t)(rxd_seq + 1u), __ATOMIC_RELEASE);
++}
++
+ static const nxdn_engine_hooks_t voice_hooks = {
+-	.rx_start = v_start, .rx_voice = v_voice, .rx_end = v_end, .tx_voice = v_tx,
++	.rx_start = v_start, .rx_voice = v_voice, .rx_end = v_end, .tx_voice = v_tx, .rx_data = v_data,
+ #if CONFIG_DMR_REPLAY
+ 	.rx_update = v_update,
+ #endif
+@@ -856,8 +882,68 @@ static void settings_view(radio_nxdn_view_t *n)
+ 		n->flags |= RADIO_NXDN_9600;
+ }
+ 
++// The last data call's first octets as hex, for the debug link (radio_nxdn_last_data)
++static char last_hex[2 * RADIO_NXDN_DATA_HEX + 1];
++
++// A data call heard, in the radio task: Icom's position (NXDN_DATA_GPS and an NMEA RMC, what nxdn_gps_icom sends)
++// goes to the station list, named NX and the unit ID when that fits a callsign; anything else is only counted and
++// kept as hex
++static void data_in(void)
++{
++	static const char hex[] = "0123456789ABCDEF";
++	uint8_t n = rxd.len < RADIO_NXDN_DATA_HEX ? rxd.len : RADIO_NXDN_DATA_HEX;
++
++	for (uint8_t i = 0; i < n; i++) {
++		last_hex[2 * i] = hex[rxd.data[i] >> 4];
++		last_hex[2 * i + 1] = hex[rxd.data[i] & 15];
++	}
++	last_hex[2 * n] = 0;
++	stats.data_rx++;
++	if (!rxd.crc_ok)
++		stats.data_no_crc++;
++#if CONFIG_APRS_RX
++	nmea_fix_t f;
++
++	if (rxd.len > 1 && rxd.data[0] == NXDN_DATA_GPS &&
++	    nmea_parse((const char *)&rxd.data[1], (size_t)(rxd.len - 1), &f) && f.kind == NMEA_RMC && f.fix) {
++		char name[8] = "NX";
++		uint16_t id = rxd.src;
++
++		if (id < 10000u) {
++			uint8_t k = 2;
++			char d[5];
++			uint8_t m = 0;
++			do {
++				d[m++] = (char)('0' + id % 10u);
++				id /= 10u;
++			} while (id);
++			while (m)
++				name[k++] = d[--m];
++			name[k] = 0;
++		} else {
++			name[0] = 0;	// aprs_dmr_heard names it by the ID
++		}
++		aprs_dmr_heard(rxd.src, name, f.lat, f.lon, hal_millis());
++		stats.data_pos++;
++	}
++#endif
++}
++
++bool radio_nxdn_last_data(char *out, size_t cap)
++{
++	if (cap == 0 || !last_hex[0])
++		return false;
++	strncpy(out, last_hex, cap - 1);
++	out[cap - 1] = 0;
++	return true;
++}
++
+ bool radio_nxdn_poll(radio_nxdn_view_t *v)
+ {
++	if (__atomic_load_n(&rxd_seq, __ATOMIC_ACQUIRE) != rxd_done) {
++		data_in();
++		__atomic_store_n(&rxd_done, rxd_seq, __ATOMIC_RELEASE);
++	}
+ 	nxdn_engine_view_t ev;
+ 	radio_nxdn_view_t n;
+ 
+diff --git a/core/radio/radio_nxdn.h b/core/radio/radio_nxdn.h
+index b6aaf0b9..f6974987 100644
+--- a/core/radio/radio_nxdn.h
++++ b/core/radio/radio_nxdn.h
+@@ -14,6 +14,7 @@
+ 
+ #include "nxdn/dpmr_codeplug.h"
+ #include <stdbool.h>
++#include <stddef.h>
+ #include <stdint.h>
+ #include "config.h"
+ #include "codeplug/codeplug.h"
+@@ -82,12 +83,16 @@ typedef struct {
+ 	uint32_t frames, lich_fail, sacch_fail, facch_fail, voice, voice_held, fec_bits, ran_rejects;	// the call layer's
+ 	uint32_t rx_chunks, tx_underruns, tx_syms;	// the session's
+ 	uint32_t begins, begin_fails;	// engine starts, and the ones the provider refused (no provider, no fit, no memory)
++	uint32_t data_rx, data_pos, data_no_crc;	// data calls heard; Icom positions among them; without a good Message CRC
+ } radio_nxdn_stats_t;
+ 
+ #if CONFIG_NXDN
+ #include "radio/radio_air.h"
+ 
+ extern const radio_air_ops_t radio_nxdn_air;
++// The last data call heard: its first RADIO_NXDN_DATA_HEX octets as hex (false: none yet). For the debug link
++#define RADIO_NXDN_DATA_HEX	40
++bool radio_nxdn_last_data(char *out, size_t cap);
+ 
+ void radio_nxdn_init(void);
+ // The board's provider gives NXDN something (receive or transmit) at either rate (any task): what the UI and the
+diff --git a/tests/host/nxdnEngineTest.c b/tests/host/nxdnEngineTest.c
+index 7dc3d2c5..aafced74 100644
+--- a/tests/host/nxdnEngineTest.c
++++ b/tests/host/nxdnEngineTest.c
+@@ -707,7 +707,7 @@ static void sm_voice(const uint8_t ehr[NXDN_EHR_BYTES], void *ctx)
+ 	sm.voice++;
+ 	sm.voice_bits_bad += best;
+ }
+-static const nxdn_call_sink_t sm_sink = { sm_start, sm_update, sm_voice, sm_end };
++static const nxdn_call_sink_t sm_sink = { sm_start, sm_update, sm_voice, sm_end, NULL };
+ 
+ static void out_chunk(const air_chunk_t *c, void *ctx)
+ {
+diff --git a/tests/host/nxdnTest.c b/tests/host/nxdnTest.c
+index 2a6bee54..7b40ce4b 100644
+--- a/tests/host/nxdnTest.c
++++ b/tests/host/nxdnTest.c
+@@ -228,6 +228,9 @@ static struct {
+ 	uint32_t starts, updates, ends, voice;
+ 	uint8_t frames[64][NXDN_EHR_BYTES];
+ 	nxdn_call_t call;
++	uint32_t datas;
++	nxdn_data_t data;
++	uint8_t data_buf[NXDN_DCALL_RX_BLOCKS * NXDN_DCALL_BLOCK_BYTES];
+ } got;
+ 
+ static void s_start(const nxdn_call_t *c, void *ctx) { (void)ctx; got.starts++; got.call = *c; }
+@@ -240,7 +243,15 @@ static void s_voice(const uint8_t ehr[NXDN_EHR_BYTES], void *ctx)
+ 	got.voice++;
+ }
+ static void s_end(void *ctx) { (void)ctx; got.ends++; }
+-static const nxdn_call_sink_t sink = { s_start, s_update, s_voice, s_end };
++static void s_data(const nxdn_data_t *d, void *ctx)
++{
++	(void)ctx;
++	got.datas++;
++	got.data = *d;
++	memcpy(got.data_buf, d->data, d->len);
++	got.data.data = got.data_buf;
++}
++static const nxdn_call_sink_t sink = { s_start, s_update, s_voice, s_end, s_data };
+ 
+ static uint8_t voice[64][NXDN_EHR_BYTES];
+ 
+@@ -707,13 +718,22 @@ static void testDataCall(void)
+ 	nxdn_vcall_t v = { NXDN_MSG_VCALL, 0, NXDN_CALL_GROUP, NXDN_VOICE_4800_EHR, 34086, 440, NXDN_CIPHER_NONE, 0 };
+ 	nxdn_gps_fix_t f = { 407520345, -740416667, 0, 0, 123519, 201226 };
+ 	uint8_t data[NXDN_DCALL_MAX_BLOCKS * NXDN_DCALL_BLOCK_BYTES], len = nxdn_gps_icom(&f, data, sizeof data);
+-	uint8_t blocks = (uint8_t)((len + NXDN_DCALL_BLOCK_BYTES - 1) / NXDN_DCALL_BLOCK_BYTES);
++	// On air: the data, its Message CRC MSB first, nulls to the last block's end (TS 1-B 5.5 step 1.2)
++	uint8_t pkt[NXDN_DCALL_MAX_BLOCKS * NXDN_DCALL_BLOCK_BYTES] = { 0 };
++	uint32_t crc = nxdn_msg_crc(data, len);
++	memcpy(pkt, data, len);
++	pkt[len] = (uint8_t)(crc >> 24);
++	pkt[len + 1] = (uint8_t)(crc >> 16);
++	pkt[len + 2] = (uint8_t)(crc >> 8);
++	pkt[len + 3] = (uint8_t)crc;
++	uint8_t blocks = (uint8_t)((len + NXDN_DCALL_CRC_BYTES + NXDN_DCALL_BLOCK_BYTES - 1) / NXDN_DCALL_BLOCK_BYTES);
++	uint8_t pad = (uint8_t)(blocks * NXDN_DCALL_BLOCK_BYTES - len - NXDN_DCALL_CRC_BYTES);
+ 	uint32_t call_at, frames;
+ 	nxdn_call_tx_t t;
+ 	uint16_t sent_voice = 0;
+ 	bool ended = false;
+ 
+-	CHECK(blocks == 4, "the position in %u blocks", blocks);
++	CHECK(blocks == 4 && pad < NXDN_DCALL_BLOCK_BYTES, "the position in %u blocks, %u pad octets", blocks, pad);
+ 	tx_n = 0;
+ 	noise_syms(300);
+ 	call_at = tx_n;
+@@ -752,16 +772,15 @@ static void testDataCall(void)
+ 			air_sym_put(frame, i, tx_air[at + i]);
+ 		in[0] = NXDN_SR(3, 7);
+ 		if (k == 0) {
+-			// DCALL_HDR: group call, unit 34086 to 440, clear, blocks less one, the first fragment
++			// DCALL_HDR: group call, unit 34086 to 440, clear, blocks less one, the pad octets, the first fragment
+ 			const uint8_t hdr[10] = { NXDN_MSG_DCALL_HDR, 0, NXDN_CALL_GROUP << 5, 34086 >> 8, 34086 & 0xFF, 0, 440 & 0xFF, 0,
+-						  (uint8_t)(blocks - 1), 0x08 };
++						  (uint8_t)(blocks - 1), (uint8_t)(pad << 3 | 0x04) };
+ 			memcpy(&in[1], hdr, sizeof hdr);
+ 			in[1 + 5] = 440 >> 8;
+ 		} else if (k <= blocks) {
+ 			in[1] = NXDN_MSG_DCALL;
+ 			in[2] = (uint8_t)(blocks - k);
+-			memcpy(&in[3], &data[(k - 1) * NXDN_DCALL_BLOCK_BYTES],
+-			       k < blocks ? NXDN_DCALL_BLOCK_BYTES : (size_t)(len - (k - 1) * NXDN_DCALL_BLOCK_BYTES));
++			memcpy(&in[3], &pkt[(k - 1) * NXDN_DCALL_BLOCK_BYTES], NXDN_DCALL_BLOCK_BYTES);
+ 		} else {
+ 			const uint8_t rel[7] = { NXDN_MSG_TX_REL, 0, NXDN_CALL_GROUP << 5, 34086 >> 8, 34086 & 0xFF, 440 >> 8,
+ 						 440 & 0xFF };
+@@ -777,6 +796,10 @@ static void testDataCall(void)
+ 	CHECK(got.starts == 1 && got.ends == 1 && got.voice == 8 && voice_in_order(0, 8), "voice call before the data: %u %u %u",
+ 	      got.starts, got.ends, got.voice);
+ 	CHECK(st.calls == 1, "one call");
++	// ... and the data call after it: the position whole, its Message CRC good, from the call's unit to its group
++	CHECK(got.datas == 1 && got.data.len == len && !memcmp(got.data_buf, data, len) && got.data.crc_ok &&
++	      got.data.src == 34086 && got.data.dst == 440 && got.data.group && !got.data.confirmed,
++	      "data call received: %u, %u octets, crc %u", got.datas, got.data.len, got.data.crc_ok);
+ 	// A burst takes no data
+ 	nxdn_call_tx_burst(&t, data, 7);
+ 	CHECK(!nxdn_call_tx_data(&t, data, len), "a burst takes no data");
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index 66438444..04d71e8f 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -9810,6 +9810,10 @@ static void test_p25(void)
+ // provider. Voice is made-up 72-bit frames through the fake vocoder: nothing here encodes or decodes speech ----
+ #include "nxdn/nxdn_engine.h"
+ #include "nxdn/nxdn_codeplug.h"
++#include "nxdn/nxdn_gps.h"
++#if CONFIG_APRS_RX
++#include "aprs/aprs.h"
++#endif
+ #include "dmr/ambe/ambeFec.h"
+ 
+ static nxdn_engine_t nfar;
+@@ -10069,6 +10073,48 @@ static void test_nxdn_rx(void)
+ 	nxdn_defaults();
+ }
+ 
++// A data call after the voice (Icom's position, what nxdn_gps_icom sends): taken whole with its Message CRC, counted,
++// its first octets in the debug link and, with APRS receive, the sender in the station list as NX and its unit ID
++static void test_nxdn_data(void)
++{
++	static char buf[4096];
++	radio_nxdn_stats_t st;
++	radio_nxdn_settings_t s = nxdn_default_set;
++
++	setup_codeplug_nxdn();
++	start();
++	s.rate9600 = false;		// data calls go at 4800 bit/s only
++	radio_req_nxdn_settings(&s);
++	aud.feed = true;
++	req(RREQ_ZONE_POS, 2);
++	CHECK(sm.view.ch.mode == RADIO_MODE_NXDN && radio_nxdn_running());
++	nfar_begin(false, 1, 2001, false, 20);
++	const nxdn_gps_fix_t fix = { 428580393, -86802911, 0, 0, 123519, 251226 };
++	uint8_t data[NXDN_DCALL_MAX_BLOCKS * NXDN_DCALL_BLOCK_BYTES], len = nxdn_gps_icom(&fix, data, sizeof data);
++	CHECK(len > 0 && nxdn_engine_tx_data(&nfar, data, len));
++#if (CONFIG_P25 && CONFIG_NXDN && CONFIG_YSF) || CONFIG_M17 || CONFIG_DSTAR
++	capture_start("nxdn_gps");	// the call and its position as a bench signal (tools/fork/air_hackrf.py nxdn48)
++	interop_side = 1;
++#endif
++	nfar_call(600);
++	run(300);
++#if (CONFIG_P25 && CONFIG_NXDN && CONFIG_YSF) || CONFIG_M17 || CONFIG_DSTAR
++	capture_end();
++	interop_side = 0;
++#endif
++	radio_nxdn_stats(&st);
++	CHECK(st.data_rx == 1 && st.data_no_crc == 0);
++	nxdn_view_text(buf, sizeof buf);
++	CHECK(strstr(buf, "nxdn.data_rx=1\n") != NULL && strstr(buf, "nxdn.data_last=0624475052") != NULL);
++#if CONFIG_APRS_RX
++	aprs_station_t a;
++	CHECK(st.data_pos == 1 && aprs_station_find("NX2001", &a) && a.has_pos);
++	CHECK(a.lat > 428580393 - 200 && a.lat < 428580393 + 200 && a.lon > -86802911 - 200 && a.lon < -86802911 + 200);
++#endif
++	nfar_stop();
++	nxdn_defaults();
++}
++
+ // Digital monitor on NXDN: the monitor key's release latches it; every RAN and every call (another group, a call to
+ // another unit) is then heard
+ static void test_nxdn_monitor(void)
+@@ -11534,6 +11580,7 @@ static void test_nxdn_replay(void)
+ static void test_nxdn(void)
+ {
+ 	test_nxdn_rx();
++	test_nxdn_data();
+ 	test_nxdn_scrambler();
+ 	test_nxdn_trunk_rx_only();
+ 	test_nxdn_monitor();

@@ -1,0 +1,26 @@
+diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
+index 3763d015..4b40eae2 100644
+--- a/core/ui/ui_screens.c
++++ b/core/ui/ui_screens.c
+@@ -4986,10 +4986,6 @@ static void classic_air_fields(const radio_view_t *v, bool rx, bool tx, char *ta
+ #endif
+     default: break;
+     }
+-#if CONFIG_DSTAR
+-    if (v->dv_fm)	// FM detection: the D-STAR channel's FM signal, heard until it ends
+-        sb_str(&d, TR(DSTAR_FM_DETECTED, "FM on a D-STAR channel"));
+-#endif
+ }
+ 
+ static int factory_home_meter(const radio_view_t *v, const font_t *sm, int y, bool receiving)
+@@ -5113,6 +5109,10 @@ static bool classic_air_portrait(const radio_view_t *v, const ui_state_t *s)
+     if (analog) {
+         sb_init(&b, detail, sizeof detail);
+         if (v->am) sb_str(&b, "AM");
++#if CONFIG_DSTAR
++        else if (v->dv_fm)	// FM detection: the D-STAR channel's FM signal, heard until it ends
++            sb_str(&b, TR(DSTAR_FM_DETECTED, "FM on a D-STAR channel"));
++#endif
+         else {
+             sb_str(&b, v->ch.bw == RADIO_BW_25K ? "25k" : "12.5k");
+             sb_str(&b, "  TX ");

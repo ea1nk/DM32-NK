@@ -1,0 +1,732 @@
+SPDX-License-Identifier: AGPL-3.0-only
+Copyright (c) 2026 EA1NK
+
+The changes this patch makes are AGPL-3.0-only (LICENSES/AGPL-3.0-only.txt). The files it changes keep their own
+notices and, for the rest of their content, their own licenses.
+
+diff --git a/core/nxdn/dpmr_codeplug.c b/core/nxdn/dpmr_codeplug.c
+index e8334f52..cfd333b8 100644
+--- a/core/nxdn/dpmr_codeplug.c
++++ b/core/nxdn/dpmr_codeplug.c
+@@ -81,6 +81,48 @@ static bool dialed(uint32_t air, uint8_t d[7])
+ 	return true;
+ }
+ 
++uint32_t dpmr_address_parse(const char *s, bool csf)
++{
++	unsigned v = 0;
++
++	if (csf)
++		return dpmr_b2_address(s);
++	for (unsigned i = 0; s[i] != '\0'; i++) {
++		if (s[i] < '0' || s[i] > '9' || (v = v * 10 + (unsigned)(s[i] - '0')) > 255)
++			return 0;
++	}
++	return dpmr_isf_address((uint8_t)v);
++}
++
++bool dpmr_address_text(uint32_t air, bool csf, char out[8])
++{
++	uint8_t d[7];
++	unsigned n = 0;
++
++	out[0] = '\0';
++	if (air == 0)
++		return false;
++	if (!csf) {
++		for (unsigned v = air >> 16, div = 100; div != 0; div /= 10)
++			if (v >= div || n != 0)
++				out[n++] = (char)('0' + v / div % 10);
++		out[n] = '\0';
++		return true;
++	}
++	if (air >= 0xF8339Cu && air <= DPMR_ID_ALL) {	// all of one prefix, all
++		memcpy(out, "*******", 8);
++		if (air != DPMR_ID_ALL)
++			out[0] = (char)('0' + (air - 0xF8339Cu));
++		return true;
++	}
++	if (!dialed(air, d))
++		return false;
++	for (unsigned i = 0; i < 7; i++)
++		out[i] = d[i] == 10 ? '*' : (char)('0' + d[i]);
++	out[7] = '\0';
++	return true;
++}
++
+ bool dpmr_admitted(const dpmr_admit_t *a, uint8_t code, uint32_t dst)
+ {
+ 	if (a->open)
+diff --git a/core/nxdn/dpmr_codeplug.h b/core/nxdn/dpmr_codeplug.h
+index 6c1b1eec..bf31e410 100644
+--- a/core/nxdn/dpmr_codeplug.h
++++ b/core/nxdn/dpmr_codeplug.h
+@@ -33,6 +33,9 @@ typedef struct {
+ 	uint32_t groups[DPMR_GROUPS_MAX];
+ } dpmr_admit_t;
+ 
++// An address as typed and shown: a Common ID 1 to 255 (ISF), or seven characters (CSF). 0 and false for none
++uint32_t dpmr_address_parse(const char *s, bool csf);
++bool dpmr_address_text(uint32_t air, bool csf, char out[8]);
+ // The block's length, 0 when c can't be stored
+ uint16_t dpmr_conv_encode(const dpmr_conv_t *c, uint8_t out[DPMR_CONV_MAX]);
+ // False for another version, a length that doesn't match, or values out of range
+diff --git a/core/radio/radio_nxdn.c b/core/radio/radio_nxdn.c
+index 3153a138..6a2ff7f1 100644
+--- a/core/radio/radio_nxdn.c
++++ b/core/radio/radio_nxdn.c
+@@ -327,7 +327,7 @@ static void params_quick(nxdn_engine_cfg_t *c, bool follow_group)
+ }
+ 
+ // A dPMR channel's parameter block: 1 read into c, 0 none stored, -1 one that can't be read
+-static int dpmr_load(uint16_t number, const channel_t *ch, dpmr_conv_t *c)
++int radio_dpmr_load(uint16_t number, const channel_t *ch, dpmr_conv_t *c)
+ {
+ 	uint8_t b[DPMR_CONV_MAX + CODEPLUG_TAG_HEAD_MAX];
+ 	int len = number != 0 ? codeplug_tag_params(number, ch, b, DPMR_CONV_MAX) : 0;
+@@ -344,7 +344,7 @@ static void params_channel(const channel_t *ch, uint16_t number, nxdn_engine_cfg
+ 	memset(c, 0, sizeof(*c));
+ 	if (ch->kind == CODEPLUG_KIND_DPMR) {
+ 		dpmr_conv_t dc;
+-		int loaded = dpmr_load(number, ch, &dc);
++		int loaded = radio_dpmr_load(number, ch, &dc);
+ 
+ 		c->dpmr_rx = true;
+ 		// Channels without a block, the VFO and digital monitor hear every call
+diff --git a/core/radio/radio_nxdn.h b/core/radio/radio_nxdn.h
+index 746f1040..98f7407b 100644
+--- a/core/radio/radio_nxdn.h
++++ b/core/radio/radio_nxdn.h
+@@ -11,6 +11,7 @@
+ #ifndef RADIO_NXDN_H
+ #define RADIO_NXDN_H
+ 
++#include "nxdn/dpmr_codeplug.h"
+ #include <stdbool.h>
+ #include <stdint.h>
+ #include "config.h"
+@@ -89,6 +90,8 @@ void radio_nxdn_init(void);
+ // mode request offer NXDN on
+ bool radio_nxdn_fits(void);
+ // The provider receives dPMR (the NXDN engine's dPMR receive mode; any task): what the channel editor offers dPMR on
++// A dPMR channel's parameter block: 1 read into c, 0 none stored, -1 one that can't be read
++int radio_dpmr_load(uint16_t number, const channel_t *ch, dpmr_conv_t *c);
+ bool radio_dpmr_fits(void);
+ // What the provider gives the rate (AIR_FIT_*; any task)
+ uint32_t radio_nxdn_fit(bool rate9600);
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index 43b8f753..3e392332 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -7657,3 +7657,33 @@ msgstr "Zona no legible por esta radio"
+ msgctxt "SHARE_ERR_OFFER_GONE"
+ msgid "The offer is gone"
+ msgstr "La oferta ya no existe"
++
++#: core/ui/ui_menus.c
++msgctxt "CHAN_LABEL_ADDRESSING"
++msgid "Addressing"
++msgstr "Direcciones"
++
++#: core/ui/ui_menus.c
++msgctxt "CHAN_LABEL_CHANNEL_CODE"
++msgid "Channel code"
++msgstr "Código canal"
++
++#: core/ui/ui_menus.c
++msgctxt "CHAN_WHY_DPMR_OWN_ID"
++msgid "Set the own ID first"
++msgstr "Pon primero tu ID"
++
++#: core/ui/ui_menus.c
++msgctxt "CHAN_TOAST_DPMR_CSF"
++msgid "CSF: 7 digits, * in the last 4"
++msgstr "CSF: 7 cifras, * en las 4 últimas"
++
++#: core/ui/ui_menus.c
++msgctxt "CHAN_TOAST_DPMR_ISF"
++msgid "ISF: 1 to 255"
++msgstr "ISF: de 1 a 255"
++
++#: core/ui/ui_menus.c
++msgctxt "CHAN_TOAST_DPMR_STAR"
++msgid "* for any digit, 0 none"
++msgstr "* cualquier cifra, 0 ninguno"
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index 89de8ab4..54ca0a35 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -7657,3 +7657,33 @@ msgstr "Zone non lue radio"
+ msgctxt "SHARE_ERR_OFFER_GONE"
+ msgid "The offer is gone"
+ msgstr "L'offre a expiré"
++
++#: core/ui/ui_menus.c
++msgctxt "CHAN_LABEL_ADDRESSING"
++msgid "Addressing"
++msgstr "Adressage"
++
++#: core/ui/ui_menus.c
++msgctxt "CHAN_LABEL_CHANNEL_CODE"
++msgid "Channel code"
++msgstr "Code canal"
++
++#: core/ui/ui_menus.c
++msgctxt "CHAN_WHY_DPMR_OWN_ID"
++msgid "Set the own ID first"
++msgstr "Saisir d'abord votre ID"
++
++#: core/ui/ui_menus.c
++msgctxt "CHAN_TOAST_DPMR_CSF"
++msgid "CSF: 7 digits, * in the last 4"
++msgstr "CSF : 7 chiffres, * aux 4 derniers"
++
++#: core/ui/ui_menus.c
++msgctxt "CHAN_TOAST_DPMR_ISF"
++msgid "ISF: 1 to 255"
++msgstr "ISF : 1 à 255"
++
++#: core/ui/ui_menus.c
++msgctxt "CHAN_TOAST_DPMR_STAR"
++msgid "* for any digit, 0 none"
++msgstr "* tout chiffre, 0 aucun"
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index bfd3dc23..13faa394 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -7657,3 +7657,33 @@ msgstr "Zona non leggibile qui"
+ msgctxt "SHARE_ERR_OFFER_GONE"
+ msgid "The offer is gone"
+ msgstr "L'offerta non c'è più"
++
++#: core/ui/ui_menus.c
++msgctxt "CHAN_LABEL_ADDRESSING"
++msgid "Addressing"
++msgstr "Indirizzi"
++
++#: core/ui/ui_menus.c
++msgctxt "CHAN_LABEL_CHANNEL_CODE"
++msgid "Channel code"
++msgstr "Codice canale"
++
++#: core/ui/ui_menus.c
++msgctxt "CHAN_WHY_DPMR_OWN_ID"
++msgid "Set the own ID first"
++msgstr "Prima imposta il tuo ID"
++
++#: core/ui/ui_menus.c
++msgctxt "CHAN_TOAST_DPMR_CSF"
++msgid "CSF: 7 digits, * in the last 4"
++msgstr "CSF: 7 cifre, * nelle ultime 4"
++
++#: core/ui/ui_menus.c
++msgctxt "CHAN_TOAST_DPMR_ISF"
++msgid "ISF: 1 to 255"
++msgstr "ISF: da 1 a 255"
++
++#: core/ui/ui_menus.c
++msgctxt "CHAN_TOAST_DPMR_STAR"
++msgid "* for any digit, 0 none"
++msgstr "* ogni cifra, 0 nessuno"
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index 4ae06e49..2eaf9e70 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -3080,6 +3080,7 @@ static const ui_scr_def_t chlist_screen = {
+ // Without CONFIG_CHANNEL_EDIT the rows are read only and OK goes to the channel
+ 
+ enum { CE_NAME, CE_NUMBER, CE_MODE, CE_CODE, CE_RATE, CE_DEST, CE_ROOM, CE_TRUNK, CE_URCALL, CE_RPT1, CE_RPT2,
++       CE_DPMR_ADDR, CE_DPMR_CODE, CE_DPMR_OWN, CE_DPMR_DEST,	// a dPMR channel's block
+        CE_RX, CE_TX, CE_POWER, CE_RX_ONLY, CE_BW, CE_RX_TONE, CE_TX_TONE, CE_VOX,
+        CE_LOW_DEV, CE_BURST,
+        CE_ANI, CE_ANI_SEND, CE_ANI_ID, CE_ANI_DECODE,	// an FM channel's signaling ID (MDC-1200): its type, when it is sent, the ID, decode
+@@ -3088,6 +3089,13 @@ enum { CE_NAME, CE_NUMBER, CE_MODE, CE_CODE, CE_RATE, CE_DEST, CE_ROOM, CE_TRUNK
+        CE_ZONES, CE_GO, CE_SHARE, CE_SAVE, CE_SAVE_NEW, CE_COUNT, CE_NONE = 0xFF };
+ 
+ static channel_t ced_ch;		// what the screen shows (the working copy when editing)
++#if CONFIG_NXDN
++static dpmr_conv_t ced_dpmr;		// a dPMR channel's block; own 0: none
++#if CONFIG_CHANNEL_EDIT
++static dpmr_conv_t ced_dpmr_orig;
++#endif
++#define CE_DPMR_ROW(r)	((r) >= CE_DPMR_ADDR && (r) <= CE_DPMR_DEST)
++#endif
+ static uint16_t ced_num;		// its number, 0 = no such channel
+ #if CONFIG_CHANNEL_EDIT
+ static uint16_t ced_src;		// the stored channel it was read from (a copy's source), 0 = none (the VFO)
+@@ -3271,6 +3279,15 @@ static bool ced_changed(uint8_t r)
+ 	}
+ 	if (r >= CE_ZONES)
+ 		return false;
++#if CONFIG_NXDN
++	if (CE_DPMR_ROW(r)) {
++		const dpmr_conv_t *a = &ced_dpmr, *b = &ced_dpmr_orig;
++
++		return ced_ch.kind == CODEPLUG_KIND_DPMR &&
++		       (r == CE_DPMR_ADDR ? a->csf != b->csf : r == CE_DPMR_CODE ? a->code != b->code :
++			r == CE_DPMR_OWN ? a->own != b->own : a->dst != b->dst);
++	}
++#endif
+ #if CONFIG_P25 || CONFIG_NXDN || CONFIG_YSF || CONFIG_DSTAR
+ 	if (r == CE_CODE || r == CE_RATE || r == CE_LOW_DEV || r == CE_DEST || r == CE_ROOM || r == CE_TRUNK || r == CE_NXDN_SCRAMBLER ||
+ 	    (r >= CE_URCALL && r <= CE_RPT2) ||
+@@ -3346,6 +3363,14 @@ static void ced_air_read(uint16_t number, const channel_t *ch)
+ 	bool here = ch->kind == CODEPLUG_KIND_NONE && (v->vfo ? number == 0 : v->channel_number == number);
+ #endif
+ 	memset(&ced_air, 0, sizeof ced_air);
++#if CONFIG_NXDN
++	// Read with the other blocks; a channel without one, or one that can't be read, shows none
++	if (ch->kind != CODEPLUG_KIND_DPMR || radio_dpmr_load(number, ch, &ced_dpmr) != 1)
++		ced_dpmr = (dpmr_conv_t){ .code = DPMR_CODE_AUTO };
++#if CONFIG_CHANNEL_EDIT
++	ced_dpmr_orig = ced_dpmr;
++#endif
++#endif
+ #if CONFIG_P25
+ 	if (ced_is_p25(ch)) {
+ 		p25_conv_t *c = &ced_air.p25;
+@@ -3735,6 +3760,8 @@ static void ced_build(void)
+ 			continue;
+ 		if (dpmr && r == CE_BW)
+ 			continue;
++		if (r >= CE_DPMR_ADDR && r <= CE_DPMR_DEST && (!CONFIG_NXDN || !dpmr || into))
++			continue;
+ 		if (!air_row && ((fm_only && dmr) || (tone && listen && !nfm) || (dmr_only && !dmr) ||
+ 				 (am && (tone || r == CE_VOX || r == CE_BURST || r == CE_TX || r == CE_RX_ONLY || r == CE_POWER ||
+ 					 r == CE_TOT))))
+@@ -3962,6 +3989,8 @@ static void chinfo_item(uint16_t i, ui_item_t *it)
+ 		TRN(LABEL_MODE, "Mode"), TRX(CHAN_LABEL_NAC, "NAC"), TRN(CHAN_LABEL_RATE, "Rate"),
+ 		TRN(CHAN_LABEL_DEST, "Destination"), TRN(CHAN_LABEL_WX_ROOM, "WIRES-X room"), TRN(CHAN_LABEL_TRUNK, "Trunk"),
+ 		TRX(CHAN_LABEL_URCALL, "URCALL"), TRX(CHAN_LABEL_RPT1, "RPT1"), TRX(CHAN_LABEL_RPT2, "RPT2"),
++		TRN(CHAN_LABEL_ADDRESSING, "Addressing"), TRN(CHAN_LABEL_CHANNEL_CODE, "Channel code"),
++		TRN(CHAN_LABEL_OWN_ID, "Own ID"), TRN(CHAN_LABEL_DEST, "Destination"),
+ 		TRX(CHAN_LABEL_RX, "RX"), TRX(CHAN_LABEL_TX, "TX"), TRN(LABEL_POWER, "Power"),
+ 		TRN(WORD_RX_ONLY, "RX only"), TRN(CHAN_LABEL_BANDWIDTH, "Bandwidth"),
+ 		TRN(CHAN_LABEL_RX_TONE, "RX CTCSS/DCS"), TRN(CHAN_LABEL_TX_TONE, "TX CTCSS/DCS"), TRX(WORD_VOX, "VOX"),
+@@ -4016,8 +4045,39 @@ static void chinfo_item(uint16_t i, ui_item_t *it)
+ 		sb_chr(&b, '_');
+ 		return;
+ 	}
++#endif
++#if CONFIG_NXDN && CONFIG_CHANNEL_EDIT
++	if (editing && (r == CE_DPMR_OWN || r == CE_DPMR_DEST) && ced_len > 0) {
++		sb_str(&b, ced_digits);
++		sb_chr(&b, '_');
++		return;
++	}
+ #endif
+ 	switch (r) {
++#if CONFIG_NXDN
++	case CE_DPMR_ADDR:
++		sb_str(&b, ced_dpmr.csf ? "CSF" : "ISF");
++		break;
++	case CE_DPMR_CODE: {
++		int32_t code = editing ? ced_val_or(ced_dpmr.code) : ced_dpmr.code;
++
++		if (code < 0 || code == DPMR_CODE_AUTO)
++			sb_str(&b, TR(VALUE_AUTO, "Auto"));
++		else
++			sb_u32(&b, (uint32_t)code, 1);
++		break;
++	}
++	case CE_DPMR_OWN:
++	case CE_DPMR_DEST: {
++		static char text[8];
++
++		if (dpmr_address_text(r == CE_DPMR_OWN ? ced_dpmr.own : ced_dpmr.dst, ced_dpmr.csf, text))
++			sb_str(&b, text);
++		else
++			sb_str(&b, TR(VALUE_NONE, "None"));
++		break;
++	}
++#endif
+ 	case CE_NAME:
+ 		sb_str(&b, ch->name);
+ 		break;
+@@ -4353,6 +4413,11 @@ static const char *ced_problem(void)
+ 		if (!dstar_route_pack(&ced_air.dstar, packed))
+ 			return TR(CHAN_WHY_DSTAR_ROUTE, "Check URCALL, RPT1 and RPT2");
+ 	}
++#endif
++#if CONFIG_NXDN
++	// A block needs our own address
++	if (c->kind == CODEPLUG_KIND_DPMR && ced_dpmr.own == 0 && (ced_dpmr.dst != 0 || ced_dpmr.code != DPMR_CODE_AUTO))
++		return TR(CHAN_WHY_DPMR_OWN_ID, "Set the own ID first");
+ #endif
+ 	// Other digital modes can use a DMR stand-in record. Only a transmitting DMR channel requires a contact.
+ 	if (CONFIG_DMR && c->mode == RADIO_MODE_DMR && !c->rx_only && c->contact == 0 &&
+@@ -4377,6 +4442,11 @@ static bool ced_write(uint16_t num, bool as_new)
+ 	}
+ #endif
+ 	(void)as_new;
++#if CONFIG_NXDN
++	if (ced_ch.kind == CODEPLUG_KIND_DPMR && (ced_changed(CE_DPMR_ADDR) || ced_changed(CE_DPMR_CODE) ||
++						  ced_changed(CE_DPMR_OWN) || ced_changed(CE_DPMR_DEST)))
++		return ui_svc_write_channel_dpmr(num, &ced_ch, ced_src, &ced_dpmr);
++#endif
+ #if CONFIG_DSTAR
+ 	if (ced_is_dstar(&ced_ch) && ced_dstar_route_changed())
+ 		return ui_svc_write_channel_air(num, &ced_ch, ced_src, &ced_air);
+@@ -4431,6 +4501,9 @@ static void ced_save(bool as_new)
+ 	ced_src = num;
+ 	ui_frame()->arg = num;
+ 	ced_orig = ced_ch;
++#if CONFIG_NXDN
++	ced_dpmr_orig = ced_dpmr;
++#endif
+ #if CONFIG_P25 || CONFIG_NXDN || CONFIG_YSF || CONFIG_DSTAR
+ 	ced_air_orig = ced_air;
+ #endif
+@@ -4500,6 +4573,11 @@ static void ced_spin(int dir)
+ 	case CE_NXDN_SCRAMBLER:
+ 		ced_val = ced_scramble_step(ced_val, dir);
+ 		break;
++#endif
++#if CONFIG_NXDN
++	case CE_DPMR_CODE:		// -1 automatic, then 0 to 63
++		ced_val = (ced_val + 1 + dir + 65) % 65 - 1;
++		break;
+ #endif
+ 	case CE_POWER: {
+ 		int32_t n = board.power_count + 1;	// the levels, then the radio's
+@@ -4576,6 +4654,20 @@ static void ced_digit(char d)
+ 	case CE_TX:
+ 		ui_freq_entry_digit(ced_digits, &ced_len, d);
+ 		break;
++#if CONFIG_NXDN
++	case CE_DPMR_OWN:
++	case CE_DPMR_DEST:
++		if (ced_len < (ced_dpmr.csf ? 7 : 3)) {
++			ced_digits[ced_len++] = d;
++			ced_digits[ced_len] = 0;
++		}
++		break;
++	case CE_DPMR_CODE:
++		v = ced_typed ? v : d - '0';
++		ced_val = v > 63 ? d - '0' : v;
++		ced_typed = true;
++		break;
++#endif
+ 	case CE_ROOM:
+ 	case CE_ID:
+ 		if (ced_len >= (ced_edit == CE_ROOM ? 5 : CE_ID_DIGITS))
+@@ -4761,6 +4853,28 @@ static void ced_commit(void)
+ 		if (!ced_commit_code())
+ 			return;
+ 		break;
++#endif
++#if CONFIG_NXDN
++	case CE_DPMR_CODE:
++		ced_dpmr.code = ced_val < 0 ? DPMR_CODE_AUTO : (uint8_t)ced_val;
++		break;
++	case CE_DPMR_OWN:
++	case CE_DPMR_DEST: {
++		bool own = ced_edit == CE_DPMR_OWN;
++
++		if (ced_len == 0)
++			break;		// nothing typed: unchanged
++		uint32_t air = dpmr_address_parse(ced_digits, ced_dpmr.csf);
++		bool none = strcmp(ced_digits, "0") == 0;
++		bool wild = strchr(ced_digits, '*') != NULL;
++		if (!none && (air == 0 || (own && wild))) {
++			ui_toast(ced_dpmr.csf ? TR(CHAN_TOAST_DPMR_CSF, "CSF: 7 digits, * in the last 4") :
++				 TR(CHAN_TOAST_DPMR_ISF, "ISF: 1 to 255"));
++			return;
++		}
++		*(own ? &ced_dpmr.own : &ced_dpmr.dst) = none ? 0 : air;
++		break;
++	}
+ #endif
+ 	case CE_POWER:
+ 		c->power = ced_val >= board.power_count ? CODEPLUG_POWER_DEFAULT : (uint8_t)ced_val;
+@@ -4960,6 +5074,10 @@ static bool ced_key_enter(void)
+ // True while the channel editor holds a key row whose key * types (so * isn't Quick settings there)
+ bool ui_channel_wants_star(void)
+ {
++#if CONFIG_NXDN
++	if ((ced_edit == CE_DPMR_OWN || ced_edit == CE_DPMR_DEST) && ced_dpmr.csf)
++		return true;
++#endif
+ #if CONFIG_AIR_AES && UI_KEY_TEXT
+ 	return ced_key_row();
+ #else
+@@ -4983,7 +5101,8 @@ static bool chinfo_key(const input_event_t *ev)
+ 	int dir = ev->action == ACT_NAV_UP ? 1 : ev->action == ACT_NAV_DOWN ? -1 :
+ 		ev->action == ACT_ENC_STEP ? (ev->value > 0 ? 1 : -1) : 0;
+ 	if (dir != 0 && ev->gesture != GESTURE_UP) {
+-		if (ced_edit != CE_RX && ced_edit != CE_TX && ced_edit != CE_ID && ced_edit != CE_ROOM)
++		if (ced_edit != CE_RX && ced_edit != CE_TX && ced_edit != CE_ID && ced_edit != CE_ROOM &&
++		    ced_edit != CE_DPMR_OWN && ced_edit != CE_DPMR_DEST)
+ 			ced_spin(dir);	// typed fields ignore the knob, so the focus can't move under them either
+ 		ui_dirty();
+ 		return true;
+@@ -4995,9 +5114,9 @@ static bool chinfo_key(const input_event_t *ev)
+ 	}
+ 	if (ev->action == ACT_BACK && ev->gesture == GESTURE_PRESS) {
+ 		if ((ced_edit == CE_RX || ced_edit == CE_TX || ced_edit == CE_ID || ced_edit == CE_ROOM || ced_edit == CE_RX_TONE ||
+-		     ced_edit == CE_TX_TONE || ced_edit == CE_ANI_ID || (ced_edit == CE_CODE && ced_is_p25(&ced_ch))) && ced_len > 0) {
++		     ced_edit == CE_TX_TONE || ced_edit == CE_ANI_ID || ced_edit == CE_DPMR_OWN || ced_edit == CE_DPMR_DEST || (ced_edit == CE_CODE && ced_is_p25(&ced_ch))) && ced_len > 0) {
+ 			ced_digits[--ced_len] = 0;	// takes the last digit back
+-			if (ced_edit != CE_CODE && ced_edit != CE_ANI_ID)
++			if (ced_edit != CE_CODE && ced_edit != CE_ANI_ID && ced_edit != CE_DPMR_OWN && ced_edit != CE_DPMR_DEST)
+ 				ced_val /= 10;
+ 		} else {
+ 			ced_edit = CE_NONE;		// leaves the editor, the row unchanged
+@@ -5010,6 +5129,14 @@ static bool chinfo_key(const input_event_t *ev)
+ 		ui_dirty();
+ 		return true;
+ 	}
++#if CONFIG_NXDN
++	if (ev->action == ACT_QUICK && ev->gesture == GESTURE_PRESS &&
++	    (ced_edit == CE_DPMR_OWN || ced_edit == CE_DPMR_DEST) && ced_dpmr.csf) {
++		ced_digit('*');
++		ui_dirty();
++		return true;
++	}
++#endif
+ #if CONFIG_AIR_AES && UI_KEY_TEXT
+ 	if (ev->action == ACT_QUICK && ev->gesture == GESTURE_PRESS && ced_key_row()) {
+ 		ced_key_enter();	// * : type a key for this row on the radio (nothing for Basic)
+@@ -5210,6 +5337,33 @@ static void chinfo_select(uint16_t i, bool hold)
+ 		ced_air.nxdn.trunk = !ced_air.nxdn.trunk || ced_air.nxdn.trunk_all;
+ 		break;
+ #endif
++#endif
++#if CONFIG_NXDN
++	case CE_DPMR_ADDR:
++		// The two address spaces don't mix: the other one starts without addresses
++		if (ced_dpmr.csf == ced_dpmr_orig.csf) {
++			ced_dpmr.csf = !ced_dpmr.csf;
++			ced_dpmr.own = ced_dpmr.dst = 0;
++			ced_dpmr.ngroups = 0;
++		} else {
++			uint8_t code = ced_dpmr.code;
++			ced_dpmr = ced_dpmr_orig;
++			ced_dpmr.code = code;
++		}
++		break;
++	case CE_DPMR_CODE:
++		ced_edit = r;
++		ced_val = ced_dpmr.code == DPMR_CODE_AUTO ? -1 : ced_dpmr.code;
++		ced_typed = false;
++		break;
++	case CE_DPMR_OWN:
++	case CE_DPMR_DEST:
++		ced_edit = r;
++		ced_len = 0;
++		ced_digits[0] = 0;
++		if (ced_dpmr.csf)
++			ui_toast(TR(CHAN_TOAST_DPMR_STAR, "* for any digit, 0 none"));
++		break;
+ #endif
+ 	case CE_TS: c->timeslot = c->timeslot == 2 ? 1 : 2; break;
+ #if CONFIG_DMR
+diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
+index 31134123..ede4904e 100644
+--- a/core/ui/ui_svc.h
++++ b/core/ui/ui_svc.h
+@@ -9,6 +9,7 @@
+ #ifndef UI_SVC_H
+ #define UI_SVC_H
+ 
++#include "nxdn/dpmr_codeplug.h"
+ #include <stdint.h>
+ #include <stdbool.h>
+ #include <stddef.h>
+@@ -175,6 +176,10 @@ bool ui_svc_write_channel_air(uint16_t number, const channel_t *ch, uint16_t fro
+ // The same for a channel the editor's Mode row made P25, NXDN or YSF: it is no mode the radio is in, so its own talk
+ // target and talkaround are kept, not replaced by the radio's P25 or NXDN settings
+ bool ui_svc_write_channel_air_own(uint16_t number, const channel_t *ch, uint16_t from, const ui_air_conv_t *conv);
++#if CONFIG_NXDN
++// A dPMR channel with its parameter block; c with no own address: the channel is kept without one
++bool ui_svc_write_channel_dpmr(uint16_t number, const channel_t *ch, uint16_t from, const dpmr_conv_t *c);
++#endif
+ #endif
+ #if CONFIG_CONTACT_EDIT
+ // Store a contact (the contact editor, ui.md 2.4) at index 1..CODEPLUG_CONTACTS_MAX, as a storage job. false: a write
+diff --git a/core/ui/ui_svc_storage.c b/core/ui/ui_svc_storage.c
+index 804a2d68..25c52b94 100644
+--- a/core/ui/ui_svc_storage.c
++++ b/core/ui/ui_svc_storage.c
+@@ -1020,6 +1020,10 @@ static union {
+ 	bool private_call;
+ #if CONFIG_P25 || CONFIG_NXDN || CONFIG_YSF || CONFIG_DSTAR
+ 	bool air_set;		// write_channel_job: air is the channel's block
++#if CONFIG_NXDN
++	bool dpmr_set;		// write_channel_job: dpmr is the dPMR channel's block
++	dpmr_conv_t dpmr;
++#endif
+ 	bool air_own;		// ... and the channel's talk target and talkaround are its own, not the radio's settings
+ 	ui_air_conv_t air;
+ #endif
+@@ -1883,7 +1887,9 @@ static bool rx_kind_save(uint16_t number, const channel_t *ch, uint16_t from)
+ 	job_ch.rx_only = true;
+ 	job_ch.tx_hz = job_ch.rx_hz;
+ 	codeplug_tag_t t = { .kind = ch->kind, .system = CODEPLUG_SYSTEM_NONE, .flags = codeplug_tag_rx_flags(ch, 0) };
+-	(void)from;
++	// A copy of a dPMR channel takes its source's block
++	if (ch->kind == CODEPLUG_KIND_DPMR && from != 0 && from != number && codeplug_set_channel(number, &job_ch))
++		(void)codeplug_tag_copy(from, number, &job_ch);
+ 	return codeplug_set_channel(number, &job_ch) &&
+ 	       (codeplug_tag_rewrite(number, job_ch.name, &t, NULL, 0) || codeplug_tag_write(number, job_ch.name, &t, NULL, 0));
+ }
+@@ -1907,6 +1913,16 @@ static void write_channel_job(void *ctx)
+ 	if (!done && (job.now.kind == CODEPLUG_KIND_AM || job.now.kind == CODEPLUG_KIND_AUTO ||
+ 		      job.now.kind == CODEPLUG_KIND_DPMR)) {
+ 		ok = rx_kind_save(job.channel, &job.now, from);
++#if CONFIG_NXDN
++		if (ok && job.dpmr_set && job.now.kind == CODEPLUG_KIND_DPMR) {
++			static uint8_t blk[DPMR_CONV_MAX];
++			codeplug_tag_t t = { .kind = CODEPLUG_KIND_DPMR, .system = CODEPLUG_SYSTEM_NONE,
++					     .flags = codeplug_tag_rx_flags(&job.now, 0) };
++			uint16_t len = job.dpmr.own != 0 ? dpmr_conv_encode(&job.dpmr, blk) : 0;
++
++			ok = codeplug_tag_write(job.channel, job_ch.name, &t, blk, len);
++		}
++#endif
+ 		done = true;
+ 	}
+ #endif
+@@ -1957,6 +1973,9 @@ static bool write_channel_post(uint16_t number, const channel_t *ch, uint16_t fr
+ 	job.now = *ch;
+ 	job.id = from;
+ #if CONFIG_P25 || CONFIG_NXDN || CONFIG_YSF || CONFIG_DSTAR
++#if CONFIG_NXDN
++	job.dpmr_set = false;
++#endif
+ 	job.air_set = conv != NULL;	// before the post: the job may run at once on its own task
+ 	job.air_own = own;
+ 	if (conv != NULL)
+@@ -1978,6 +1997,23 @@ bool ui_svc_write_channel_air(uint16_t number, const channel_t *ch, uint16_t fro
+ 	return write_channel_post(number, ch, from, conv, false);
+ }
+ 
++#if CONFIG_NXDN
++bool ui_svc_write_channel_dpmr(uint16_t number, const channel_t *ch, uint16_t from, const dpmr_conv_t *c)
++{
++	if (number == 0 || number > CODEPLUG_CHANNELS_MAX || job_busy())
++		return false;
++	radio_get_view(&ui_svc_view);
++	job.channel = number;
++	job.id = from;
++	job.now = *ch;
++	job.temp = !ui_svc_view.vfo && ui_svc_view.channel_number == number && ui_svc_view.temporary;
++	job.air_set = false;
++	job.dpmr_set = true;
++	job.dpmr = *c;
++	return cp_post(write_channel_job);
++}
++#endif
++
+ bool ui_svc_write_channel_air_own(uint16_t number, const channel_t *ch, uint16_t from, const ui_air_conv_t *conv)
+ {
+ 	return write_channel_post(number, ch, from, conv, true);
+diff --git a/core/ui/ui_svc_stub.c b/core/ui/ui_svc_stub.c
+index 45c65e24..dba9d906 100644
+--- a/core/ui/ui_svc_stub.c
++++ b/core/ui/ui_svc_stub.c
+@@ -92,6 +92,17 @@ WEAK bool ui_svc_write_channel_air(uint16_t number, const channel_t *ch, uint16_
+ 	(void)conv;
+ 	return ui_svc_write_channel(number, ch, from);
+ }
++#if CONFIG_NXDN
++WEAK bool ui_svc_write_channel_dpmr(uint16_t number, const channel_t *ch, uint16_t from, const dpmr_conv_t *c)
++{
++	(void)number;
++	(void)ch;
++	(void)from;
++	(void)c;
++	return false;
++}
++#endif
++
+ WEAK bool ui_svc_write_channel_air_own(uint16_t number, const channel_t *ch, uint16_t from, const ui_air_conv_t *conv)
+ {
+ 	return ui_svc_write_channel_air(number, ch, from, conv);
+diff --git a/tests/host/Makefile b/tests/host/Makefile
+index ac6b09a8..5eaaf98d 100644
+--- a/tests/host/Makefile
++++ b/tests/host/Makefile
+@@ -896,7 +896,8 @@ i18nTestDefault: i18nTest.c $(I18N) $(LANG_H) $(wildcard $(CORE)/ui/*.h $(CORE)/
+ # (ui_svc_stub.c) give way to the simulator's.
+ UIAPP   := $(UI) $(CORE)/ui/ui_app.c $(CORE)/ui/ui_menus.c $(CORE)/ui/ui_find.c $(CORE)/ui/ui_aprs.c $(CORE)/ui/ui_position.c $(CORE)/ui/ui_gps.c $(CORE)/ui/ui_satellite.c $(CORE)/ui/ui_rssi.c $(CORE)/ui/ui_dual.c $(CORE)/ui/ui_dstar.c $(CORE)/radio/tones.c \
+            $(CORE)/codeplug/codeplug_talk.c $(CORE)/codeplug/zone_edit.c $(CORE)/codeplug/zone_shift.c $(CORE)/radio/radio_am.c \
+-           $(CORE)/radio/radio_bcast.c $(CORE)/radio/radio_rds.c sim/ui_sim.c sim/ui_png.c
++           $(CORE)/radio/radio_bcast.c $(CORE)/radio/radio_rds.c sim/ui_sim.c sim/ui_png.c \
++           $(CORE)/nxdn/dpmr_codeplug.c $(CORE)/nxdn/dpmr_air.c
+ # The About page's data header, as the firmware build makes it (tools/gen_about.py; the STM32F4 list stands in)
+ ABOUT_H := out/gen/rfoundry_about.h
+ $(shell python3 $(ROOT)/tools/gen_about.py $(ROOT)/AUTHORS $(ROOT)/platform/stm32f4/THIRD_PARTY $(ABOUT_H) >/dev/null)
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index 36934a6e..051acdf9 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -866,6 +866,23 @@ bool ui_svc_write_channel(uint16_t number, const channel_t *ch, uint16_t from)
+ 	return sim_write(number, ch) >= 0;
+ }
+ 
++#if CONFIG_NXDN
++// The dPMR block last saved, on whatever channel it was; none before
++static dpmr_conv_t dpmr_saved;
++static bool dpmr_has;
++bool ui_svc_write_channel_dpmr(uint16_t number, const channel_t *ch, uint16_t from, const dpmr_conv_t *c)
++{
++	(void)from;
++	if (sim_hold())
++		return sim_held;
++	if (sim_write(number, ch) < 0)
++		return false;
++	dpmr_saved = *c;
++	dpmr_has = c->own != 0;
++	return true;
++}
++#endif
++
+ #if CONFIG_P25 || CONFIG_NXDN
+ // The block goes with the channel: a plain channel in P25 or NXDN becomes one of the kind, as the storage job makes it
+ bool ui_svc_write_channel_air(uint16_t number, const channel_t *ch, uint16_t from, const ui_air_conv_t *conv)
+@@ -1135,6 +1152,14 @@ static bool nxdn_radio;		// below: the "nxdn" token
+ bool radio_nxdn_fits(void) { return nxdn_radio; }
+ static bool dpmr_radio;		// below: the "dpmr" token (the channel editor's Mode row offers dPMR)
+ bool radio_dpmr_fits(void) { return dpmr_radio; }
++int radio_dpmr_load(uint16_t number, const channel_t *ch, dpmr_conv_t *c)
++{
++	(void)number;
++	(void)ch;
++	if (dpmr_has)
++		*c = dpmr_saved;
++	return dpmr_has ? 1 : 0;
++}
+ // A stored NXDN channel's set-up (nxdn_codeplug.c): 9600 bit/s, RAN 1, unless the editor saved a block
+ bool nxdn_conv_load(uint16_t number, const channel_t *ch, nxdn_conv_cfg_t *out)
+ {
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index 4d8643ba..2fb66b16 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -348,12 +348,23 @@ static const flow_t flows[] = {
+ 	// dPMR, receive only, on a radio whose engine receives it (#362): after NXDN 9600, saved as a dPMR channel
+ 	{ "NXDN channel's mode: dPMR", "p25 dpmr dlmode:nxdn ok 5 up up up ok down down", "ok",
+ 	  "focus=Mode shows=dPMR hides=RAN hides=Power", 1, false },
+-	{ "dPMR channel: edit the sixth decimal", "p25 dpmr dlmode:nxdn ok 5 up up up ok down down ok down ok",
++	{ "dPMR channel: edit the sixth decimal", "p25 dpmr dlmode:nxdn ok 5 up up up ok down down ok down down down down down ok",
+ 	  "4 4 6 0 0 3 1 2 5", "shows=446.003125", 9, false },
+-	{ "dPMR channel: save channel 1 in Hz", "p25 dpmr dlmode:nxdn ok 5 up up up ok down down ok down ok",
++	{ "dPMR channel: save channel 1 in Hz", "p25 dpmr dlmode:nxdn ok 5 up up up ok down down ok down down down down down ok",
+ 	  "4 4 6 0 0 3 1 2 5 ok long:ok", "writes=1 saved_kind=10 saved_rxonly_hz=446003125", 11, true },
+ 	{ "dPMR channel: saved receive only", "p25 dpmr dlmode:nxdn ok 5 up up up ok down down ok", "long:ok",
+ 	  "writes=1 saved_kind=10", 1, true },
++	// A dPMR channel's block: addressing, channel code, our address and the one called
++	{ "dPMR channel: its own rows", "p25 dpmr dlmode:nxdn ok 5 up up up ok down down ok down", "",
++	  "screen=channel shows=Addressing shows=ISF", 0, false },
++	{ "dPMR channel: CSF", "p25 dpmr dlmode:nxdn ok 5 up up up ok down down ok down", "ok",
++	  "focus=Addressing shows=CSF", 1, false },
++	{ "dPMR channel: a Common ID, saved", "p25 dpmr dlmode:nxdn ok 5 up up up ok down down ok down down down",
++	  "ok 5 ok long:ok", "writes=1 saved_kind=10 focus=Own_ID shows=5", 4, true },
++	{ "dPMR channel: CSF numbers, with a wildcard", "p25 dpmr dlmode:nxdn ok 5 up up up ok down down ok down ok down down",
++	  "ok 1 2 3 4 5 6 7 ok down ok 7 6 5 4 3 quick quick ok", "focus=Destination shows=76543** shows=1234567", 22, false },
++	{ "dPMR channel: a Common ID over 255", "p25 dpmr dlmode:nxdn ok 5 up up up ok down down ok down down down",
++	  "ok 9 9 9 ok", "toast=ISF:_1_to_255", 5, false },
+ 	{ "stored NXDN channel as FM: Save asks", "chkind:3,nxdn ok 5 ok down down ok", "long:ok",
+ 	  "screen=discard shows=Save_as_FM? shows=NXDN_settings_will_be shows=removed writes=0", 1, false },
+ #endif

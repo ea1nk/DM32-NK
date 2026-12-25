@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (c) 2026 EA1NK
+# Every push and pull request builds the DM-32UV firmware and runs the full check (tools/fork/check.sh). Nothing is
+# published then.
+# A release is made only by hand (Actions > Firmware > Run workflow, with "release" ticked): both images, the normal one
+# (P25) and the EU one (TETRA receive in place of P25), without the AMBE codec and without ETSI's TETRA tables.
+#
+# Never fetches the stock firmware or any AMBE material: the toolchain bootstrap fetches only the compiler sources
+# (SOURCES_ONLY), the build uses no stock material, and tools/release.py refuses an image that reaches the codec.
+name: Firmware
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Publish a release with both images"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: firmware-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential bison flex texinfo zlib1g-dev \
+            libgmp-dev libmpfr-dev libmpc-dev clang python3 python3-numpy nlohmann-json3-dev
+
+      # The C-SKY compiler and newlib are built once and kept between runs
+      - name: Restore C-SKY toolchain
+        id: toolchain
+        uses: actions/cache@v4
+        with:
+          path: toolchain
+          key: csky-toolchain-${{ runner.os }}-${{ hashFiles('tools/bootstrap_toolchain.sh', 'tools/bootstrap_newlib.sh', 'sources.lock.json') }}
+
+      - name: Build C-SKY toolchain
+        if: steps.toolchain.outputs.cache-hit != 'true'
+        env:
+          SOURCES_ONLY: research/toolchain
+          JOBS: 4
+        run: |
+          sh tools/bootstrap_toolchain.sh
+          sh tools/bootstrap_newlib.sh
+
+      - name: Full check (build from scratch and every test)
+        run: sh tools/fork/check.sh
+
+      - name: Package both images
+        if: github.event_name == 'workflow_dispatch' && inputs.release
+        run: |
+          sh tools/fork/package.sh
+          sh tools/fork/package_eu.sh
+
+      - name: Publish the release
+        if: github.event_name == 'workflow_dispatch' && inputs.release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          VERSION="$(date +%Y.%m.%d)-${GITHUB_SHA::8}"
+          TAG="v$VERSION"
+          mkdir -p dist
+          cp build/release-local/*.bin build/release-local/*.json dist/
+          cp build/release-local/eu/*.bin build/release-local/eu/*.json dist/
+          (cd dist && sha256sum *.bin *.json > SHA256SUMS)
+          {
+            git log -1 --format='%B' "$GITHUB_SHA"
+            echo
+            echo "---"
+            echo "Two images for the Baofeng DM-32UV, built from ${GITHUB_SHA::8}, without the AMBE codec:"
+            echo "- normal (P25): the one without -eu in its name;"
+            echo "- EU (TETRA receive in place of P25): without ETSI's TETRA voice tables, which can't be distributed."
+            echo "  The web flasher adds them from ETSI's ZIP on your own computer. See the README."
+            echo
+            echo "Read the legal notice in the README before transmitting."
+            echo
+            echo '```'
+            cat dist/SHA256SUMS
+            echo '```'
+          } > notes.md
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "DM32-NK $VERSION" --notes-file notes.md

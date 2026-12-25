@@ -1,0 +1,3244 @@
+diff --git a/core/nxdn/dpmr_codeplug.c b/core/nxdn/dpmr_codeplug.c
+index f6d67edd..eb02a2ab 100644
+--- a/core/nxdn/dpmr_codeplug.c
++++ b/core/nxdn/dpmr_codeplug.c
+@@ -157,3 +157,31 @@ bool dpmr_admitted(const dpmr_admit_t *a, uint8_t code, uint32_t dst)
+ 	}
+ 	return wild;
+ }
++
++static uint32_t wide_u24(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16; }
++
++void dpmr_wide_decode(const uint8_t *in, int len, dpmr_wide_t *w)
++{
++	*w = (dpmr_wide_t){ .code = DPMR_CODE_AUTO };
++	if (in == NULL || len < (int)DPMR_WIDE_LEN || in[0] != DPMR_CONV_VERSION)
++		return;
++	w->csf = (in[1] & DPMR_CONV_CSF) != 0;
++	w->code = in[2] <= 63u ? in[2] : DPMR_CODE_AUTO;
++	w->own = wide_u24(&in[3]);
++	w->dst = wide_u24(&in[6]);
++	if (w->own > 9999999u)
++		w->own = 0;
++	if (w->dst > 9999999u)
++		w->dst = 0;
++}
++
++void dpmr_wide_encode(const dpmr_wide_t *w, uint8_t out[DPMR_WIDE_LEN])
++{
++	out[0] = DPMR_CONV_VERSION;
++	out[1] = w->csf ? DPMR_CONV_CSF : 0u;
++	out[2] = w->code <= 63u ? w->code : DPMR_CODE_AUTO;
++	for (unsigned i = 0; i < 3u; i++) {
++		out[3 + i] = (uint8_t)(w->own >> (8u * i));
++		out[6 + i] = (uint8_t)(w->dst >> (8u * i));
++	}
++}
+diff --git a/core/nxdn/dpmr_codeplug.h b/core/nxdn/dpmr_codeplug.h
+index 90aabcc0..5516f465 100644
+--- a/core/nxdn/dpmr_codeplug.h
++++ b/core/nxdn/dpmr_codeplug.h
+@@ -45,3 +45,16 @@ void dpmr_admit_set(dpmr_admit_t *a, int loaded, const dpmr_conv_t *c, uint32_t
+ // Whether a call with this channel code (DPMR_CC_NONE not read yet) to this air address (0 not yet) is played:
+ // TS 102 490 8.1.1 (Common IDs) and annex A (CSF)
+ bool dpmr_admitted(const dpmr_admit_t *a, uint8_t code, uint32_t dst);
++
++// The radio-wide dPMR record (codeplug key CODEPLUG_KEY_MODE_SET + CODEPLUG_KIND_DPMR), for the VFO and channels
++// without a block of their own: version 1, flags (DPMR_CONV_CSF), channel code (0 to 63, DPMR_CODE_AUTO automatic),
++// own address and destination as typed, 3 octets each, low first (ISF 1 to 255, CSF 7 digits; 0 none)
++#define DPMR_WIDE_LEN		9u
++typedef struct {
++	bool csf;
++	uint8_t code;
++	uint32_t own, dst;
++} dpmr_wide_t;
++// Anything that isn't a version 1 record reads as none: ISF, automatic code, no addresses
++void dpmr_wide_decode(const uint8_t *in, int len, dpmr_wide_t *w);
++void dpmr_wide_encode(const dpmr_wide_t *w, uint8_t out[DPMR_WIDE_LEN]);
+diff --git a/core/radio/radio_nxdn.c b/core/radio/radio_nxdn.c
+index a7b9a2ba..1d85cb72 100644
+--- a/core/radio/radio_nxdn.c
++++ b/core/radio/radio_nxdn.c
+@@ -343,6 +343,32 @@ int radio_dpmr_load(uint16_t number, const channel_t *ch, dpmr_conv_t *c)
+ 	return dpmr_conv_decode(b, len, c) ? 1 : -1;
+ }
+ 
++// One of the radio-wide dPMR addresses as typed (ISF 1 to 255, CSF 7 digits) on air; 0: none or not valid
++static uint32_t dpmr_typed(uint32_t typed, bool csf)
++{
++	char d[8];
++	if (typed == 0 || typed > 9999999u)
++		return 0;
++	unsigned n = csf ? 7u : (typed >= 100u ? 3u : typed >= 10u ? 2u : 1u);
++	for (unsigned i = n; i-- > 0; typed /= 10u)
++		d[i] = (char)('0' + typed % 10u);
++	d[n] = '\0';
++	return dpmr_address_parse(d, csf);
++}
++
++// PTT on a dPMR VFO or channel without a block of its own: the radio-wide addresses and code (Settings > Modes >
++// dPMR). False: no own address set
++static bool dpmr_radio_wide(uint32_t tx_hz, dpmr_tx_t *t)
++{
++	uint8_t b[DPMR_WIDE_LEN];
++	dpmr_wide_t w;
++	dpmr_wide_decode(b, codeplug_mode_settings(CODEPLUG_KIND_DPMR, b, sizeof b), &w);
++	t->own = dpmr_typed(w.own, w.csf);
++	t->dst = dpmr_typed(w.dst, w.csf);
++	t->code = w.code != DPMR_CODE_AUTO ? w.code : dpmr_446_code(tx_hz, w.csf);
++	return t->own != 0;
++}
++
+ static void params_channel(const channel_t *ch, uint16_t number, nxdn_engine_cfg_t *c)
+ {
+ 	nxdn_conv_cfg_t cc;
+@@ -361,6 +387,8 @@ static void params_channel(const channel_t *ch, uint16_t number, nxdn_engine_cfg
+ 			c->dpmr_call = (dpmr_tx_t){ .own = dc.own, .dst = dc.dst, .code = dc.code != DPMR_CODE_AUTO ?
+ 				dc.code : dpmr_446_code(ch->tx_hz, dc.csf) };
+ 			c->dpmr_can_tx = dc.dst != 0 && c->dpmr_call.code != DPMR_CC_NONE;
++		} else if (loaded == 0 && dpmr_radio_wide(ch->tx_hz, &c->dpmr_call)) {	// no block: the radio's
++			c->dpmr_can_tx = c->dpmr_call.dst != 0 && c->dpmr_call.code != DPMR_CC_NONE;
+ 		}
+ 		return;
+ 	}
+diff --git a/core/ui/factory_hub_art.inc b/core/ui/factory_hub_art.inc
+index a3cfec34..5856573a 100644
+--- a/core/ui/factory_hub_art.inc
++++ b/core/ui/factory_hub_art.inc
+@@ -1,5 +1,6 @@
+ /* Original, locally drawn Classic menu artwork. SPDX-License-Identifier: MIT */
+ // Copyright (c) 2026 lyra XE1POC (changes)
++// Copyright (c) 2026 EA1NK (the Modes icon)
+ // Each group of eight pixels indexes four packed bytes. Three indices per icon row.
+ // The original packed data expands to SHA-256 dfbb1750ef1bd23b081b690584ce550d7cd00eefd098f86c507081ef7aa5a7ef.
+ static const uint8_t factory_hub_blocks[][4] = {
+@@ -161,8 +162,26 @@ static const uint8_t factory_hub_blocks[][4] = {
+ 	{ 0x00, 0x04, 0x44, 0x47 },
+ 	{ 0x00, 0x04, 0x44, 0x77 },
+ 	{ 0x00, 0x00, 0x77, 0x70 },
++	{ 0x00, 0x05, 0x55, 0x55 },
++	{ 0x55, 0x55, 0x55, 0x55 },
++	{ 0x55, 0x55, 0x50, 0x00 },
++	{ 0x00, 0x55, 0x55, 0x55 },
++	{ 0x55, 0x55, 0x55, 0x00 },
++	{ 0x00, 0x55, 0x55, 0x11 },
++	{ 0x00, 0x55, 0x51, 0x11 },
++	{ 0x15, 0x55, 0x55, 0x11 },
++	{ 0x11, 0x11, 0x55, 0x00 },
++	{ 0x00, 0x55, 0x11, 0x55 },
++	{ 0x11, 0x55, 0x55, 0x11 },
++	{ 0x55, 0x11, 0x55, 0x00 },
++	{ 0x00, 0x51, 0x15, 0x55 },
++	{ 0x51, 0x15, 0x55, 0x11 },
++	{ 0x55, 0x11, 0x55, 0x11 },
++	{ 0x55, 0x51, 0x11, 0x15 },
++	{ 0x55, 0x11, 0x11, 0x00 },
++	{ 0x55, 0x55, 0x11, 0x55 },
+ };
+-static const uint8_t factory_hub_art[7][72] = {
++static const uint8_t factory_hub_art[8][72] = {
+ 	{
+ 		0, 0, 0, 1, 2, 3, 4, 2, 5, 6, 2, 7,
+ 		6, 8, 7, 6, 9, 10, 6, 11, 10, 6, 11, 7,
+@@ -219,4 +238,12 @@ static const uint8_t factory_hub_art[7][72] = {
+ 		148, 149, 0, 150, 151, 0, 152, 153, 0, 154, 126, 0,
+ 		155, 126, 0, 156, 0, 0, 157, 0, 0, 0, 0, 0,
+ 	},
++	{	// Modes (Settings > Modes): a wave, analog then digital
++		0, 0, 0, 0, 0, 0, 0, 0, 0, 158, 159, 160,
++		161, 159, 162, 161, 159, 162, 161, 159, 162, 163, 159, 162,
++		164, 165, 166, 167, 168, 169, 170, 171, 169, 170, 171, 169,
++		170, 171, 169, 161, 172, 169, 161, 172, 169, 161, 173, 174,
++		161, 175, 162, 161, 159, 162, 161, 159, 162, 161, 159, 162,
++		158, 159, 160, 102, 103, 104, 0, 0, 0, 0, 0, 0,
++	},
+ };
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index 229433d4..643d136e 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -1948,6 +1948,11 @@ msgctxt "TITLE_ZONES"
+ msgid "Zones"
+ msgstr "Zonas"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_ROW_MODES"
++msgid "Modes"
++msgstr "Modos"
++
+ #: core/ui/ui_menus.c
+ msgctxt "HUB_VALUE_NEW"
+ msgid " new"
+@@ -3763,6 +3768,16 @@ msgctxt "MYID_LABEL_P25_ID"
+ msgid "P25 ID"
+ msgstr "ID P25"
+ 
++#: core/ui/ui_menus.c
++msgctxt "MYID_LABEL_DPMR_ID"
++msgid "dPMR ID"
++msgstr "ID dPMR"
++
++#: core/ui/ui_menus.c
++msgctxt "MYID_LABEL_DPMR_DST"
++msgid "dPMR destination"
++msgstr "Destino dPMR"
++
+ #: core/ui/ui_menus.c core/ui/ui_position.c
+ msgctxt "VALUE_NOT_SET"
+ msgid "Not set"
+@@ -3774,9 +3789,9 @@ msgid "Preview splash"
+ msgstr "Vista previa del inicio"
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "MYID_LABEL_RADIO_NAME"
+-msgid "Radio name"
+-msgstr "Nombre de radio"
++msgctxt "MYID_LABEL_MYCALL"
++msgid "Callsign (MYCALL)"
++msgstr "Indicativo (MYCALL)"
+ 
+ #: core/ui/ui_menus.c
+ msgctxt "MYID_LABEL_DSTAR_SUFFIX"
+@@ -5038,11 +5053,6 @@ msgctxt "SET_VALUE_POSFMT_DEG_MIN_SEC"
+ msgid "Deg min sec"
+ msgstr "Gra min seg"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "VALUE_15_MIN"
+-msgid "15 min"
+-msgstr "15 min"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "KEYFN_VALUE_NOTHING"
+ msgid "Nothing"
+@@ -5168,6 +5178,11 @@ msgctxt "SET_VALUE_SFR_RX_DUAL_PATH"
+ msgid "Dual-path RX"
+ msgstr "RX doble vía"
+ 
++#: core/ui/ui_menus.c
++msgctxt "VALUE_15_MIN"
++msgid "15 min"
++msgstr "15 min"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SCAN_CURRENT_FREQ"
+ msgid "Current frequency"
+@@ -5303,26 +5318,6 @@ msgctxt "SET_LABEL_TALK_PERMIT_SOUND"
+ msgid "Talk permit sound"
+ msgstr "Sonido de permiso"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_ROGER_BEEP"
+-msgid "FM roger beep"
+-msgstr "Pitido final FM"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_FM_MDC_PTT_ID"
+-msgid "FM MDC PTT ID"
+-msgstr "ID MDC por PTT en FM"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_FM_ROGER_MDC_ID"
+-msgid "FM MDC unit ID"
+-msgstr "ID de unidad MDC en FM"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_DMR_ROGER"
+-msgid "DMR Motorola roger"
+-msgstr "Roger Motorola DMR"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_DIGITAL_RX_LEVEL"
+ msgid "Digital RX level"
+@@ -5458,11 +5453,6 @@ msgctxt "SET_LABEL_TX_TIMEOUT"
+ msgid "TX timeout"
+ msgstr "Tiempo límite TX"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_DEFAULT_SQUELCH"
+-msgid "Default squelch"
+-msgstr "Squelch predet."
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_VFO_STEP"
+ msgid "VFO step"
+@@ -5498,11 +5488,6 @@ msgctxt "SET_LABEL_MONITOR_BY_DEFAULT"
+ msgid "Monitor by default"
+ msgstr "Monitor por defecto"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_SHOW_TALKER_ALIAS"
+-msgid "Show talker alias"
+-msgstr "Ver alias del emisor"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_DUAL_TALK_BACK"
+ msgid "Dual watch talk back"
+@@ -5513,21 +5498,6 @@ msgctxt "SET_LABEL_DUAL_DELAY"
+ msgid "Dual watch delay"
+ msgstr "Retardo doble escucha"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_SFR_RECEIVE"
+-msgid "SFR receive"
+-msgstr "Recepción SFR"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_SFR_CW_ID"
+-msgid "SFR CW ID"
+-msgstr "ID CW SFR"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_DMR_RECORDING"
+-msgid "Record calls"
+-msgstr "Grabar llamadas"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_VOX_LEVEL"
+ msgid "VOX sensitivity"
+@@ -5538,16 +5508,6 @@ msgctxt "SET_LABEL_VOX_TAIL"
+ msgid "VOX delay"
+ msgstr "Retardo VOX"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_TA_FORMAT"
+-msgid "DMR alias format"
+-msgstr "Formato de alias DMR"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_DSTAR_TX_TONE"
+-msgid "D-STAR TX tone"
+-msgstr "Tono TX D-STAR"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_RDS_ALERTS"
+ msgid "RDS alerts"
+@@ -5598,16 +5558,6 @@ msgctxt "SET_LABEL_POSITION_FORMAT"
+ msgid "Position format"
+ msgstr "Formato"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_SEND_POSITION"
+-msgid "Send position"
+-msgstr "Enviar posición"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_ANSWER_GPS_REQUESTS"
+-msgid "Answer GPS requests"
+-msgstr "Responder pet. GPS"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_POSITION_SOURCE"
+ msgid "Position source"
+@@ -5618,61 +5568,21 @@ msgctxt "SET_LABEL_FIXED_POSITION"
+ msgid "Fixed position"
+ msgstr "Posición fija"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_SEND_IN_DMR_CALLS"
+-msgid "Send in DMR calls"
+-msgstr "Enviar en llam. DMR"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_SEND_IN_YSF_CALLS"
+-msgid "Send in YSF calls"
+-msgstr "Enviar en llamadas YSF"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_SEND_IN_NXDN_CALLS"
+-msgid "Send in NXDN calls"
+-msgstr "Enviar en llamadas NXDN"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SAVE_GPS_POSITION"
+ msgid "Save GPS position"
+ msgstr "Guardar posición GPS"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_DSTAR_TX_MESSAGE"
+-msgid "D-STAR TX message"
+-msgstr "Mensaje TX D-STAR"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_DPRS_PTT"
+-msgid "D-PRS on PTT"
+-msgstr "D-PRS al pulsar PTT"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_HOTSPOT_ALLOWED"
+ msgid "Hotspot allowed"
+ msgstr "Hotspot permitido"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_ANSWER_RADIO_CHECKS"
+-msgid "Answer radio checks"
+-msgstr "Responder radio check"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_ANSWER_CALL_ALERTS"
+-msgid "Answer call alerts"
+-msgstr "Responder alertas"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_TFTP_CODEPLUG_WRITE"
+ msgid "TFTP codeplug write"
+ msgstr "Escribir TFTP"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_MESSAGE_FORMAT"
+-msgid "Message format"
+-msgstr "Formato mensaje"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_ACCEPT_ZONE_SHARES"
+ msgid "Accept zone shares"
+@@ -5693,26 +5603,6 @@ msgctxt "SET_LABEL_USB_ADDRESS"
+ msgid "USB address"
+ msgstr "Dirección USB"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_YSF_ACK"
+-msgid "Answer Yaesu messages"
+-msgstr "Confirmar a Yaesu"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_YSF_AMS"
+-msgid "YSF answers in the mode heard"
+-msgstr "YSF contesta en el modo oído"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_YSF_GM_BEACON"
+-msgid "Announce in Group Monitor"
+-msgstr "Anunciarse en Group Monitor"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_ROW_DATA_SERVICES"
+-msgid "Data services"
+-msgstr "Servicios de datos"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_AUTO_POWER_OFF"
+ msgid "Auto power off"
+@@ -5793,16 +5683,161 @@ msgctxt "SET_ROW_CRASH_LOG"
+ msgid "Crash log"
+ msgstr "Log de fallos"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_ROW_P25_TX_OFFSET"
+-msgid "P25 TX offset"
+-msgstr "Desvío TX P25"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_ROW_FREQ_TRIM"
+ msgid "Freq trim"
+ msgstr "Ajuste frec"
+ 
++#: core/ui/ui_menus.c
++msgctxt "FM_SET_ROGER"
++msgid "Roger beep"
++msgstr "Pitido de fin"
++
++#: core/ui/ui_menus.c
++msgctxt "FM_SET_MDC_PTT_ID"
++msgid "MDC PTT ID"
++msgstr "ID PTT MDC"
++
++#: core/ui/ui_menus.c
++msgctxt "FM_SET_MDC_ID"
++msgid "MDC unit ID"
++msgstr "ID de unidad MDC"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_DEFAULT_SQUELCH"
++msgid "Default squelch"
++msgstr "Squelch predet."
++
++#: core/ui/ui_menus.c
++msgctxt "MODES_ROW_MY_ID"
++msgid "My ID"
++msgstr "Mi ID"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_SET_POSITION"
++msgid "Send my position"
++msgstr "Enviar mi posición"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_ANSWER_GPS_REQUESTS"
++msgid "Answer GPS requests"
++msgstr "Responder pet. GPS"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_SHOW_TALKER_ALIAS"
++msgid "Show talker alias"
++msgstr "Ver alias del emisor"
++
++#: core/ui/ui_menus.c
++msgctxt "DMR_SET_ALIAS_FORMAT"
++msgid "Alias format"
++msgstr "Formato del alias"
++
++#: core/ui/ui_menus.c
++msgctxt "DMR_SET_ROGER"
++msgid "Motorola roger"
++msgstr "Roger Motorola"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_ANSWER_RADIO_CHECKS"
++msgid "Answer radio checks"
++msgstr "Responder radio check"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_ANSWER_CALL_ALERTS"
++msgid "Answer call alerts"
++msgstr "Responder alertas"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_MESSAGE_FORMAT"
++msgid "Message format"
++msgstr "Formato mensaje"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_DMR_RECORDING"
++msgid "Record calls"
++msgstr "Grabar llamadas"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_SFR_RECEIVE"
++msgid "SFR receive"
++msgstr "Recepción SFR"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_SFR_CW_ID"
++msgid "SFR CW ID"
++msgstr "ID CW SFR"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_ROW_DATA_SERVICES"
++msgid "Data services"
++msgstr "Servicios de datos"
++
++#: core/ui/ui_menus.c
++msgctxt "MODES_ROW_MY_CALLSIGN"
++msgid "My callsign"
++msgstr "Mi indicativo"
++
++#: core/ui/ui_menus.c
++msgctxt "MODES_ROW_MY_SUFFIX"
++msgid "My suffix"
++msgstr "Mi sufijo"
++
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_TX_TONE"
++msgid "TX tone"
++msgstr "Tono TX"
++
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_TX_MESSAGE"
++msgid "TX message"
++msgstr "Mensaje TX"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_DPRS_PTT"
++msgid "D-PRS on PTT"
++msgstr "D-PRS al pulsar PTT"
++
++#: core/ui/ui_menus.c
++msgctxt "DPMR_SET_ADDRESSING"
++msgid "Addressing"
++msgstr "Direccionamiento"
++
++#: core/ui/ui_menus.c
++msgctxt "DPMR_SET_DEST"
++msgid "Destination"
++msgstr "Destino"
++
++#: core/ui/ui_menus.c
++msgctxt "DPMR_SET_CODE"
++msgid "Channel code"
++msgstr "Código de canal"
++
++#: core/ui/ui_menus.c
++msgctxt "DPMR_ROW_NEW_CHANNEL"
++msgid "New dPMR channel"
++msgstr "Nuevo canal dPMR"
++
++#: core/ui/ui_menus.c
++msgctxt "P25_SET_TX_OFFSET"
++msgid "TX offset"
++msgstr "Desplaz. TX"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_SET_AMS"
++msgid "Auto mode (AMS)"
++msgstr "Modo auto (AMS)"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_SET_ACK"
++msgid "Answer messages"
++msgstr "Responder mensajes"
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_SET_GM_BEACON"
++msgid "GM beacon"
++msgstr "Baliza GM"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_ROW_SOUND"
+ msgid "Sound"
+@@ -6053,6 +6088,11 @@ msgctxt "SET_TOAST_STEPS_OF"
+ msgid ", steps of "
+ msgstr ", pasos de "
+ 
++#: core/ui/ui_menus.c
++msgctxt "HINT_OK_OPEN_BACK"
++msgid "OK open  Back"
++msgstr "OK abrir  Atrás"
++
+ #: core/ui/ui_menus.c core/ui/ui_position.c
+ msgctxt "HINT_OK_CHANGE_BACK"
+ msgid "OK change  Back"
+@@ -6944,9 +6984,9 @@ msgid "Pick a user channel to talk"
+ msgstr "Elige un canal de usuario"
+ 
+ #: core/ui/ui_screens.c
+-msgctxt "DENY_FIX_CALLSIGN_RADIO_NAME"
+-msgid "{Settings > My radio > Radio name|Set Radio name}"
+-msgstr ""
++msgctxt "DENY_FIX_CALLSIGN_MYCALL"
++msgid "{Settings > My radio > Callsign|Set your callsign}"
++msgstr "{Ajustes > Mi radio > Indicativo|Pon tu indicativo}"
+ 
+ #: core/ui/ui_screens.c
+ msgctxt "DENY_FIX_END_BENCH_ON_PC"
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index 2f4cc656..1e9b7370 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -1948,6 +1948,11 @@ msgctxt "TITLE_ZONES"
+ msgid "Zones"
+ msgstr "Zones"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_ROW_MODES"
++msgid "Modes"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "HUB_VALUE_NEW"
+ msgid " new"
+@@ -3763,6 +3768,16 @@ msgctxt "MYID_LABEL_P25_ID"
+ msgid "P25 ID"
+ msgstr "ID P25"
+ 
++#: core/ui/ui_menus.c
++msgctxt "MYID_LABEL_DPMR_ID"
++msgid "dPMR ID"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "MYID_LABEL_DPMR_DST"
++msgid "dPMR destination"
++msgstr ""
++
+ #: core/ui/ui_menus.c core/ui/ui_position.c
+ msgctxt "VALUE_NOT_SET"
+ msgid "Not set"
+@@ -3774,9 +3789,9 @@ msgid "Preview splash"
+ msgstr "Aperçu du démarrage"
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "MYID_LABEL_RADIO_NAME"
+-msgid "Radio name"
+-msgstr "Nom de la radio"
++msgctxt "MYID_LABEL_MYCALL"
++msgid "Callsign (MYCALL)"
++msgstr ""
+ 
+ #: core/ui/ui_menus.c
+ msgctxt "MYID_LABEL_DSTAR_SUFFIX"
+@@ -5038,11 +5053,6 @@ msgctxt "SET_VALUE_POSFMT_DEG_MIN_SEC"
+ msgid "Deg min sec"
+ msgstr "Deg min sec"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "VALUE_15_MIN"
+-msgid "15 min"
+-msgstr "15 min"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "KEYFN_VALUE_NOTHING"
+ msgid "Nothing"
+@@ -5168,6 +5178,11 @@ msgctxt "SET_VALUE_SFR_RX_DUAL_PATH"
+ msgid "Dual-path RX"
+ msgstr "RX double voie"
+ 
++#: core/ui/ui_menus.c
++msgctxt "VALUE_15_MIN"
++msgid "15 min"
++msgstr "15 min"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SCAN_CURRENT_FREQ"
+ msgid "Current frequency"
+@@ -5303,26 +5318,6 @@ msgctxt "SET_LABEL_TALK_PERMIT_SOUND"
+ msgid "Talk permit sound"
+ msgstr "Son accès TX"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_ROGER_BEEP"
+-msgid "FM roger beep"
+-msgstr "Bip de fin FM"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_FM_MDC_PTT_ID"
+-msgid "FM MDC PTT ID"
+-msgstr "ID MDC en émission FM"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_FM_ROGER_MDC_ID"
+-msgid "FM MDC unit ID"
+-msgstr "ID radio MDC en FM"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_DMR_ROGER"
+-msgid "DMR Motorola roger"
+-msgstr "Roger Motorola DMR"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_DIGITAL_RX_LEVEL"
+ msgid "Digital RX level"
+@@ -5458,11 +5453,6 @@ msgctxt "SET_LABEL_TX_TIMEOUT"
+ msgid "TX timeout"
+ msgstr "Délai max TX"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_DEFAULT_SQUELCH"
+-msgid "Default squelch"
+-msgstr "Squelch par défaut"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_VFO_STEP"
+ msgid "VFO step"
+@@ -5498,11 +5488,6 @@ msgctxt "SET_LABEL_MONITOR_BY_DEFAULT"
+ msgid "Monitor by default"
+ msgstr "Moniteur par défaut"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_SHOW_TALKER_ALIAS"
+-msgid "Show talker alias"
+-msgstr "Afficher l'alias"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_DUAL_TALK_BACK"
+ msgid "Dual watch talk back"
+@@ -5513,21 +5498,6 @@ msgctxt "SET_LABEL_DUAL_DELAY"
+ msgid "Dual watch delay"
+ msgstr "Délai dble écoute"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_SFR_RECEIVE"
+-msgid "SFR receive"
+-msgstr "Réception SFR"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_SFR_CW_ID"
+-msgid "SFR CW ID"
+-msgstr "ID CW SFR"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_DMR_RECORDING"
+-msgid "Record calls"
+-msgstr "Enregistrer les appels"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_VOX_LEVEL"
+ msgid "VOX sensitivity"
+@@ -5538,16 +5508,6 @@ msgctxt "SET_LABEL_VOX_TAIL"
+ msgid "VOX delay"
+ msgstr "Délai VOX"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_TA_FORMAT"
+-msgid "DMR alias format"
+-msgstr "Format alias DMR"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_DSTAR_TX_TONE"
+-msgid "D-STAR TX tone"
+-msgstr "Tonalité TX D-STAR"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_RDS_ALERTS"
+ msgid "RDS alerts"
+@@ -5598,16 +5558,6 @@ msgctxt "SET_LABEL_POSITION_FORMAT"
+ msgid "Position format"
+ msgstr "Format de position"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_SEND_POSITION"
+-msgid "Send position"
+-msgstr "Envoyer position"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_ANSWER_GPS_REQUESTS"
+-msgid "Answer GPS requests"
+-msgstr "Répondre req. GPS"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_POSITION_SOURCE"
+ msgid "Position source"
+@@ -5618,61 +5568,21 @@ msgctxt "SET_LABEL_FIXED_POSITION"
+ msgid "Fixed position"
+ msgstr "Position fixe"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_SEND_IN_DMR_CALLS"
+-msgid "Send in DMR calls"
+-msgstr "Pos. dans appels DMR"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_SEND_IN_YSF_CALLS"
+-msgid "Send in YSF calls"
+-msgstr "Envoyer en appels YSF"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_SEND_IN_NXDN_CALLS"
+-msgid "Send in NXDN calls"
+-msgstr "Envoyer en appels NXDN"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SAVE_GPS_POSITION"
+ msgid "Save GPS position"
+ msgstr "Enregistrer la position GPS"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_DSTAR_TX_MESSAGE"
+-msgid "D-STAR TX message"
+-msgstr "Message TX D-STAR"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_DPRS_PTT"
+-msgid "D-PRS on PTT"
+-msgstr "D-PRS sur PTT"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_HOTSPOT_ALLOWED"
+ msgid "Hotspot allowed"
+ msgstr "Hotspot autorisé"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_ANSWER_RADIO_CHECKS"
+-msgid "Answer radio checks"
+-msgstr "Répondre test radio"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_ANSWER_CALL_ALERTS"
+-msgid "Answer call alerts"
+-msgstr "Répondre aux alertes"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_TFTP_CODEPLUG_WRITE"
+ msgid "TFTP codeplug write"
+ msgstr "Écriture CPS TFTP"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_MESSAGE_FORMAT"
+-msgid "Message format"
+-msgstr "Format de message"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_ACCEPT_ZONE_SHARES"
+ msgid "Accept zone shares"
+@@ -5693,26 +5603,6 @@ msgctxt "SET_LABEL_USB_ADDRESS"
+ msgid "USB address"
+ msgstr "Adresse USB"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_YSF_ACK"
+-msgid "Answer Yaesu messages"
+-msgstr "Confirmer à Yaesu"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_YSF_AMS"
+-msgid "YSF answers in the mode heard"
+-msgstr "YSF répond dans le mode entendu"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_YSF_GM_BEACON"
+-msgid "Announce in Group Monitor"
+-msgstr ""
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_ROW_DATA_SERVICES"
+-msgid "Data services"
+-msgstr "Services de données"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_AUTO_POWER_OFF"
+ msgid "Auto power off"
+@@ -5793,16 +5683,161 @@ msgctxt "SET_ROW_CRASH_LOG"
+ msgid "Crash log"
+ msgstr "Journal plantages"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_ROW_P25_TX_OFFSET"
+-msgid "P25 TX offset"
+-msgstr "Décalage TX P25"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_ROW_FREQ_TRIM"
+ msgid "Freq trim"
+ msgstr "Ajustement fréq."
+ 
++#: core/ui/ui_menus.c
++msgctxt "FM_SET_ROGER"
++msgid "Roger beep"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "FM_SET_MDC_PTT_ID"
++msgid "MDC PTT ID"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "FM_SET_MDC_ID"
++msgid "MDC unit ID"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_DEFAULT_SQUELCH"
++msgid "Default squelch"
++msgstr "Squelch par défaut"
++
++#: core/ui/ui_menus.c
++msgctxt "MODES_ROW_MY_ID"
++msgid "My ID"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_SET_POSITION"
++msgid "Send my position"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_ANSWER_GPS_REQUESTS"
++msgid "Answer GPS requests"
++msgstr "Répondre req. GPS"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_SHOW_TALKER_ALIAS"
++msgid "Show talker alias"
++msgstr "Afficher l'alias"
++
++#: core/ui/ui_menus.c
++msgctxt "DMR_SET_ALIAS_FORMAT"
++msgid "Alias format"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DMR_SET_ROGER"
++msgid "Motorola roger"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_ANSWER_RADIO_CHECKS"
++msgid "Answer radio checks"
++msgstr "Répondre test radio"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_ANSWER_CALL_ALERTS"
++msgid "Answer call alerts"
++msgstr "Répondre aux alertes"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_MESSAGE_FORMAT"
++msgid "Message format"
++msgstr "Format de message"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_DMR_RECORDING"
++msgid "Record calls"
++msgstr "Enregistrer les appels"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_SFR_RECEIVE"
++msgid "SFR receive"
++msgstr "Réception SFR"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_SFR_CW_ID"
++msgid "SFR CW ID"
++msgstr "ID CW SFR"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_ROW_DATA_SERVICES"
++msgid "Data services"
++msgstr "Services de données"
++
++#: core/ui/ui_menus.c
++msgctxt "MODES_ROW_MY_CALLSIGN"
++msgid "My callsign"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "MODES_ROW_MY_SUFFIX"
++msgid "My suffix"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_TX_TONE"
++msgid "TX tone"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_TX_MESSAGE"
++msgid "TX message"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_DPRS_PTT"
++msgid "D-PRS on PTT"
++msgstr "D-PRS sur PTT"
++
++#: core/ui/ui_menus.c
++msgctxt "DPMR_SET_ADDRESSING"
++msgid "Addressing"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DPMR_SET_DEST"
++msgid "Destination"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DPMR_SET_CODE"
++msgid "Channel code"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DPMR_ROW_NEW_CHANNEL"
++msgid "New dPMR channel"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "P25_SET_TX_OFFSET"
++msgid "TX offset"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_SET_AMS"
++msgid "Auto mode (AMS)"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_SET_ACK"
++msgid "Answer messages"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_SET_GM_BEACON"
++msgid "GM beacon"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_ROW_SOUND"
+ msgid "Sound"
+@@ -6053,6 +6088,11 @@ msgctxt "SET_TOAST_STEPS_OF"
+ msgid ", steps of "
+ msgstr ", pas de "
+ 
++#: core/ui/ui_menus.c
++msgctxt "HINT_OK_OPEN_BACK"
++msgid "OK open  Back"
++msgstr ""
++
+ #: core/ui/ui_menus.c core/ui/ui_position.c
+ msgctxt "HINT_OK_CHANGE_BACK"
+ msgid "OK change  Back"
+@@ -6944,8 +6984,8 @@ msgid "Pick a user channel to talk"
+ msgstr "Choisir canal utilis."
+ 
+ #: core/ui/ui_screens.c
+-msgctxt "DENY_FIX_CALLSIGN_RADIO_NAME"
+-msgid "{Settings > My radio > Radio name|Set Radio name}"
++msgctxt "DENY_FIX_CALLSIGN_MYCALL"
++msgid "{Settings > My radio > Callsign|Set your callsign}"
+ msgstr ""
+ 
+ #: core/ui/ui_screens.c
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index facc6f02..3abc3d05 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -1948,6 +1948,11 @@ msgctxt "TITLE_ZONES"
+ msgid "Zones"
+ msgstr "Zone"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_ROW_MODES"
++msgid "Modes"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "HUB_VALUE_NEW"
+ msgid " new"
+@@ -3763,6 +3768,16 @@ msgctxt "MYID_LABEL_P25_ID"
+ msgid "P25 ID"
+ msgstr "ID P25"
+ 
++#: core/ui/ui_menus.c
++msgctxt "MYID_LABEL_DPMR_ID"
++msgid "dPMR ID"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "MYID_LABEL_DPMR_DST"
++msgid "dPMR destination"
++msgstr ""
++
+ #: core/ui/ui_menus.c core/ui/ui_position.c
+ msgctxt "VALUE_NOT_SET"
+ msgid "Not set"
+@@ -3774,9 +3789,9 @@ msgid "Preview splash"
+ msgstr "Anteprima avvio"
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "MYID_LABEL_RADIO_NAME"
+-msgid "Radio name"
+-msgstr "Nome radio"
++msgctxt "MYID_LABEL_MYCALL"
++msgid "Callsign (MYCALL)"
++msgstr ""
+ 
+ #: core/ui/ui_menus.c
+ msgctxt "MYID_LABEL_DSTAR_SUFFIX"
+@@ -5038,11 +5053,6 @@ msgctxt "SET_VALUE_POSFMT_DEG_MIN_SEC"
+ msgid "Deg min sec"
+ msgstr "Gr min sec"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "VALUE_15_MIN"
+-msgid "15 min"
+-msgstr "15 min"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "KEYFN_VALUE_NOTHING"
+ msgid "Nothing"
+@@ -5168,6 +5178,11 @@ msgctxt "SET_VALUE_SFR_RX_DUAL_PATH"
+ msgid "Dual-path RX"
+ msgstr "RX doppia via"
+ 
++#: core/ui/ui_menus.c
++msgctxt "VALUE_15_MIN"
++msgid "15 min"
++msgstr "15 min"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SCAN_CURRENT_FREQ"
+ msgid "Current frequency"
+@@ -5303,26 +5318,6 @@ msgctxt "SET_LABEL_TALK_PERMIT_SOUND"
+ msgid "Talk permit sound"
+ msgstr "Suono via libera"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_ROGER_BEEP"
+-msgid "FM roger beep"
+-msgstr "Bip finale FM"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_FM_MDC_PTT_ID"
+-msgid "FM MDC PTT ID"
+-msgstr "ID MDC al PTT in FM"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_FM_ROGER_MDC_ID"
+-msgid "FM MDC unit ID"
+-msgstr "ID unità MDC in FM"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_DMR_ROGER"
+-msgid "DMR Motorola roger"
+-msgstr "Roger Motorola DMR"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_DIGITAL_RX_LEVEL"
+ msgid "Digital RX level"
+@@ -5458,11 +5453,6 @@ msgctxt "SET_LABEL_TX_TIMEOUT"
+ msgid "TX timeout"
+ msgstr "Timeout TX"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_DEFAULT_SQUELCH"
+-msgid "Default squelch"
+-msgstr "Squelch predef."
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_VFO_STEP"
+ msgid "VFO step"
+@@ -5498,11 +5488,6 @@ msgctxt "SET_LABEL_MONITOR_BY_DEFAULT"
+ msgid "Monitor by default"
+ msgstr "Monitor predef."
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_SHOW_TALKER_ALIAS"
+-msgid "Show talker alias"
+-msgstr "Mostra alias"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_DUAL_TALK_BACK"
+ msgid "Dual watch talk back"
+@@ -5513,21 +5498,6 @@ msgctxt "SET_LABEL_DUAL_DELAY"
+ msgid "Dual watch delay"
+ msgstr "Ritardo dop. asc."
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_SFR_RECEIVE"
+-msgid "SFR receive"
+-msgstr "Ricezione SFR"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_SFR_CW_ID"
+-msgid "SFR CW ID"
+-msgstr "ID CW SFR"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_DMR_RECORDING"
+-msgid "Record calls"
+-msgstr "Registra chiamate"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_VOX_LEVEL"
+ msgid "VOX sensitivity"
+@@ -5538,16 +5508,6 @@ msgctxt "SET_LABEL_VOX_TAIL"
+ msgid "VOX delay"
+ msgstr "Ritardo VOX"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_TA_FORMAT"
+-msgid "DMR alias format"
+-msgstr "Formato alias DMR"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_DSTAR_TX_TONE"
+-msgid "D-STAR TX tone"
+-msgstr "Tono TX D-STAR"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_RDS_ALERTS"
+ msgid "RDS alerts"
+@@ -5598,16 +5558,6 @@ msgctxt "SET_LABEL_POSITION_FORMAT"
+ msgid "Position format"
+ msgstr "Formato posiz."
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_SEND_POSITION"
+-msgid "Send position"
+-msgstr "Invia posizione"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_ANSWER_GPS_REQUESTS"
+-msgid "Answer GPS requests"
+-msgstr "Rispondi a GPS"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_POSITION_SOURCE"
+ msgid "Position source"
+@@ -5618,61 +5568,21 @@ msgctxt "SET_LABEL_FIXED_POSITION"
+ msgid "Fixed position"
+ msgstr "Posizione fissa"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_SEND_IN_DMR_CALLS"
+-msgid "Send in DMR calls"
+-msgstr "Invia in chiam. DMR"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_SEND_IN_YSF_CALLS"
+-msgid "Send in YSF calls"
+-msgstr "Invia in chiamata YSF"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_SEND_IN_NXDN_CALLS"
+-msgid "Send in NXDN calls"
+-msgstr "Invia in chiamata NXDN"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SAVE_GPS_POSITION"
+ msgid "Save GPS position"
+ msgstr "Salva posizione GPS"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_DSTAR_TX_MESSAGE"
+-msgid "D-STAR TX message"
+-msgstr "Messaggio TX D-STAR"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_DPRS_PTT"
+-msgid "D-PRS on PTT"
+-msgstr "D-PRS su PTT"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_HOTSPOT_ALLOWED"
+ msgid "Hotspot allowed"
+ msgstr "Hotspot permesso"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_ANSWER_RADIO_CHECKS"
+-msgid "Answer radio checks"
+-msgstr "Rispondi ai controlli"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_ANSWER_CALL_ALERTS"
+-msgid "Answer call alerts"
+-msgstr "Rispondi agli avvisi"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_TFTP_CODEPLUG_WRITE"
+ msgid "TFTP codeplug write"
+ msgstr "Scrittura codeplug TFTP"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_MESSAGE_FORMAT"
+-msgid "Message format"
+-msgstr "Formato messaggi"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_ACCEPT_ZONE_SHARES"
+ msgid "Accept zone shares"
+@@ -5693,26 +5603,6 @@ msgctxt "SET_LABEL_USB_ADDRESS"
+ msgid "USB address"
+ msgstr "Indirizzo USB"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_YSF_ACK"
+-msgid "Answer Yaesu messages"
+-msgstr "Conferma a Yaesu"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_YSF_AMS"
+-msgid "YSF answers in the mode heard"
+-msgstr "YSF risponde nel modo ascoltato"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_YSF_GM_BEACON"
+-msgid "Announce in Group Monitor"
+-msgstr ""
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_ROW_DATA_SERVICES"
+-msgid "Data services"
+-msgstr "Servizi dati"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_AUTO_POWER_OFF"
+ msgid "Auto power off"
+@@ -5793,16 +5683,161 @@ msgctxt "SET_ROW_CRASH_LOG"
+ msgid "Crash log"
+ msgstr "Log crash"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_ROW_P25_TX_OFFSET"
+-msgid "P25 TX offset"
+-msgstr "Offset TX P25"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_ROW_FREQ_TRIM"
+ msgid "Freq trim"
+ msgstr "Trim freq."
+ 
++#: core/ui/ui_menus.c
++msgctxt "FM_SET_ROGER"
++msgid "Roger beep"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "FM_SET_MDC_PTT_ID"
++msgid "MDC PTT ID"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "FM_SET_MDC_ID"
++msgid "MDC unit ID"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_DEFAULT_SQUELCH"
++msgid "Default squelch"
++msgstr "Squelch predef."
++
++#: core/ui/ui_menus.c
++msgctxt "MODES_ROW_MY_ID"
++msgid "My ID"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_SET_POSITION"
++msgid "Send my position"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_ANSWER_GPS_REQUESTS"
++msgid "Answer GPS requests"
++msgstr "Rispondi a GPS"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_SHOW_TALKER_ALIAS"
++msgid "Show talker alias"
++msgstr "Mostra alias"
++
++#: core/ui/ui_menus.c
++msgctxt "DMR_SET_ALIAS_FORMAT"
++msgid "Alias format"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DMR_SET_ROGER"
++msgid "Motorola roger"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_ANSWER_RADIO_CHECKS"
++msgid "Answer radio checks"
++msgstr "Rispondi ai controlli"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_ANSWER_CALL_ALERTS"
++msgid "Answer call alerts"
++msgstr "Rispondi agli avvisi"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_MESSAGE_FORMAT"
++msgid "Message format"
++msgstr "Formato messaggi"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_DMR_RECORDING"
++msgid "Record calls"
++msgstr "Registra chiamate"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_SFR_RECEIVE"
++msgid "SFR receive"
++msgstr "Ricezione SFR"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_SFR_CW_ID"
++msgid "SFR CW ID"
++msgstr "ID CW SFR"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_ROW_DATA_SERVICES"
++msgid "Data services"
++msgstr "Servizi dati"
++
++#: core/ui/ui_menus.c
++msgctxt "MODES_ROW_MY_CALLSIGN"
++msgid "My callsign"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "MODES_ROW_MY_SUFFIX"
++msgid "My suffix"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_TX_TONE"
++msgid "TX tone"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_TX_MESSAGE"
++msgid "TX message"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_DPRS_PTT"
++msgid "D-PRS on PTT"
++msgstr "D-PRS su PTT"
++
++#: core/ui/ui_menus.c
++msgctxt "DPMR_SET_ADDRESSING"
++msgid "Addressing"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DPMR_SET_DEST"
++msgid "Destination"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DPMR_SET_CODE"
++msgid "Channel code"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DPMR_ROW_NEW_CHANNEL"
++msgid "New dPMR channel"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "P25_SET_TX_OFFSET"
++msgid "TX offset"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_SET_AMS"
++msgid "Auto mode (AMS)"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_SET_ACK"
++msgid "Answer messages"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_SET_GM_BEACON"
++msgid "GM beacon"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_ROW_SOUND"
+ msgid "Sound"
+@@ -6053,6 +6088,11 @@ msgctxt "SET_TOAST_STEPS_OF"
+ msgid ", steps of "
+ msgstr ", passi di "
+ 
++#: core/ui/ui_menus.c
++msgctxt "HINT_OK_OPEN_BACK"
++msgid "OK open  Back"
++msgstr ""
++
+ #: core/ui/ui_menus.c core/ui/ui_position.c
+ msgctxt "HINT_OK_CHANGE_BACK"
+ msgid "OK change  Back"
+@@ -6944,8 +6984,8 @@ msgid "Pick a user channel to talk"
+ msgstr "Scegli un canale utente per parlare"
+ 
+ #: core/ui/ui_screens.c
+-msgctxt "DENY_FIX_CALLSIGN_RADIO_NAME"
+-msgid "{Settings > My radio > Radio name|Set Radio name}"
++msgctxt "DENY_FIX_CALLSIGN_MYCALL"
++msgid "{Settings > My radio > Callsign|Set your callsign}"
+ msgstr ""
+ 
+ #: core/ui/ui_screens.c
+diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
+index 95a3ff23..038bc796 100644
+--- a/core/ui/lang/zh.po
++++ b/core/ui/lang/zh.po
+@@ -1950,6 +1950,11 @@ msgctxt "TITLE_ZONES"
+ msgid "Zones"
+ msgstr "区域"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_ROW_MODES"
++msgid "Modes"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "HUB_VALUE_NEW"
+ msgid " new"
+@@ -3765,6 +3770,16 @@ msgctxt "MYID_LABEL_P25_ID"
+ msgid "P25 ID"
+ msgstr "P25 ID"
+ 
++#: core/ui/ui_menus.c
++msgctxt "MYID_LABEL_DPMR_ID"
++msgid "dPMR ID"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "MYID_LABEL_DPMR_DST"
++msgid "dPMR destination"
++msgstr ""
++
+ #: core/ui/ui_menus.c core/ui/ui_position.c
+ msgctxt "VALUE_NOT_SET"
+ msgid "Not set"
+@@ -3776,9 +3791,9 @@ msgid "Preview splash"
+ msgstr "预览开机画面"
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "MYID_LABEL_RADIO_NAME"
+-msgid "Radio name"
+-msgstr "电台名称"
++msgctxt "MYID_LABEL_MYCALL"
++msgid "Callsign (MYCALL)"
++msgstr ""
+ 
+ #: core/ui/ui_menus.c
+ msgctxt "MYID_LABEL_DSTAR_SUFFIX"
+@@ -5040,11 +5055,6 @@ msgctxt "SET_VALUE_POSFMT_DEG_MIN_SEC"
+ msgid "Deg min sec"
+ msgstr "度分秒"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "VALUE_15_MIN"
+-msgid "15 min"
+-msgstr "15 分钟"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "KEYFN_VALUE_NOTHING"
+ msgid "Nothing"
+@@ -5170,6 +5180,11 @@ msgctxt "SET_VALUE_SFR_RX_DUAL_PATH"
+ msgid "Dual-path RX"
+ msgstr "双路接收"
+ 
++#: core/ui/ui_menus.c
++msgctxt "VALUE_15_MIN"
++msgid "15 min"
++msgstr "15 分钟"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SCAN_CURRENT_FREQ"
+ msgid "Current frequency"
+@@ -5305,26 +5320,6 @@ msgctxt "SET_LABEL_TALK_PERMIT_SOUND"
+ msgid "Talk permit sound"
+ msgstr "发射许可提示音"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_ROGER_BEEP"
+-msgid "FM roger beep"
+-msgstr "FM 结束提示音"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_FM_MDC_PTT_ID"
+-msgid "FM MDC PTT ID"
+-msgstr "FM MDC 发射识别"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_FM_ROGER_MDC_ID"
+-msgid "FM MDC unit ID"
+-msgstr "FM MDC 电台 ID"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_DMR_ROGER"
+-msgid "DMR Motorola roger"
+-msgstr "DMR Motorola 结束提示音"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_DIGITAL_RX_LEVEL"
+ msgid "Digital RX level"
+@@ -5460,11 +5455,6 @@ msgctxt "SET_LABEL_TX_TIMEOUT"
+ msgid "TX timeout"
+ msgstr "发射超时"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_DEFAULT_SQUELCH"
+-msgid "Default squelch"
+-msgstr "默认静噪"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_VFO_STEP"
+ msgid "VFO step"
+@@ -5500,11 +5490,6 @@ msgctxt "SET_LABEL_MONITOR_BY_DEFAULT"
+ msgid "Monitor by default"
+ msgstr "默认监听"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_SHOW_TALKER_ALIAS"
+-msgid "Show talker alias"
+-msgstr "显示主叫别名"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_DUAL_TALK_BACK"
+ msgid "Dual watch talk back"
+@@ -5515,21 +5500,6 @@ msgctxt "SET_LABEL_DUAL_DELAY"
+ msgid "Dual watch delay"
+ msgstr "双守候延时"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_SFR_RECEIVE"
+-msgid "SFR receive"
+-msgstr "单频中继接收"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_SFR_CW_ID"
+-msgid "SFR CW ID"
+-msgstr "单频中继 CW ID"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_DMR_RECORDING"
+-msgid "Record calls"
+-msgstr "通话录音"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_VOX_LEVEL"
+ msgid "VOX sensitivity"
+@@ -5540,16 +5510,6 @@ msgctxt "SET_LABEL_VOX_TAIL"
+ msgid "VOX delay"
+ msgstr "VOX 延时"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_TA_FORMAT"
+-msgid "DMR alias format"
+-msgstr "DMR 别名格式"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_DSTAR_TX_TONE"
+-msgid "D-STAR TX tone"
+-msgstr "D-STAR 发射音色"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_RDS_ALERTS"
+ msgid "RDS alerts"
+@@ -5600,16 +5560,6 @@ msgctxt "SET_LABEL_POSITION_FORMAT"
+ msgid "Position format"
+ msgstr "位置格式"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_SEND_POSITION"
+-msgid "Send position"
+-msgstr "发送位置"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_ANSWER_GPS_REQUESTS"
+-msgid "Answer GPS requests"
+-msgstr "应答 GPS 请求"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_POSITION_SOURCE"
+ msgid "Position source"
+@@ -5620,61 +5570,21 @@ msgctxt "SET_LABEL_FIXED_POSITION"
+ msgid "Fixed position"
+ msgstr "固定位置"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_SEND_IN_DMR_CALLS"
+-msgid "Send in DMR calls"
+-msgstr "DMR 通话带位置"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_SEND_IN_YSF_CALLS"
+-msgid "Send in YSF calls"
+-msgstr "在 YSF 呼叫中发送"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_SEND_IN_NXDN_CALLS"
+-msgid "Send in NXDN calls"
+-msgstr "在 NXDN 呼叫中发送"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SAVE_GPS_POSITION"
+ msgid "Save GPS position"
+ msgstr "保存 GPS 位置"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_DSTAR_TX_MESSAGE"
+-msgid "D-STAR TX message"
+-msgstr "D-STAR 发射消息"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_DPRS_PTT"
+-msgid "D-PRS on PTT"
+-msgstr "按 PTT 发送 D-PRS"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_HOTSPOT_ALLOWED"
+ msgid "Hotspot allowed"
+ msgstr "允许热点"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_ANSWER_RADIO_CHECKS"
+-msgid "Answer radio checks"
+-msgstr "应答电台检查"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_ANSWER_CALL_ALERTS"
+-msgid "Answer call alerts"
+-msgstr "应答呼叫提示"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_TFTP_CODEPLUG_WRITE"
+ msgid "TFTP codeplug write"
+ msgstr "TFTP 写入电台频率"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_MESSAGE_FORMAT"
+-msgid "Message format"
+-msgstr "消息格式"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_ACCEPT_ZONE_SHARES"
+ msgid "Accept zone shares"
+@@ -5695,26 +5605,6 @@ msgctxt "SET_LABEL_USB_ADDRESS"
+ msgid "USB address"
+ msgstr "USB 地址"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_YSF_ACK"
+-msgid "Answer Yaesu messages"
+-msgstr "回复Yaesu信息确认"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_YSF_AMS"
+-msgid "YSF answers in the mode heard"
+-msgstr "YSF按收到的模式回复"
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_LABEL_YSF_GM_BEACON"
+-msgid "Announce in Group Monitor"
+-msgstr ""
+-
+-#: core/ui/ui_menus.c
+-msgctxt "SET_ROW_DATA_SERVICES"
+-msgid "Data services"
+-msgstr "数据服务"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_AUTO_POWER_OFF"
+ msgid "Auto power off"
+@@ -5795,16 +5685,161 @@ msgctxt "SET_ROW_CRASH_LOG"
+ msgid "Crash log"
+ msgstr "崩溃日志"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "SET_ROW_P25_TX_OFFSET"
+-msgid "P25 TX offset"
+-msgstr "P25 发射频偏"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "SET_ROW_FREQ_TRIM"
+ msgid "Freq trim"
+ msgstr "频率微调"
+ 
++#: core/ui/ui_menus.c
++msgctxt "FM_SET_ROGER"
++msgid "Roger beep"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "FM_SET_MDC_PTT_ID"
++msgid "MDC PTT ID"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "FM_SET_MDC_ID"
++msgid "MDC unit ID"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_DEFAULT_SQUELCH"
++msgid "Default squelch"
++msgstr "默认静噪"
++
++#: core/ui/ui_menus.c
++msgctxt "MODES_ROW_MY_ID"
++msgid "My ID"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_SET_POSITION"
++msgid "Send my position"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_ANSWER_GPS_REQUESTS"
++msgid "Answer GPS requests"
++msgstr "应答 GPS 请求"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_SHOW_TALKER_ALIAS"
++msgid "Show talker alias"
++msgstr "显示主叫别名"
++
++#: core/ui/ui_menus.c
++msgctxt "DMR_SET_ALIAS_FORMAT"
++msgid "Alias format"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DMR_SET_ROGER"
++msgid "Motorola roger"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_ANSWER_RADIO_CHECKS"
++msgid "Answer radio checks"
++msgstr "应答电台检查"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_ANSWER_CALL_ALERTS"
++msgid "Answer call alerts"
++msgstr "应答呼叫提示"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_MESSAGE_FORMAT"
++msgid "Message format"
++msgstr "消息格式"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_DMR_RECORDING"
++msgid "Record calls"
++msgstr "通话录音"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_SFR_RECEIVE"
++msgid "SFR receive"
++msgstr "单频中继接收"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_SFR_CW_ID"
++msgid "SFR CW ID"
++msgstr "单频中继 CW ID"
++
++#: core/ui/ui_menus.c
++msgctxt "SET_ROW_DATA_SERVICES"
++msgid "Data services"
++msgstr "数据服务"
++
++#: core/ui/ui_menus.c
++msgctxt "MODES_ROW_MY_CALLSIGN"
++msgid "My callsign"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "MODES_ROW_MY_SUFFIX"
++msgid "My suffix"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_TX_TONE"
++msgid "TX tone"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_TX_MESSAGE"
++msgid "TX message"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_DPRS_PTT"
++msgid "D-PRS on PTT"
++msgstr "按 PTT 发送 D-PRS"
++
++#: core/ui/ui_menus.c
++msgctxt "DPMR_SET_ADDRESSING"
++msgid "Addressing"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DPMR_SET_DEST"
++msgid "Destination"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DPMR_SET_CODE"
++msgid "Channel code"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "DPMR_ROW_NEW_CHANNEL"
++msgid "New dPMR channel"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "P25_SET_TX_OFFSET"
++msgid "TX offset"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_SET_AMS"
++msgid "Auto mode (AMS)"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_SET_ACK"
++msgid "Answer messages"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "YSF_SET_GM_BEACON"
++msgid "GM beacon"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_ROW_SOUND"
+ msgid "Sound"
+@@ -6055,6 +6090,11 @@ msgctxt "SET_TOAST_STEPS_OF"
+ msgid ", steps of "
+ msgstr "，步进 "
+ 
++#: core/ui/ui_menus.c
++msgctxt "HINT_OK_OPEN_BACK"
++msgid "OK open  Back"
++msgstr ""
++
+ #: core/ui/ui_menus.c core/ui/ui_position.c
+ msgctxt "HINT_OK_CHANGE_BACK"
+ msgid "OK change  Back"
+@@ -6946,8 +6986,8 @@ msgid "Pick a user channel to talk"
+ msgstr "请选用户信道通话"
+ 
+ #: core/ui/ui_screens.c
+-msgctxt "DENY_FIX_CALLSIGN_RADIO_NAME"
+-msgid "{Settings > My radio > Radio name|Set Radio name}"
++msgctxt "DENY_FIX_CALLSIGN_MYCALL"
++msgid "{Settings > My radio > Callsign|Set your callsign}"
+ msgstr ""
+ 
+ #: core/ui/ui_screens.c
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index 8e6d4d29..38c6a3bc 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -128,14 +128,17 @@ void item_num_set(ui_item_t *it, uint16_t n)
+ 
+ // ======================= Hub =======================
+ 
+-enum { HUB_LAST_CALLER, HUB_CONTACTS, HUB_MESSAGES, HUB_RECENT, HUB_ZONES, HUB_CHANNELS, HUB_TOOLS, HUB_SETTINGS };
++// Modes, after Settings, has no number key: 8 and 9 are Scan and VFO (ui_hub_key)
++enum { HUB_LAST_CALLER, HUB_CONTACTS, HUB_MESSAGES, HUB_RECENT, HUB_ZONES, HUB_CHANNELS, HUB_TOOLS, HUB_SETTINGS,
++       HUB_MODES };
++static void settings_modes_open(void);
+ 
+ static bool hub_has_last(void)
+ {
+ 	return !ui_has_action(ACT_CONTEXT);	// few-key boards: "Last caller" stands in for CONTEXT (7.5)
+ }
+ 
+-static uint16_t hub_count(void) { return hub_has_last() ? 8 : 7; }
++static uint16_t hub_count(void) { return (uint16_t)((hub_has_last() ? 8 : 7) + (CONFIG_UI_SETTINGS ? 1 : 0)); }
+ 
+ static uint8_t hub_entry(uint16_t i)
+ {
+@@ -146,10 +149,14 @@ static void hub_item(uint16_t i, ui_item_t *it)
+ {
+ 	static const tr_id_t names[] = { TRN(HUB_ROW_LAST_CALLER, "Last caller"), TRN(TITLE_CONTACTS, "Contacts"),
+ 		TRN(TITLE_MESSAGES, "Messages"), TRN(TITLE_RECENT, "Recent"), TRN(TITLE_ZONES, "Zones"),
+-		TRN(TITLE_CHANNELS, "Channels"), TRN(TITLE_TOOLS, "Tools"), TRN(TITLE_SETTINGS, "Settings") };
++		TRN(TITLE_CHANNELS, "Channels"), TRN(TITLE_TOOLS, "Tools"), TRN(TITLE_SETTINGS, "Settings"),
++		TRN(SET_ROW_MODES, "Modes") };
+ 	uint8_t e = hub_entry(i);
+ 	str_copy(it->label, sizeof it->label, tr(names[e]));
+-	item_num(it, e);
++	if (e == HUB_MODES)
++		it->flags |= UI_ITEM_HUB_MODES;
++	else
++		item_num(it, e);
+ 	it->flags |= UI_ITEM_FACTORY_HUB;
+ 	sbuf_t b;
+ 	sb_init(&b, it->value, sizeof it->value);
+@@ -186,6 +193,10 @@ static void hub_select(uint16_t i, bool hold)
+ 		ui_open_actions(&t);
+ 		return;
+ 	}
++	if (e == HUB_MODES) {
++		settings_modes_open();
++		return;
++	}
+ 	if (!CONFIG_CHANNEL_LIST && e == HUB_CHANNELS) {
+ 		// the numbers stay the same in every build
+ 		ui_toast(TR(WHY_CHANNELS_NOT_IN_BUILD, "Channels: not in this build"));
+@@ -6782,6 +6793,9 @@ enum {
+ #endif
+ #if CONFIG_P25
+ 	MY_P25_ID,
++#endif
++#if CONFIG_NXDN
++	MY_DPMR_ID, MY_DPMR_DST,	// the codeplug's radio-wide dPMR record (Settings > Modes > dPMR)
+ #endif
+ 	MY_ID_COUNT,
+ 	MY_NAME = MY_ID_COUNT, MY_BOOT1, MY_BOOT2, MY_PREVIEW,
+@@ -6811,6 +6825,8 @@ static uint8_t my_text_row = MY_COUNT;		// the row my_text belongs to (MY_COUNT:
+ static uint32_t my_text_serial;
+ 
+ #define MY_NUMERIC_IDS (CONFIG_DMR || CONFIG_NXDN || CONFIG_P25)
++#define MY_KIND_DPMR_OWN	0xF1u	// my_ids[].kind of the dPMR rows: settings, not a codeplug kind
++#define MY_KIND_DPMR_DST	0xF2u
+ #if MY_NUMERIC_IDS
+ static const struct {
+ 	tr_id_t label;
+@@ -6826,6 +6842,10 @@ static const struct {
+ #if CONFIG_P25
+ 	[MY_P25_ID] = { TRN(MYID_LABEL_P25_ID, "P25 ID"), P25_CP_UNIT_MAX, CODEPLUG_KIND_P25 },
+ #endif
++#if CONFIG_NXDN
++	[MY_DPMR_ID] = { TRN(MYID_LABEL_DPMR_ID, "dPMR ID"), 9999999u, MY_KIND_DPMR_OWN },
++	[MY_DPMR_DST] = { TRN(MYID_LABEL_DPMR_DST, "dPMR destination"), 9999999u, MY_KIND_DPMR_DST },
++#endif
+ };
+ static uint32_t dmr_id_value;
+ static uint8_t dmr_id_len;		// digits typed
+@@ -6870,6 +6890,10 @@ static void dmr_id_item(uint16_t i, ui_item_t *it)
+ 		uint8_t kind = my_ids[i].kind;
+ 		uint32_t v = editing ? dmr_id_value : pending ? dmr_id_saved :
+ 			     kind == CODEPLUG_KIND_NONE ? (uint32_t)ui_svc_setting_get(UI_SET_DMR_ID) :
++#if CONFIG_NXDN
++			     kind == MY_KIND_DPMR_OWN ? (uint32_t)ui_svc_setting_get(UI_SET_DPMR_OWN) :
++			     kind == MY_KIND_DPMR_DST ? (uint32_t)ui_svc_setting_get(UI_SET_DPMR_DST) :
++#endif
+ 			     ui_svc_mode_id_get(kind);
+ 		if (editing) {
+ 			if (dmr_id_len > 0)
+@@ -6888,7 +6912,7 @@ static void dmr_id_item(uint16_t i, ui_item_t *it)
+ 		str_copy(it->label, sizeof it->label, TR(MYID_LABEL_SPLASH_PREVIEW, "Preview splash"));
+ 		return;
+ 	}
+-	static const tr_id_t labels[] = { [MY_NAME] = TRN(MYID_LABEL_RADIO_NAME, "Radio name"),
++	static const tr_id_t labels[] = { [MY_NAME] = TRN(MYID_LABEL_MYCALL, "Callsign (MYCALL)"),	// the radio name: D-STAR, APRS, YSF's default
+ #if CONFIG_DSTAR
+ 		[MY_DSTAR_SUFFIX] = TRN(MYID_LABEL_DSTAR_SUFFIX, "D-STAR suffix"),
+ #endif
+@@ -6964,6 +6988,30 @@ static void dmr_id_save(uint16_t row)
+ 		ui_toast(TR(MYID_TOAST_IDS_START_AT_1, "IDs start at 1"));
+ 		return;
+ 	}
++#if CONFIG_NXDN
++	if (kind == MY_KIND_DPMR_OWN || kind == MY_KIND_DPMR_DST) {	// as the addressing takes it, or 0: none
++		bool csf = ui_svc_setting_get(UI_SET_DPMR_CSF) != 0;
++		char d[9];
++		unsigned n = csf ? 7u : 0u;
++		if (!csf)
++			for (uint32_t t = dmr_id_value; t != 0 || n == 0; t /= 10u)
++				n++;
++		for (uint32_t i = n, t = dmr_id_value; i-- > 0; t /= 10u)
++			d[i] = (char)('0' + t % 10u);
++		d[n] = '\0';
++		if (dmr_id_value != 0 && (n > 7u || dpmr_address_parse(d, csf) == 0)) {
++			ui_toast(csf ? TR(CHAN_TOAST_DPMR_CSF, "CSF: 7 digits, * in the last 4") :
++				 TR(CHAN_TOAST_DPMR_ISF, "ISF: 1 to 255"));
++			return;
++		}
++		dmr_id_editing = false;
++		if (!ui_svc_setting_set(kind == MY_KIND_DPMR_OWN ? UI_SET_DPMR_OWN : UI_SET_DPMR_DST, (int32_t)dmr_id_value))
++			ui_toast(TR(TOAST_SAVE_FAILED, "Couldn't save: try again"));
++		else
++			ui_toast(TR(TOAST_SAVED, "Saved"));
++		return;
++	}
++#endif
+ 	dmr_id_editing = false;
+ 	uint32_t serial = my_id_serial(row);
+ 	bool posted = dmr ? ui_svc_setting_set(UI_SET_DMR_ID, (int32_t)dmr_id_value) :
+@@ -10346,7 +10394,8 @@ static const ui_scr_def_t tone_scan_screen = {
+ typedef enum { ST_TOGGLE, ST_LIST, ST_NUMBER, ST_ACTION } set_type_t;
+ enum { SA_DIAG, SA_FIRMWARE, SA_CODEPLUG, SA_RESET, SA_MY_RADIO, SA_CRASH, SA_LANGUAGE, SA_HARDWARE, SA_FIXED_POS, SA_DATA_SERVICES,
+        SA_BL_TEST, SA_PIN_CHANGE, SA_PIN_REMOVE, SA_PIN_CPS_SETUP, SA_PIN_CPS_ACCESS, SA_READ_PIN_SET, SA_READ_PIN_REMOVE, SA_SAVE_GPS_POS, SA_DSTAR_MESSAGE,
+-       SA_CHANNEL_KEY };
++       SA_CHANNEL_KEY, SA_MODE_FM, SA_MODE_DMR, SA_MODE_YSF, SA_MODE_DSTAR, SA_MODE_NXDN, SA_MODE_APRS, SA_YSF_GM, SA_YSF_WX,
++       SA_MODE_P25, SA_MODE_M17, SA_MODE_DPMR, SA_MODE_TETRA, SA_DPMR_NEW, SA_ID_DPMR, SA_ID_DPMR_DST, SA_ID_MYCALL, SA_ID_DMR, SA_ID_NXDN, SA_ID_P25, SA_ID_DSTAR, SA_ID_YSF, SA_ID_M17 };
+ 
+ typedef struct {
+ 	tr_id_t name;			// TRN; TR_NONE for a key's row (set_name)
+@@ -10455,7 +10504,6 @@ static const tr_id_t n_posfmt[] = { TRN(SET_VALUE_POSFMT_DEGREES, "Degrees"),
+ 	TRX(SET_VALUE_POSFMT_UTM, "UTM"), TRX(SET_VALUE_POSFMT_MGRS, "MGRS"),
+ #endif
+ };
+-static const int16_t v_possend[] = { 0, 60, 300, 900 };
+ #if CONFIG_POSITION
+ // position_pref_t: where our position comes from. A computer's NMEA only where something takes it in
+ #if CONFIG_POSITION_HOST
+@@ -10467,8 +10515,6 @@ static const int16_t v_possrc[] = { 0, 1, 3 };
+ static const tr_id_t n_possrc[] = { TRN(VALUE_AUTO, "Auto"), TRX(WORD_GPS, "GPS"), TRN(POS_VALUE_FIXED, "Fixed") };
+ #endif
+ #endif
+-static const tr_id_t n_possend[] = { TRN(VALUE_OFF, "Off"), TRN(VALUE_1_MIN, "1 min"), TRN(VALUE_5_MIN, "5 min"),
+-	TRN(VALUE_15_MIN, "15 min") };
+ #if CONFIG_KEY_ASSIGN
+ // Side keys (core/input/keyassign.h, KEYFN_* values): monitor needs the key held, so it is a press only;
+ // emergency is hold to activate, so a long press only
+@@ -10729,17 +10775,6 @@ static const set_item_t s_sound[] = {
+ 	TOGGLE(TRN(SET_LABEL_VIBRATE, "Vibrate"), "vibration motor silent", UI_SET_VIBRATE),
+ #endif
+ 	LIST(TRN(SET_LABEL_TALK_PERMIT_SOUND, "Talk permit sound"), "FM analog chirp", UI_SET_PERMIT_STYLE, v_permit, n_permit),
+-#if CONFIG_MDC1200
+-	LIST(TRN(SET_LABEL_ROGER_BEEP, "FM roger beep"), "transmit end tone MDC Motorola",
+-	     UI_SET_ROGER_BEEP, v_fm_roger, n_fm_roger),
+-	LIST(TRN(SET_LABEL_FM_MDC_PTT_ID, "FM MDC PTT ID"), "analog signaling ANI", UI_SET_FM_MDC_WHEN,
+-	     v_fm_mdc_when, n_fm_mdc_when),
+-	NUMBER(TRN(SET_LABEL_FM_ROGER_MDC_ID, "FM MDC unit ID"), "FM roger unit ID decimal",
+-	       UI_SET_FM_ROGER_MDC_ID, 0, INT16_MAX, 1, NULL),
+-#else
+-	TOGGLE(TRN(SET_LABEL_ROGER_BEEP, "FM roger beep"), "transmit end tone", UI_SET_ROGER_BEEP),
+-#endif
+-	TOGGLE(TRN(SET_LABEL_DMR_ROGER, "DMR Motorola roger"), "local PTT release tone", UI_SET_DMR_ROGER),
+ #if CONFIG_DIGITAL_RX_TRIM
+ 	LIST(TRN(SET_LABEL_DIGITAL_RX_LEVEL, "Digital RX level"), "decoded voice level", UI_SET_DIGITAL_RX_TRIM,
+ 	     v_digital_rx_level, n_digital_rx_level),
+@@ -10818,7 +10853,6 @@ static const tr_id_t n_rds_pty[] = { TRN(VALUE_OFF, "Off"), TRX(VALUE_RDS, "RDS"
+ static const set_item_t s_talk[] = {
+ 	NUMBER(TRN(SET_LABEL_REPLY_WINDOW, "Reply window"), NULL, UI_SET_REPLY_S, 0, 30, 1, " s"),
+ 	LIST(TRN(SET_LABEL_TX_TIMEOUT, "TX timeout"), "TOT", UI_SET_TOT_S, v_tot, n_tot),
+-	NUMBER(TRN(SET_LABEL_DEFAULT_SQUELCH, "Default squelch"), NULL, UI_SET_SQUELCH, 0, 9, 1, NULL),
+ #if CONFIG_VFO
+ 	LIST(TRN(SET_LABEL_VFO_STEP, "VFO step"), "frequency tuning channel spacing", UI_SET_VFO_STEP, v_step, n_step),
+ #endif
+@@ -10836,34 +10870,15 @@ static const set_item_t s_talk[] = {
+ 		UI_SET_NOISE_REDUCTION),
+ 	TOGGLE(TRN(SET_LABEL_MONITOR_BY_DEFAULT, "Monitor by default"), "digital monitor promiscuous hear all",
+ 		UI_SET_HEAR_ALL_DEFAULT),
+-	TOGGLE(TRN(SET_LABEL_SHOW_TALKER_ALIAS, "Show talker alias"), NULL, UI_SET_ALIAS_SHOW),
+ #if CONFIG_DUAL_WATCH
+ 	TOGGLE(TRN(SET_LABEL_DUAL_TALK_BACK, "Dual watch talk back"), "reply other channel A B", UI_SET_DUAL_TALK_BACK),
+ 	LIST(TRN(SET_LABEL_DUAL_DELAY, "Dual watch delay"), "resume wait reply A B", UI_SET_DUAL_DELAY_MS, v_dual_wait,
+ 		n_dual_wait),
+ #endif
+-#if CONFIG_SFR
+-	LIST(TRN(SET_LABEL_SFR_RECEIVE, "SFR receive"), "single frequency repeater both copies dual-path rx",
+-		UI_SET_SFR_RX, v_sfrrx, n_sfrrx),
+-#endif
+-#if CONFIG_SFR_CWID
+-	LIST(TRN(SET_LABEL_SFR_CW_ID, "SFR CW ID"), "single frequency repeater morse callsign identify",
+-		UI_SET_SFR_CWID, v_sfrcwid, n_sfrcwid),
+-#endif
+-#if CONFIG_DMR_REPLAY
+-	TOGGLE(TRN(SET_LABEL_DMR_RECORDING, "Record calls"), "record replay voice this session", UI_SET_DMR_REPLAY),
+-#endif
+ #if CONFIG_VOX
+ 	NUMBER(TRN(SET_LABEL_VOX_LEVEL, "VOX sensitivity"), "voice activation", UI_SET_VOX_LEVEL, 1, 10, 1, NULL),
+ 	NUMBER(TRN(SET_LABEL_VOX_TAIL, "VOX delay"), "voice hang time", UI_SET_VOX_TAIL_MS, 0, 5000, 100, " ms"),
+ #endif
+-#if CONFIG_DMR_TALKER_ALIAS
+-	LIST(TRN(SET_LABEL_TA_FORMAT, "DMR alias format"), "talker alias unicode", UI_SET_ALIAS_FORMAT, v_ta, n_ta),
+-#endif
+-#if CONFIG_DSTAR_TX_EQ
+-	LIST(TRN(SET_LABEL_DSTAR_TX_TONE, "D-STAR TX tone"), "microphone bass treble equalizer",
+-		UI_SET_DSTAR_TX_EQ, v_dstar_tx_eq, n_dstar_tx_eq),
+-#endif
+ #if CONFIG_BCAST_FM
+ 	LIST(TRN(SET_LABEL_RDS_ALERTS, "RDS alerts"), "traffic alarm TA TP EON news announcement alert emergency broadcast station",
+ 		UI_SET_RDS_ALERTS, v_rds, n_rds),
+@@ -10900,45 +10915,22 @@ static void keep_dstar_message(void)
+ static const set_item_t s_location[] = {
+ 	TOGGLE(TRX(WORD_GPS, "GPS"), NULL, UI_SET_GPS),
+ 	LIST(TRN(SET_LABEL_POSITION_FORMAT, "Position format"), NULL, UI_SET_POS_FORMAT, v_posfmt, n_posfmt),
+-	LIST(TRN(SET_LABEL_SEND_POSITION, "Send position"), "APRS", UI_SET_POS_SEND_S, v_possend, n_possend),
+-	TOGGLE(TRN(SET_LABEL_ANSWER_GPS_REQUESTS, "Answer GPS requests"), "LRRP position location", UI_SET_POS_REPLY),
+ #if CONFIG_POSITION
+ 	// What every position report sends (docs/spec/position.md): DMR GPS Info, LRRP, APRS. After the rows above, so
+ 	// they keep their places
+ 	LIST(TRN(SET_LABEL_POSITION_SOURCE, "Position source"), "GPS computer fixed auto", UI_SET_POS_SOURCE, v_possrc,
+ 		n_possrc),
+ 	ACTION(TRN(SET_LABEL_FIXED_POSITION, "Fixed position"), "latitude longitude coordinates", SA_FIXED_POS),
+-	TOGGLE(TRN(SET_LABEL_SEND_IN_DMR_CALLS, "Send in DMR calls"), "GPS info position location talker",
+-		UI_SET_POS_DMR_CALLS),
+-#if CONFIG_YSF
+-	TOGGLE(TRN(SET_LABEL_SEND_IN_YSF_CALLS, "Send in YSF calls"), "Fusion DN GPS position", UI_SET_POS_YSF_CALLS),
+-#endif
+-#if CONFIG_NXDN
+-	TOGGLE(TRN(SET_LABEL_SEND_IN_NXDN_CALLS, "Send in NXDN calls"), "NXDN GPS position data after PTT",
+-		UI_SET_NXDN_GPS),
+-#endif
+ #if CONFIG_GPS && CONFIG_SATELLITE_TLE
+ 	ACTION(TRN(SAVE_GPS_POSITION, "Save GPS position"), "save current GPS fix as fixed fallback", SA_SAVE_GPS_POS),
+ #endif
+ #endif
+-#if CONFIG_DSTAR && CONFIG_CHANNEL_EDIT
+-	ACTION(TRN(SET_LABEL_DSTAR_TX_MESSAGE, "D-STAR TX message"), "DV text", SA_DSTAR_MESSAGE),
+-#endif
+-#if CONFIG_DSTAR && CONFIG_APRS && CONFIG_POSITION
+-	TOGGLE(TRN(SET_LABEL_DPRS_PTT, "D-PRS on PTT"), "D-STAR APRS position", UI_SET_DSTAR_DPRS),
+-#endif
+ };
+ static const set_item_t s_connections[] = {
+ 	TOGGLE(TRN(SET_LABEL_HOTSPOT_ALLOWED, "Hotspot allowed"), "MMDVM", UI_SET_HOTSPOT_AUTO),
+-	TOGGLE(TRN(SET_LABEL_ANSWER_RADIO_CHECKS, "Answer radio checks"), NULL, UI_SET_CHECK_REPLY),
+-	TOGGLE(TRN(SET_LABEL_ANSWER_CALL_ALERTS, "Answer call alerts"), NULL, UI_SET_ALERT_ANSWER),
+ #if CONFIG_TFTP
+ 	TOGGLE(TRN(SET_LABEL_TFTP_CODEPLUG_WRITE, "TFTP codeplug write"), "network USB programming", UI_SET_TFTP_WRITE),
+ #endif
+-#if CONFIG_DMR_SMS
+-	LIST(TRN(SET_LABEL_MESSAGE_FORMAT, "Message format"), "SMS text ETSI TMS", UI_SET_MSG_FORMAT, v_msgfmt,
+-		n_msgfmt),
+-#endif
+ #if CONFIG_ZONE_SHARE
+ 	TOGGLE(TRN(SET_LABEL_ACCEPT_ZONE_SHARES, "Accept zone shares"), "zone offers sharing receive import channel",
+ 		UI_SET_ZONE_OFFERS),
+@@ -10953,15 +10945,6 @@ static const set_item_t s_connections[] = {
+ 	LIST(TRN(SET_LABEL_USB_ADDRESS, "USB address"), "dispatch IP link", UI_SET_USB_FIXED_LINK, v_netlink,
+ 		n_netlink),
+ #endif
+-#if CONFIG_YSF
+-	TOGGLE(TRN(SET_LABEL_YSF_ACK, "Answer Yaesu messages"), "Fusion YSF Group Monitor text acknowledgment", UI_SET_YSF_ACK),
+-	TOGGLE(TRN(SET_LABEL_YSF_AMS, "YSF answers in the mode heard"), "Fusion AMS automatic mode select DN VW", UI_SET_YSF_AMS),
+-	TOGGLE(TRN(SET_LABEL_YSF_GM_BEACON, "Announce in Group Monitor"), "Fusion YSF GM beacon presence", UI_SET_YSF_GM_BEACON),
+-#endif
+-#if DATA_IDS	// last, so the rows above keep their places
+-	ACTION(TRN(SET_ROW_DATA_SERVICES, "Data services"), "ARS registration presence server IP gateway off-net",
+-		SA_DATA_SERVICES),
+-#endif
+ };
+ static const set_item_t s_power[] = {
+ 	TOGGLE(TRN(LABEL_BATTERY_SAVER, "Battery saver"), NULL, UI_SET_BATTERY_SAVER),
+@@ -11048,10 +11031,6 @@ static const set_item_t s_advanced[] = {
+ #if CONFIG_RX_EXT
+ 	TOGGLE(TRN(SET_LABEL_RX_PAST_BANDS, "RX past bands"), "extended out of band receive range", UI_SET_RX_EXT),
+ #endif
+-#if CONFIG_P25
+-	NUMBER(TRN(SET_ROW_P25_TX_OFFSET, "P25 TX offset"), "P25 transmit frequency calibration", UI_SET_P25_TX_OFFSET,
+-	       -1000, 1000, 50, " Hz"),
+-#endif
+ #if CONFIG_REF_TRIM
+ 	NUMBER(TRN(SET_ROW_FREQ_TRIM, "Freq trim"), "frequency offset reference oscillator calibration ppm",
+ 		UI_SET_REF_TRIM, -REF_TRIM_MAX_PPB,
+@@ -11063,6 +11042,150 @@ static const set_item_t s_advanced[] = {
+ #endif
+ };
+ 
++// Settings by mode: each mode's own rows on one page, and its screens, under Settings > Modes. The general groups above
++// keep what every mode shares
++static const set_item_t s_mode_fm[] = {
++#if CONFIG_MDC1200
++	LIST(TRN(FM_SET_ROGER, "Roger beep"), "FM transmit end tone MDC Motorola", UI_SET_ROGER_BEEP, v_fm_roger,
++	     n_fm_roger),
++	LIST(TRN(FM_SET_MDC_PTT_ID, "MDC PTT ID"), "FM analog signaling ANI", UI_SET_FM_MDC_WHEN, v_fm_mdc_when,
++	     n_fm_mdc_when),
++	NUMBER(TRN(FM_SET_MDC_ID, "MDC unit ID"), "FM roger unit ID decimal", UI_SET_FM_ROGER_MDC_ID, 0, INT16_MAX, 1, NULL),
++#else
++	TOGGLE(TRN(FM_SET_ROGER, "Roger beep"), "FM transmit end tone", UI_SET_ROGER_BEEP),
++#endif
++	NUMBER(TRN(SET_LABEL_DEFAULT_SQUELCH, "Default squelch"), "FM", UI_SET_SQUELCH, 0, 9, 1, NULL),
++};
++static const set_item_t s_mode_dmr[] = {
++	ACTION(TRN(MODES_ROW_MY_ID, "My ID"), "DMR radio ID identity", SA_ID_DMR),
++#if CONFIG_POSITION
++	TOGGLE(TRN(YSF_SET_POSITION, "Send my position"), "DMR GPS info position location talker calls",
++		UI_SET_POS_DMR_CALLS),
++#endif
++	TOGGLE(TRN(SET_LABEL_ANSWER_GPS_REQUESTS, "Answer GPS requests"), "DMR LRRP position location", UI_SET_POS_REPLY),
++	TOGGLE(TRN(SET_LABEL_SHOW_TALKER_ALIAS, "Show talker alias"), "DMR", UI_SET_ALIAS_SHOW),
++#if CONFIG_DMR_TALKER_ALIAS
++	LIST(TRN(DMR_SET_ALIAS_FORMAT, "Alias format"), "DMR talker alias unicode", UI_SET_ALIAS_FORMAT, v_ta, n_ta),
++#endif
++	TOGGLE(TRN(DMR_SET_ROGER, "Motorola roger"), "DMR local PTT release tone", UI_SET_DMR_ROGER),
++	TOGGLE(TRN(SET_LABEL_ANSWER_RADIO_CHECKS, "Answer radio checks"), "DMR", UI_SET_CHECK_REPLY),
++	TOGGLE(TRN(SET_LABEL_ANSWER_CALL_ALERTS, "Answer call alerts"), "DMR", UI_SET_ALERT_ANSWER),
++#if CONFIG_DMR_SMS
++	LIST(TRN(SET_LABEL_MESSAGE_FORMAT, "Message format"), "DMR SMS text ETSI TMS", UI_SET_MSG_FORMAT, v_msgfmt,
++		n_msgfmt),
++#endif
++#if CONFIG_DMR_REPLAY
++	TOGGLE(TRN(SET_LABEL_DMR_RECORDING, "Record calls"), "DMR record replay voice this session", UI_SET_DMR_REPLAY),
++#endif
++#if CONFIG_SFR
++	LIST(TRN(SET_LABEL_SFR_RECEIVE, "SFR receive"), "DMR single frequency repeater both copies dual-path rx",
++		UI_SET_SFR_RX, v_sfrrx, n_sfrrx),
++#endif
++#if CONFIG_SFR_CWID
++	LIST(TRN(SET_LABEL_SFR_CW_ID, "SFR CW ID"), "DMR single frequency repeater morse callsign identify",
++		UI_SET_SFR_CWID, v_sfrcwid, n_sfrcwid),
++#endif
++#if DATA_IDS
++	ACTION(TRN(SET_ROW_DATA_SERVICES, "Data services"), "DMR ARS registration presence server IP gateway off-net",
++		SA_DATA_SERVICES),
++#endif
++};
++#define MODE_DSTAR	CONFIG_DSTAR
++#if MODE_DSTAR
++static const set_item_t s_mode_dstar[] = {
++	ACTION(TRN(MODES_ROW_MY_CALLSIGN, "My callsign"), "D-STAR MYCALL radio name identity", SA_ID_MYCALL),
++	ACTION(TRN(MODES_ROW_MY_SUFFIX, "My suffix"), "D-STAR callsign suffix identity", SA_ID_DSTAR),
++#if CONFIG_DSTAR_TX_EQ
++	LIST(TRN(DSTAR_SET_TX_TONE, "TX tone"), "D-STAR microphone bass treble equalizer", UI_SET_DSTAR_TX_EQ,
++		v_dstar_tx_eq, n_dstar_tx_eq),
++#endif
++#if CONFIG_CHANNEL_EDIT
++	ACTION(TRN(DSTAR_SET_TX_MESSAGE, "TX message"), "D-STAR DV text", SA_DSTAR_MESSAGE),
++#endif
++#if CONFIG_APRS && CONFIG_POSITION
++	TOGGLE(TRN(SET_LABEL_DPRS_PTT, "D-PRS on PTT"), "D-STAR APRS position", UI_SET_DSTAR_DPRS),
++#endif
++};
++#endif
++#define MODE_NXDN	CONFIG_NXDN
++#if MODE_NXDN
++static const set_item_t s_mode_nxdn[] = {
++	ACTION(TRN(MODES_ROW_MY_ID, "My ID"), "NXDN unit ID identity", SA_ID_NXDN),
++#if CONFIG_POSITION
++	TOGGLE(TRN(YSF_SET_POSITION, "Send my position"), "NXDN GPS position data after PTT calls", UI_SET_NXDN_GPS),
++#endif
++};
++#endif
++#if CONFIG_NXDN
++// dPMR runs on the NXDN engine. These are for the VFO and channels without a dPMR block of their own (the block wins)
++static const int16_t v_dpmr_addr[] = { 0, 1 };
++static const tr_id_t n_dpmr_addr[] = { TRX(DPMR_VALUE_ISF, "ISF"), TRX(DPMR_VALUE_CSF, "CSF") };
++static const set_item_t s_mode_dpmr[] = {
++	LIST(TRN(DPMR_SET_ADDRESSING, "Addressing"), "dPMR ISF CSF", UI_SET_DPMR_CSF, v_dpmr_addr, n_dpmr_addr),
++	ACTION(TRN(MODES_ROW_MY_ID, "My ID"), "dPMR own address identity", SA_ID_DPMR),
++	ACTION(TRN(DPMR_SET_DEST, "Destination"), "dPMR called address PTT", SA_ID_DPMR_DST),
++	NUMBER(TRN(DPMR_SET_CODE, "Channel code"), "dPMR colour code", UI_SET_DPMR_CODE, -1, 63, 1, NULL),
++#if CONFIG_CHANNEL_LIST && CONFIG_CHANNEL_EDIT
++	ACTION(TRN(DPMR_ROW_NEW_CHANNEL, "New dPMR channel"), "dPMR add channel", SA_DPMR_NEW),
++#endif
++};
++#endif
++#if CONFIG_P25
++static const set_item_t s_mode_p25[] = {
++	ACTION(TRN(MODES_ROW_MY_ID, "My ID"), "P25 unit ID identity", SA_ID_P25),
++	NUMBER(TRN(P25_SET_TX_OFFSET, "TX offset"), "P25 transmit frequency calibration", UI_SET_P25_TX_OFFSET,
++	       -1000, 1000, 50, " Hz"),
++};
++#endif
++#if CONFIG_M17
++static const set_item_t s_mode_m17[] = {
++	ACTION(TRN(MODES_ROW_MY_CALLSIGN, "My callsign"), "M17 callsign identity", SA_ID_M17),
++};
++#endif
++#if CONFIG_YSF
++static const set_item_t s_mode_ysf[] = {
++	ACTION(TRN(MODES_ROW_MY_CALLSIGN, "My callsign"), "Fusion YSF callsign identity", SA_ID_YSF),
++	TOGGLE(TRN(YSF_SET_AMS, "Auto mode (AMS)"), "Fusion AMS automatic mode select DN VW", UI_SET_YSF_AMS),
++	TOGGLE(TRN(YSF_SET_ACK, "Answer messages"), "Fusion YSF Group Monitor text acknowledgment", UI_SET_YSF_ACK),
++	TOGGLE(TRN(YSF_SET_GM_BEACON, "GM beacon"), "Fusion YSF Group Monitor announce presence", UI_SET_YSF_GM_BEACON),
++#if CONFIG_POSITION
++	TOGGLE(TRN(YSF_SET_POSITION, "Send my position"), "Fusion DN GPS position calls", UI_SET_POS_YSF_CALLS),
++#endif
++	ACTION(TRN(MSG_ROW_YSF_GM, "Group Monitor"), "Fusion Yaesu radios heard GM", SA_YSF_GM),
++	ACTION(TRX(YSF_ROW_WIRESX, "WIRES-X"), "Fusion rooms nodes", SA_YSF_WX),
++};
++#endif
++// Alphabetical. APRS opens its own screen; the others their page (mode_page)
++static const set_item_t s_modes[] = {
++#if CONFIG_APRS
++	ACTION(TRX(WORD_APRS, "APRS"), "position beacon digipeater", SA_MODE_APRS),	// its own screen: all of APRS
++#endif
++#if MODE_DSTAR
++	ACTION(TRX(MODE_NAME_DSTAR, "D-STAR"), "DV Icom", SA_MODE_DSTAR),
++#endif
++	ACTION(TRX(MODE_NAME_DMR, "DMR"), "digital", SA_MODE_DMR),
++#if CONFIG_NXDN
++	ACTION(TRX(MODE_NAME_DPMR, "dPMR"), "dPMR446 digital PMR", SA_MODE_DPMR),
++#endif
++	ACTION(TRX(MODE_NAME_FM, "FM"), "analog", SA_MODE_FM),
++#if CONFIG_M17
++	ACTION(TRX(MODE_NAME_M17, "M17"), "Codec 2 open", SA_MODE_M17),
++#endif
++#if MODE_NXDN
++	ACTION(TRX(MODE_NAME_NXDN, "NXDN"), "Kenwood Icom", SA_MODE_NXDN),
++#endif
++#if CONFIG_P25
++	ACTION(TRX(MODE_NAME_P25, "P25"), "APCO Project 25", SA_MODE_P25),
++#endif
++#if CONFIG_TETRA
++	ACTION(TRX(WORD_TETRA, "TETRA"), "TMO DMO", SA_MODE_TETRA),	// its own tool: the options depend on the cell
++#endif
++#if CONFIG_YSF
++	ACTION(TRX(MODE_NAME_YSF, "YSF"), "Fusion C4FM Yaesu System Fusion", SA_MODE_YSF),
++#endif
++};
++
++
+ #define GROUP(nm, a)		{ nm, nm, a, sizeof a / sizeof a[0] }
+ #define GROUP_T(nm, t, a)	{ nm, t, a, sizeof a / sizeof a[0] }
+ static const set_group_t groups[] = {
+@@ -11074,17 +11197,100 @@ static const set_group_t groups[] = {
+ 	GROUP_T(TRN(SET_ROW_POWER_SAVING, "Power saving"), TRN(SET_TITLE_POWER_SAVING, "Power Saving"), s_power),
+ 	GROUP(TRN(SET_ROW_KEYS, "Keys"), s_keys), GROUP(TRN(WORD_KEY_LOCK, "Key lock"), s_lock),
+ 	GROUP_T(TRN(SET_ROW_MY_RADIO, "My radio"), TRN(SET_TITLE_MY_RADIO, "My Radio"), s_my_radio),
++	// Before Advanced, which stays last: the number keys open the groups they did before. The main menu has its own
++	// button for it
++	GROUP(TRN(SET_ROW_MODES, "Modes"), s_modes),
+ 		GROUP(TRN(SET_ROW_ADVANCED, "Advanced"), s_advanced),
++	// Not on the Settings list: zone scan speed (Tools > Zone scan speed), then the mode pages (Settings > Modes)
+ 	GROUP(TRN(TOOLS_ROW_ZONE_SCAN_SPEED, "Zone scan speed"), s_zone_scan),
++	GROUP(TRX(MODE_NAME_FM, "FM"), s_mode_fm),
++	GROUP(TRX(MODE_NAME_DMR, "DMR"), s_mode_dmr),
++#if CONFIG_YSF
++	GROUP(TRX(MODE_NAME_YSF, "YSF"), s_mode_ysf),
++#endif
++#if MODE_DSTAR
++	GROUP(TRX(MODE_NAME_DSTAR, "D-STAR"), s_mode_dstar),
++#endif
++#if MODE_NXDN
++	GROUP(TRX(MODE_NAME_NXDN, "NXDN"), s_mode_nxdn),
++#endif
++#if CONFIG_NXDN
++	GROUP(TRX(MODE_NAME_DPMR, "dPMR"), s_mode_dpmr),
++#endif
++#if CONFIG_P25
++	GROUP(TRX(MODE_NAME_P25, "P25"), s_mode_p25),
++#endif
++#if CONFIG_M17
++	GROUP(TRX(MODE_NAME_M17, "M17"), s_mode_m17),
++#endif
+ };
+ #define GROUPS	(sizeof groups / sizeof groups[0])
++#define G_MODES		(G_ZONE_SCAN - 2u)	// Settings > Modes, before Advanced
++enum {
++	G_PAGE_FM, G_PAGE_DMR,
++#if CONFIG_YSF
++	G_PAGE_YSF,
++#endif
++#if MODE_DSTAR
++	G_PAGE_DSTAR,
++#endif
++#if MODE_NXDN
++	G_PAGE_NXDN,
++#endif
++#if CONFIG_NXDN
++	G_PAGE_DPMR,
++#endif
++#if CONFIG_P25
++	G_PAGE_P25,
++#endif
++#if CONFIG_M17
++	G_PAGE_M17,
++#endif
++	MODE_PAGES
++};
++#define G_ZONE_SCAN	(GROUPS - 1u - MODE_PAGES)
++#define G_MODE(page)	(G_ZONE_SCAN + 1u + (page))
++
++// The page a Modes row opens (0: none, as APRS's own screen)
++static uint8_t mode_page(uint8_t action)
++{
++	switch (action) {
++	case SA_MODE_FM: return G_MODE(G_PAGE_FM);
++	case SA_MODE_DMR: return G_MODE(G_PAGE_DMR);
++#if CONFIG_YSF
++	case SA_MODE_YSF: return G_MODE(G_PAGE_YSF);
++#endif
++#if MODE_DSTAR
++	case SA_MODE_DSTAR: return G_MODE(G_PAGE_DSTAR);
++#endif
++#if MODE_NXDN
++	case SA_MODE_NXDN: return G_MODE(G_PAGE_NXDN);
++#endif
++#if CONFIG_NXDN
++	case SA_MODE_DPMR: return G_MODE(G_PAGE_DPMR);
++#endif
++#if CONFIG_P25
++	case SA_MODE_P25: return G_MODE(G_PAGE_P25);
++#endif
++#if CONFIG_M17
++	case SA_MODE_M17: return G_MODE(G_PAGE_M17);
++#endif
++	default: return 0;
++	}
++}
+ 
+ static void zone_scan_open(void)
+ {
+-	ui_push(SCR_GROUP, GROUPS - 1u);
++	ui_push(SCR_GROUP, G_ZONE_SCAN);
++}
++
++// The main menu's Modes: the group itself, so Back returns to the menu
++static void settings_modes_open(void)
++{
++	ui_push(SCR_GROUP, G_MODES);
+ }
+ 
+-uint8_t ui_set_group_count(void) { return GROUPS - 1u; }
++uint8_t ui_set_group_count(void) { return GROUPS; }	// zone scan and the mode pages too: the search finds their rows
+ tr_id_t ui_set_group_name(uint8_t g) { return g < GROUPS ? groups[g].name : TR_NONE; }
+ 
+ #if RFOUNDRY_HWOPTS
+@@ -11190,13 +11396,19 @@ const char *ui_set_item_name(uint8_t g, uint8_t i, bool english, const char **sy
+ void ui_open_setting(uint8_t g, uint8_t i)
+ {
+ 	ui_push(SCR_SETTINGS, 0);
+-	ui_frame()->focus = g;
++	ui_frame()->focus = g < G_ZONE_SCAN ? g : G_MODES;
++	if (g > G_ZONE_SCAN) {		// a mode page: through Settings > Modes, on its row
++		ui_push(SCR_GROUP, G_MODES);
++		for (uint8_t r = 0; r < sizeof s_modes / sizeof s_modes[0]; r++)
++			if (mode_page(s_modes[r].id) == g)
++				ui_frame()->focus = r;
++	}
+ 	ui_push(SCR_GROUP, g);
+ 	ui_frame()->focus = i;
+ }
+ 
+-// The last group is opened from Tools > Zone scan speed, not duplicated at the end of Settings
+-static uint16_t settings_count(void) { return GROUPS - 1u; }
++// Up to Modes: zone scan speed opens from Tools, the mode pages from Modes
++static uint16_t settings_count(void) { return G_ZONE_SCAN; }
+ 
+ static void settings_item(uint16_t i, ui_item_t *it)
+ {
+@@ -11559,6 +11771,37 @@ static void set_range(const set_item_t *s, int32_t *lo, int32_t *hi)
+ #endif
+ }
+ 
++// A mode page's identity row: its row on My radio's screen (dmr-id)
++static uint8_t id_row(uint8_t action)
++{
++	switch (action) {
++#if CONFIG_DMR
++	case SA_ID_DMR: return MY_ID;
++#endif
++#if CONFIG_NXDN
++	case SA_ID_NXDN: return MY_NXDN_ID;
++#endif
++#if CONFIG_P25
++	case SA_ID_P25: return MY_P25_ID;
++#endif
++#if CONFIG_DSTAR
++	case SA_ID_DSTAR: return MY_DSTAR_SUFFIX;
++#endif
++#if CONFIG_YSF
++	case SA_ID_YSF: return MY_YSF_CALL;
++#endif
++#if CONFIG_M17
++	case SA_ID_M17: return MY_M17_CALL;
++#endif
++	case SA_ID_MYCALL: return MY_NAME;
++#if CONFIG_NXDN
++	case SA_ID_DPMR: return MY_DPMR_ID;
++	case SA_ID_DPMR_DST: return MY_DPMR_DST;
++#endif
++	default: return MY_NAME;
++	}
++}
++
+ static void group_item(uint16_t i, ui_item_t *it)
+ {
+ 	const set_item_t *s = set_item_at(i);
+@@ -11570,6 +11813,12 @@ static void group_item(uint16_t i, ui_item_t *it)
+ 		set_value_text(s, edit ? set_value : ui_svc_setting_get(s->id), it->value, sizeof it->value);
+ 	else if (s->id == SA_LANGUAGE)
+ 		str_copy(it->value, sizeof it->value, lang_name(lang_current()));
++	else if ((s->id >= SA_ID_DMR && s->id <= SA_ID_M17) || s->id == SA_ID_DPMR || s->id == SA_ID_DPMR_DST ||
++		 s->id == SA_ID_MYCALL) {
++		ui_item_t t = {0};
++		dmr_id_item(id_row(s->id), &t);
++		str_copy(it->value, sizeof it->value, t.value);
++	}
+ 	if (s->id == UI_SET_PRIVACY_KEY && s->type == ST_NUMBER && !edit && ui_svc_setting_get(UI_SET_PRIVACY_TYPE) == 0)
+ 		strcpy(it->value, "-");
+ #if CONFIG_DMR_PRIVACY
+@@ -11584,6 +11833,10 @@ static void group_item(uint16_t i, ui_item_t *it)
+ #endif
+ 	if (s->id == UI_SET_MIC_GAIN && !edit && mic_agc_on())
+ 		strcpy(it->value, "AGC");
++#if CONFIG_NXDN
++	if (s->id == UI_SET_DPMR_CODE && s->type == ST_NUMBER && (edit ? set_value : ui_svc_setting_get(s->id)) < 0)
++		str_copy(it->value, sizeof it->value, TR(VALUE_AUTO, "Auto"));
++#endif
+ 	if (edit)
+ 		it->flags |= UI_ITEM_EDIT;
+ 	if (set_why_not(s) != NULL)
+@@ -11672,6 +11925,53 @@ static void group_select(uint16_t i, bool hold)
+ #endif
+ 		case SA_RESET: ui_push(SCR_CONFIRM, 0); break;
+ 		case SA_LANGUAGE: ui_push(SCR_LANGUAGE, 0); break;
++		case SA_MODE_FM: ui_push(SCR_GROUP, G_MODE(G_PAGE_FM)); break;
++#if CONFIG_APRS
++		case SA_MODE_APRS: ui_push(SCR_APRS, 0); break;
++#endif
++#if CONFIG_P25
++		case SA_MODE_P25: ui_push(SCR_GROUP, G_MODE(G_PAGE_P25)); break;
++#endif
++#if CONFIG_NXDN
++		case SA_MODE_DPMR: ui_push(SCR_GROUP, G_MODE(G_PAGE_DPMR)); break;
++#endif
++#if CONFIG_TETRA
++		case SA_MODE_TETRA: ui_tetra_open(); break;
++#endif
++#if CONFIG_CHANNEL_LIST && CONFIG_CHANNEL_EDIT
++		case SA_DPMR_NEW: {	// a new channel from the one in use, in dPMR
++			uint16_t num = codeplug_free_channel();
++			if (num == 0) {
++				ui_toast(TR(TOAST_NO_FREE_CHANNEL, "No free channel"));
++				break;
++			}
++			ced_from_current = true;
++			ui_push(SCR_CHANNEL, num);
++			if (ced_cm_ok(CM_DPMR, &ced_ch))
++				ced_cm_set(&ced_ch, CM_DPMR);
++			break;
++		}
++#endif
++#if CONFIG_M17
++		case SA_MODE_M17: ui_push(SCR_GROUP, G_MODE(G_PAGE_M17)); break;
++#endif
++		case SA_ID_DMR: case SA_ID_NXDN: case SA_ID_P25: case SA_ID_DSTAR: case SA_ID_YSF: case SA_ID_M17:
++		case SA_ID_DPMR: case SA_ID_DPMR_DST: case SA_ID_MYCALL:
++			ui_push(SCR_DMR_ID, 0);		// My radio's screen, on this identity: one value, edited there
++			ui_frame()->focus = id_row(s->id);
++			break;
++		case SA_MODE_DMR: ui_push(SCR_GROUP, G_MODE(G_PAGE_DMR)); break;
++#if MODE_DSTAR
++		case SA_MODE_DSTAR: ui_push(SCR_GROUP, G_MODE(G_PAGE_DSTAR)); break;
++#endif
++#if MODE_NXDN
++		case SA_MODE_NXDN: ui_push(SCR_GROUP, G_MODE(G_PAGE_NXDN)); break;
++#endif
++#if CONFIG_YSF
++		case SA_MODE_YSF: ui_push(SCR_GROUP, G_MODE(G_PAGE_YSF)); break;
++		case SA_YSF_GM: ui_push(SCR_YSF_GM, 0); break;
++		case SA_YSF_WX: ui_push(SCR_YSF_WX, 0); break;
++#endif
+ #if CONFIG_DMR_PRIVACY && CONFIG_CHANNEL_EDIT
+ 		case SA_CHANNEL_KEY: channel_key_open(); break;
+ #endif
+@@ -11774,8 +12074,14 @@ static const char *group_title(void)
+ 	return g < GROUPS ? tr(groups[g].title) : "";
+ }
+ 
++// Settings > Modes opens a page or a screen; the other groups change what is on them
++static const char *group_hint(void)
++{
++	return ui_frame()->arg == G_MODES ? TR(HINT_OK_OPEN_BACK, "OK open  Back") : TR(HINT_OK_CHANGE_BACK, "OK change  Back");
++}
++
+ static const ui_scr_def_t group_screen = {
+-	.name = "group", .flags = SF_LIST, .hint = TRN(HINT_OK_CHANGE_BACK, "OK change  Back"),
++	.name = "group", .flags = SF_LIST | SF_HINT_FN, .hint_fn = group_hint,
+ 	.count = group_count, .item = group_item, .select = group_select, .key = group_key, .enter = group_enter,
+ 	.title = group_title,
+ };
+@@ -11907,6 +12213,7 @@ const char *ui_set_item_name(uint8_t g, uint8_t i, bool english, const char **sy
+ 	return "";
+ }
+ void ui_open_setting(uint8_t g, uint8_t i) { (void)g; (void)i; }
++static void settings_modes_open(void) {}	// not on the main menu (hub_count)
+ 
+ static uint16_t settings_count(void) { return 1; }
+ static void settings_item(uint16_t i, ui_item_t *it)
+diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
+index 2f16ef53..901042cf 100644
+--- a/core/ui/ui_screens.c
++++ b/core/ui/ui_screens.c
+@@ -2852,8 +2852,8 @@ static const char *deny_action(const radio_view_t *v)
+ 	case TXDENY_SFR_RPT: return TR(DENY_FIX_PICK_USER_CHANNEL, "Pick a user channel to talk");
+ 	case TXDENY_HWOPT: return hwopt_action();
+ #if CONFIG_M17 || CONFIG_DSTAR
+-	case TXDENY_NO_CALLSIGN: return TR(DENY_FIX_CALLSIGN_RADIO_NAME,
+-		TEXT_ALT_OPEN "Settings > My radio > Radio name" TEXT_ALT_NEXT "Set Radio name" TEXT_ALT_CLOSE);
++	case TXDENY_NO_CALLSIGN: return TR(DENY_FIX_CALLSIGN_MYCALL,
++		TEXT_ALT_OPEN "Settings > My radio > Callsign" TEXT_ALT_NEXT "Set your callsign" TEXT_ALT_CLOSE);
+ #endif
+ #if CONFIG_M17
+ 	case TXDENY_VOICE_INPUT:
+@@ -6606,9 +6606,10 @@ static void kawaii_grid(const ui_list_t *l, int y, int bottom)
+ #endif
+ 
+ #include "factory_hub_art.inc"
+-static int hub_art_index(char num)
++static int hub_art_index(const ui_item_t *it)
+ {
+-    switch (num) {
++    if (it->flags & UI_ITEM_HUB_MODES) return 7;
++    switch (it->num) {
+     case '1': return 0;
+     case '2': return 1;
+     case '3': return 2;
+@@ -6622,9 +6623,9 @@ static int hub_art_index(char num)
+ 
+ static void hub_art(int x, int y, unsigned idx, int sz, bool focus, color_t fg);
+ 
+-static __attribute__((noinline)) int factory_hub_icon(int x, int y, int row_h, char num, bool focus, color_t fg)
++static __attribute__((noinline)) int factory_hub_icon(int x, int y, int row_h, const ui_item_t *it, bool focus, color_t fg)
+ {
+-    int idx = hub_art_index(num);
++    int idx = hub_art_index(it);
+     if (idx < 0) return x;
+     int sz = row_h - 2;
+     if (sz > 24) sz = 24;
+@@ -6690,7 +6691,7 @@ static void refined_grid(const ui_list_t *l, int y, int bottom)
+ 			round_box(x, ty, tw, th, 6, sty_strip);
+ 		}
+ 		color_t fg = (it.flags & UI_ITEM_WARN) ? ui_col.warn : (it.flags & UI_ITEM_DIM) ? ui_col.dim : ui_col.fg;
+-		int idx = hub_art_index(it.num);
++		int idx = hub_art_index(&it);
+ 		int icon = idx < 0 ? 0 : th >= 48 + lf->h + 10 ? 48 : 24;
+ 		int iy = ty + (th - icon - (icon ? 4 : 0) - lf->h) / 2;
+ 		if (icon)
+@@ -6838,7 +6839,7 @@ void ui_draw_list(const radio_view_t *v, const ui_state_t *s, const ui_list_t *l
+ 			x = gfx_text(f, x, ry + pad, n, focus ? fg : (gfx_bpp() == 1 ? fg : ui_col.dim));
+ 		}
+ 		if ((it.flags & UI_ITEM_FACTORY_HUB) && factory_ui_enabled())
+-			x = factory_hub_icon(x, ry, row_h, it.num, focus, fg);
++			x = factory_hub_icon(x, ry, row_h, &it, focus, fg);
+ 		char val[48];
+ 		if (it.flags & UI_ITEM_EDIT) {
+ 			sbuf_t b;
+diff --git a/core/ui/ui_screens.h b/core/ui/ui_screens.h
+index 2a568d11..41cb45e6 100644
+--- a/core/ui/ui_screens.h
++++ b/core/ui/ui_screens.h
+@@ -267,6 +267,7 @@ void ui_draw_banner(const ui_state_t *s);
+ #define UI_ITEM_INFO	0x10u	// a text line, not something to pick (never focused)
+ #define UI_ITEM_FACTORY_HUB 0x40u // presentation only, hub rows
+ #define UI_ITEM_PREVIEW	0x20u	// the label is the start of a longer text (a message): shortened at its end, not the middle
++#define UI_ITEM_HUB_MODES 0x80u	// the hub's Modes entry: its own icon, no number key
+ 
+ typedef struct {
+ 	char label[36];
+diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
+index 04c61b72..3d312458 100644
+--- a/core/ui/ui_svc.h
++++ b/core/ui/ui_svc.h
+@@ -539,6 +539,10 @@ typedef enum {
+ 	UI_SET_YSF_ACK,		// acknowledge Yaesu text messages for this radio, 0 / 1 (radio_settings_t.ysf_no_ack, inverted)
+ 	UI_SET_YSF_AMS,		// YSF sends in the data type heard last, 0 / 1 (radio_settings_t.ysf_ams)
+ 	UI_SET_YSF_GM_BEACON,	// YSF Group Monitor beacon, 0 / 1 (radio_settings_t.ysf_gm_beacon)
++	UI_SET_DPMR_CSF,	// radio-wide dPMR (settings_t.dpmr_*): CSF addressing 0 / 1
++	UI_SET_DPMR_CODE,	// its channel code, -1 automatic, 0 to 63
++	UI_SET_DPMR_OWN,	// our address as typed, 0 none
++	UI_SET_DPMR_DST,	// the address PTT calls, as typed, 0 none
+ 	UI_SET_COUNT
+ } ui_setting_t;
+ 
+diff --git a/core/ui/ui_svc_storage.c b/core/ui/ui_svc_storage.c
+index c984a7c1..091abdf8 100644
+--- a/core/ui/ui_svc_storage.c
++++ b/core/ui/ui_svc_storage.c
+@@ -163,8 +163,37 @@ static uint16_t data_row_key(uint8_t id)
+ }
+ static bool data_id_post(uint16_t key, uint32_t id);	// a job too: the key's write is the housekeeping task's
+ #endif
++#if CONFIG_NXDN
++static dpmr_wide_t *dpmr_wide_get(void);
++static bool dpmr_wide_post(void);
++#endif
++
++#if CONFIG_NXDN
++// Apart from setting_get: its frame holds a settings_t, and the first read of the record goes down to the flash
++static __attribute__((noinline)) int32_t dpmr_setting_get(uint8_t id)
++{
++	const dpmr_wide_t *w = dpmr_wide_get();
++	switch (id) {
++	case UI_SET_DPMR_CSF: return w->csf;
++	case UI_SET_DPMR_CODE: return w->code != DPMR_CODE_AUTO ? w->code : -1;
++	case UI_SET_DPMR_OWN: return (int32_t)w->own;
++	default: return (int32_t)w->dst;
++	}
++}
++#endif
++
++static __attribute__((noinline)) int32_t setting_get(uint8_t id);
+ 
+ int32_t ui_svc_setting_get(uint8_t id)
++{
++#if CONFIG_NXDN
++	if (id == UI_SET_DPMR_CSF || id == UI_SET_DPMR_CODE || id == UI_SET_DPMR_OWN || id == UI_SET_DPMR_DST)
++		return dpmr_setting_get(id);
++#endif
++	return setting_get(id);
++}
++
++static __attribute__((noinline)) int32_t setting_get(uint8_t id)
+ {
+ 	radio_settings_t rs;
+ 	settings_t st;
+@@ -278,6 +307,8 @@ int32_t ui_svc_setting_get(uint8_t id)
+ 		settings_read(&st);
+ 		return dstar_tx_eq_from_stored(st.dstar_tx_eq);
+ #endif
++#if CONFIG_NXDN
++#endif
+ #if CONFIG_DIGITAL_RX_TRIM
+ 	case UI_SET_DIGITAL_BASS:
+ 	case UI_SET_DIGITAL_TREBLE:
+@@ -729,6 +760,28 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
+ 		radio_req_reload();
+ 		return true;
+ #endif
++#if CONFIG_NXDN
++	case UI_SET_DPMR_CSF:
++	case UI_SET_DPMR_CODE:
++	case UI_SET_DPMR_OWN:
++	case UI_SET_DPMR_DST:
++		if (id == UI_SET_DPMR_CODE ? value < -1 || value > 63 : id == UI_SET_DPMR_CSF ? value < 0 || value > 1 :
++		    value < 0 || value > 9999999)
++			return false;
++	{
++		dpmr_wide_t *w = dpmr_wide_get(), was = *w;
++		if (id == UI_SET_DPMR_CSF)
++			w->csf = value != 0;
++		else if (id == UI_SET_DPMR_CODE)
++			w->code = value < 0 ? DPMR_CODE_AUTO : (uint8_t)value;
++		else
++			*(id == UI_SET_DPMR_OWN ? &w->own : &w->dst) = (uint32_t)value;
++		if (dpmr_wide_post())
++			return true;
++		*w = was;			// the codeplug is busy: not changed
++		return false;
++	}
++#endif
+ #if CONFIG_DSTAR_TX_EQ
+ 	case UI_SET_DSTAR_TX_EQ:
+ 		if (value < 0 || value >= DSTAR_TX_EQ_COUNT)
+@@ -1071,6 +1124,9 @@ static void name_job(void *ctx);
+ #if CONFIG_NXDN || CONFIG_P25
+ static void mode_id_job(void *ctx);
+ #endif
++#if CONFIG_NXDN
++static void dpmr_wide_job(void *ctx);
++#endif
+ #if CONFIG_DMR
+ static void dmr_id_job(void *ctx);
+ static void save_target_job(void *ctx);
+@@ -1092,6 +1148,9 @@ static void (*const cp_jobs[])(void *ctx) = {
+ #if CONFIG_NXDN || CONFIG_P25
+ 	mode_id_job,
+ #endif
++#if CONFIG_NXDN
++	dpmr_wide_job,
++#endif
+ #if CONFIG_DMR
+ 	dmr_id_job, save_target_job,
+ #endif
+@@ -1364,6 +1423,57 @@ static bool mode_identity_write(uint8_t kind, const uint8_t *bytes, uint16_t len
+ }
+ #endif
+ 
++#if CONFIG_NXDN
++// The radio-wide dPMR record (Settings > Modes > dPMR; dpmr_codeplug.h) as last set: the screen shows a change at once,
++// and the job writes what this holds when it runs, again while it changed during the write. The channel in use takes
++// it after (radio_req_reload)
++static dpmr_wide_t dpmr_wide;
++static bool dpmr_wide_known;
++static volatile bool dpmr_wide_dirty, dpmr_wide_queued;
++
++static dpmr_wide_t *dpmr_wide_get(void)
++{
++	if (!dpmr_wide_known) {
++		uint8_t b[DPMR_WIDE_LEN];
++		dpmr_wide_decode(b, codeplug_mode_settings(CODEPLUG_KIND_DPMR, b, sizeof b), &dpmr_wide);
++		dpmr_wide_known = true;
++	}
++	return &dpmr_wide;
++}
++
++static void dpmr_wide_job(void *ctx)
++{
++	(void)ctx;
++	uint8_t b[DPMR_WIDE_LEN];
++	bool ok = true;
++	for (unsigned tries = 0; ok && dpmr_wide_dirty && tries < 4u; tries++) {
++		dpmr_wide_dirty = false;
++		dpmr_wide_encode(&dpmr_wide, b);
++		ok = mode_identity_write(CODEPLUG_KIND_DPMR, b, sizeof b);
++	}
++	dpmr_wide_queued = false;
++	if (!ok) {
++		dpmr_wide_known = false;	// show what the codeplug holds
++		save_failed(TRN(STORE_ERR_CODEPLUG_WRITE, "Couldn't write the codeplug: not saved"));
++	}
++	radio_req_reload();
++}
++
++static bool dpmr_wide_post(void)
++{
++	dpmr_wide_dirty = true;
++	if (dpmr_wide_queued)
++		return true;			// the job on its way writes this too
++	if (job_busy())
++		return false;
++	dpmr_wide_queued = true;		// before the post: the job may run at once
++	if (cp_post(dpmr_wide_job))
++		return true;
++	dpmr_wide_queued = false;
++	return false;
++}
++#endif
++
+ #if CONFIG_NXDN || CONFIG_P25
+ static void mode_id_job(void *ctx)
+ {
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index d60b8ee5..4d00678a 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -10679,6 +10679,56 @@ static void test_dpmr_ptt(void)
+ 	CHECK(sm.view.ch.kind == CODEPLUG_KIND_DPMR && !sm.view.ch.rx_only);
+ 	(void)codeplug_tag_remove(3);
+ }
++
++// A dPMR channel without a block of its own calls with the radio-wide record (Settings > Modes > dPMR): none set, PTT
++// has nothing to call; set, it calls; a channel's own block wins over it
++static void test_dpmr_radio_wide(void)
++{
++	static uint8_t blk[DPMR_CONV_MAX];
++	codeplug_tag_t tag = { .kind = CODEPLUG_KIND_DPMR, .system = CODEPLUG_SYSTEM_NONE, .flags = CODEPLUG_TAG_TX };
++	const uint16_t key = CODEPLUG_KEY_MODE_SET + CODEPLUG_KIND_DPMR;
++	uint8_t rec[DPMR_WIDE_LEN];
++	static const struct { bool wide, block; uint8_t why; } cases[] = {
++		{ false, false, TXDENY_NO_ID },		// nothing set anywhere
++		{ true, false, TXDENY_NONE },		// the radio's
++		{ true, true, TXDENY_NO_ID },		// the channel's block, without a destination, wins
++	};
++
++	for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
++		setup_codeplug_nxdn();
++		(void)codeplug_kv_remove(key);
++		if (cases[i].wide) {
++			dpmr_wide_encode(&(dpmr_wide_t){ .code = DPMR_CODE_AUTO, .own = 12, .dst = 5 }, rec);
++			CHECK(codeplug_kv_set(key, rec, sizeof rec));
++		}
++		add(3, "dPMR", 446103125, RADIO_MODE_DMR, true, 2);
++		uint16_t len = 0;
++		if (cases[i].block)
++			len = dpmr_conv_encode(&(dpmr_conv_t){ .code = 3, .own = dpmr_isf_address(1) }, blk);
++		CHECK(codeplug_tag_write(3, chans[3].name, &tag, len ? blk : NULL, len));
++		start();
++		req(RREQ_ZONE_POS, 2);
++		rx_signal(120, false);
++		run(200);
++		CHECK(sm.view.ch.kind == CODEPLUG_KIND_DPMR && !sm.view.ch.rx_only);
++		kv_reads = 0;
++		run(1000);
++		CHECK(kv_reads == 0);		// read with the channel, not at every poll
++		int keyed = (int)hw.tx_calls;
++		req(RREQ_PTT, 1);
++		if (cases[i].why == TXDENY_NONE) {
++			CHECK(sm.view.state == RS_TX && (int)hw.tx_calls == keyed + 1);
++			run(600);
++			req(RREQ_PTT, 0);
++			run(1000);
++		} else {
++			CHECK(sm.view.state == RS_TX_DENIED && sm.view.tx_deny == cases[i].why && (int)hw.tx_calls == keyed);
++			req(RREQ_PTT, 0);
++		}
++		(void)codeplug_tag_remove(3);
++		(void)codeplug_kv_remove(key);
++	}
++}
+ #endif
+ 
+ static void test_nxdn_dual_vfo_monitor(void)
+@@ -11412,6 +11462,7 @@ static void test_nxdn(void)
+ 	test_nxdn_dual_vfo_monitor();
+ #if CONFIG_DPMR_TX
+ 	test_dpmr_ptt();
++	test_dpmr_radio_wide();
+ #endif
+ #endif
+ #endif
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index 032a11e4..bbeed944 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -3494,6 +3494,9 @@ void sim_reset(const sim_geom_t *g, sim_map_t map)
+ 	ui_svc_setting_set(UI_SET_MIC_AGC, 0);
+ #if CONFIG_DSTAR_TX_EQ
+ 	ui_svc_setting_set(UI_SET_DSTAR_TX_EQ, dstar_tx_eq_from_stored(0));
++#endif
++#if CONFIG_NXDN
++	ui_svc_setting_set(UI_SET_DPMR_CODE, -1);	// as an older settings record: automatic
+ #endif
+ 	ui_svc_setting_set(UI_SET_UPDOWN_HOME, 0);
+ 	ui_svc_setting_set(UI_SET_VFO_STEP, 0);
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index ab12fbed..6a9ca10f 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -66,7 +66,7 @@ typedef struct {
+ 	  "screen=message focus=Full_message", 1, false }, \
+ 	{ "7 PTT in Full message calls the sender", "msg:9991234," LONG_TEXT " wait:9000 ok 2 ok ok", "ptt", \
+ 	  "txid=9991234 txpriv=1", 1, false },
+-#define TALK_BACK	"ok 7 3 down down down down down down down down down ok showhome quick 7 ctx 3 5 ok "	// on, and A 3 / B 5
++#define TALK_BACK	"ok 7 3 down down down down down down down ok showhome quick 7 ctx 3 5 ok "	// on, and A 3 / B 5
+ #define BCAST_881	"bcast ok 4 up ok 0 8 8 1 ok"
+ 
+ // Numeric identities appear before Radio name. The feature-gated rows affect the navigation count.
+@@ -85,7 +85,32 @@ typedef struct {
+ #else
+ #define MY_RADIO_DSTAR_STEP ""
+ #endif
+-#define MY_RADIO_NAME "ok 7 0 ok" MY_RADIO_NXDN_STEP MY_RADIO_P25_STEP " down"
++#if CONFIG_NXDN
++#define MY_RADIO_DPMR_STEP " down down"	// dPMR ID and destination
++#else
++#define MY_RADIO_DPMR_STEP ""
++#endif
++#define MY_RADIO_NAME "ok 7 0 ok" MY_RADIO_NXDN_STEP MY_RADIO_P25_STEP MY_RADIO_DPMR_STEP " down"
++
++// Settings > Modes (before Advanced, the last group) and a mode's page; the list is alphabetical
++#if CONFIG_APRS
++#define MODES_APRS_STEP " down"
++#else
++#define MODES_APRS_STEP ""
++#endif
++#if CONFIG_NXDN
++#define MODES_DPMR_STEP " down"
++#else
++#define MODES_DPMR_STEP ""
++#endif
++#define MODES_DSTAR "ok 7 up up ok" MODES_APRS_STEP " ok"
++#define MODES_DMR "ok 7 up up ok" MODES_APRS_STEP MY_RADIO_DSTAR_STEP " ok"
++#define MODES_FM "ok 7 up up ok" MODES_APRS_STEP MY_RADIO_DSTAR_STEP " down" MODES_DPMR_STEP " ok"
++#if CONFIG_MDC1200
++#define FM_SQUELCH_STEP "down down "	// below MDC PTT ID and MDC unit ID (Roger beep, first, is dimmed here)
++#else
++#define FM_SQUELCH_STEP ""		// Roger beep, first, is dimmed here: the page opens on the squelch
++#endif
+ #define MY_RADIO_AFTER_BOOT MY_RADIO_NAME " down down down" MY_RADIO_DSTAR_STEP
+ 
+ static const flow_t flows[] = {
+@@ -98,9 +123,13 @@ static const flow_t flows[] = {
+ 	{ "hub returns to channels", "ok 9", "ok 9", "screen=home vfo=0", 2, false },
+ 	{ "hub starts scanning", "", "ok 8", "screen=home scanning=1", 2, false },
+ 	{ "hub stops scanning", "ok 8", "ok 8", "screen=home scanning=0", 2, false },
+-	{ "menu disabled row still explains why", "ok 7 5", "up ok", "focus=Send_position toast=No_GPS_on_this_radio", 2, false },
++	{ "menu disabled row still explains why", "ok 7 5", "up ok", "focus=Position_format toast=No_GPS_on_this_radio", 2, false },
+ 	{ "menu return preserves focus", "ok 7 down down ok", "back", "screen=settings focus=Talk_&_listen", 1, false },
+-	{ "menu entry skips unavailable GPS", "", "ok 7 5", "screen=group focus=Answer_GPS_requests", 3, false },
++	// The main menu's Modes, after Settings and without a number key: Settings > Modes, Back to the menu
++	{ "menu Modes opens Settings > Modes", "ok", "up ok", "screen=group shows=APRS shows=FM shows=OK_open", 2, false },
++	{ "menu Modes: Back to the menu", "ok up ok", "back", "screen=hub focus=Modes", 1, false },
++	{ "menu Modes has no number key", "ok", "8", "screen=home scanning=1", 1, false },
++	{ "menu entry skips unavailable GPS", "", "ok 7 5", "screen=group focus=Position_source", 3, false },
+ 	{ "1 next channel", "", "up", "pos=4", 1, false },
+ 	{ "1 channel 12 by number", "", "1 2 ok", "pos=12 screen=home", 3, false },
+ 	// A P25 channel (the debug link's mode): named P25 in the strip; FM's tiles say why they are off
+@@ -604,7 +633,7 @@ static const flow_t flows[] = {
+ 	{ "Key lock blocks Broadcast FM", "bcast long:quick", "bcastkey", "vfo=0 locked=1", 1, false },
+ #endif
+ 	{ "Broadcast FM steps to the next station", BCAST_881, "up", "freq=88300000", 1, false },
+-	{ "Broadcast FM can use a 100 kHz step", BCAST_881 " ok 7 3 down down down down ok showhome", "up",
++	{ "Broadcast FM can use a 100 kHz step", BCAST_881 " ok 7 3 down down down ok showhome", "up",
+ 	  "freq=88200000", 1, false },
+ 	{ "Broadcast FM denies PTT", BCAST_881, "pttdown", "shows=Broadcast:_receive_only tx=0", 1, false },
+ 	{ "Broadcast FM scan uses the VFO", BCAST_881, "ok 6 1 1", "scanning=1", 4, false },
+@@ -613,7 +642,7 @@ static const flow_t flows[] = {
+ 	  "writes=1 saved_rxonly_hz=88100000 toast=Saved_as_channel_41", 4, true },
+ #endif
+ #endif
+-	{ "11 dual watch talk back on", "", "ok 7 3 down down down down down down down down down ok", "shows=Dual_watch_talk_back", 13,
++	{ "11 dual watch talk back on", "", "ok 7 3 down down down down down down down ok", "shows=Dual_watch_talk_back", 13,
+ 	  false },
+ 	{ "11 dual watch: anonymous DMR sync does not become a call", TALK_BACK, "tune:b rx:0,0,g rxend wait:300",
+ 	  "dual=1 sel=A calls=0 hides=DMR_call", 0, false },
+@@ -1151,23 +1180,22 @@ static const flow_t flows[] = {
+ 	{ "S Up/Down on Home: talk target", "ok 7 8 down down ok ok showhome", "up", "talk=91 toast=Talking_to", 1,
+ 	  false },
+ 	{ "S Up/Down: back to the default", "ok 7 8 down down ok ok showhome up", "down", "talk=3100", 1, false },
+-	{ "S hear all by default", "ok 7 3 down down down down down down down ok showhome", "up up", "hearall=1 pos=5", 2, false },
+-	{ "S hear all by default on a digital VFO", "ok 7 3 down down down down down down down ok showhome", "quick 4 wait:1000", "vfo=1 mode=dmr hearall=1", 2, false },
++	{ "S hear all by default", "ok 7 3 down down down down down down ok showhome", "up up", "hearall=1 pos=5", 2, false },
++	{ "S hear all by default on a digital VFO", "ok 7 3 down down down down down down ok showhome", "quick 4 wait:1000", "vfo=1 mode=dmr hearall=1", 2, false },
+ 	{ "S disable monitor for the current VFO", "ok 7 3 down down down down down down down ok showhome quick 4 wait:1000", "back wait:1000", "vfo=1 hearall=0", 1, false },
+ 	{ "S hear all by default: BACK", "ok 7 3 down down down down down down down ok showhome up up", "back", "hearall=0", 1, false },
+-	{ "S mic noise reduction off", "", "ok 7 3 down down down down down down ok", "set70=0", 10, false },
++	{ "S mic noise reduction off", "", "ok 7 3 down down down down down ok", "set70=0", 10, false },
+ 	// Mic AGC on: Mic gain (the row above) shows "AGC", is dimmed and says why
+-	{ "S mic AGC on", "", "ok 7 3 down down down down down ok", "set71=1 shows=AGC", 9, false },
+-	{ "S mic gain while AGC is on", "ok 7 3 down down down down down ok", "up ok", "toast=Mic_AGC_sets set13=5", 2, false },
++	{ "S mic AGC on", "", "ok 7 3 down down down down ok", "set71=1 shows=AGC", 9, false },
++	{ "S mic gain while AGC is on", "ok 7 3 down down down down ok", "up ok", "toast=Mic_AGC_sets set13=5", 2, false },
+ #if CONFIG_DSTAR_TX_EQ
+-#if CONFIG_DMR_TALKER_ALIAS
+-	{ "S DMR alias before D-STAR tone", "", "ok 7 3 up up", "focus=DMR_alias_format", 5, false },
+-#endif
+-	{ "S D-STAR tone defaults to Treble", "", "ok 7 3 up", "focus=D-STAR_TX_tone shows=Treble", 4, false },
+-	{ "S D-STAR tone normal", "ok 7 3 up", "ok", "focus=D-STAR_TX_tone shows=Normal", 1, false },
+-	{ "S D-STAR tone low cut", "ok 7 3 up ok", "ok", "focus=D-STAR_TX_tone shows=Low_cut", 1, false },
+-	{ "S D-STAR tone bright", "ok 7 3 up ok ok", "ok", "focus=D-STAR_TX_tone shows=Bright", 1, false },
+-	{ "S D-STAR tone returns to Treble", "ok 7 3 up ok ok ok", "ok", "focus=D-STAR_TX_tone shows=Treble", 1, false },
++	// Settings > Modes > D-STAR: My callsign, My suffix, then the tone
++#define DSTAR_TONE MODES_DSTAR " down down"
++	{ "S D-STAR tone defaults to Treble", DSTAR_TONE, "", "focus=TX_tone shows=Treble", 0, false },
++	{ "S D-STAR tone normal", DSTAR_TONE, "ok", "focus=TX_tone shows=Normal", 1, false },
++	{ "S D-STAR tone low cut", DSTAR_TONE " ok", "ok", "focus=TX_tone shows=Low_cut", 1, false },
++	{ "S D-STAR tone bright", DSTAR_TONE " ok ok", "ok", "focus=TX_tone shows=Bright", 1, false },
++	{ "S D-STAR tone returns to Treble", DSTAR_TONE " ok ok ok", "ok", "focus=TX_tone shows=Treble", 1, false },
+ #endif
+ 	{ "S message tone", "", "msg:9991234,Hi", "beep=2", 0, false },
+ 	// The own DMR ID (Settings > My radio, set76, the codeplug's): digits type it, OK saves, BACK takes the last digit
+@@ -1185,18 +1213,18 @@ static const flow_t flows[] = {
+ 	{ "S DMR ID: past the last is refused", "ok 7 0 ok", "1 6 7 7 6 4 1 6", "toast=IDs_go_up", 8, false },
+ 	{ "S DMR ID: the refused digit isn't kept", "ok 7 0 ok", "1 6 7 7 6 4 1 6 ok", "set76=1677641", 9, false },
+ 	{ "S DMR ID 0 is refused", "ok 7 0 ok 3 1 ok", "0 ok", "set76=31 toast=IDs_start screen=dmr-id", 2, false },
+-	// Data services (Settings > Connections, the last row; set86 ARS server, set87 IP gateway, the codeplug's settings
++	// Data services (Settings > Modes > DMR, the last row; set86 ARS server, set87 IP gateway, the codeplug's settings
+ 	// area): typed as the DMR ID, 0 turns the service off
+-	{ "S data services opens", "", "ok 7 6 up ok", "screen=data-services shows=ARS_server shows=IP_gateway shows=Off", 5,
++	{ "S data services opens", MODES_DMR, "up ok", "screen=data-services shows=ARS_server shows=IP_gateway shows=Off", 2,
+ 	  false },
+-	{ "S ARS server typed and saved", "ok 7 6 up ok", "3 1 0 0 9 9 9 ok", "set86=3100999 toast=Saved shows=3100999", 8,
++	{ "S ARS server typed and saved", MODES_DMR " up ok", "3 1 0 0 9 9 9 ok", "set86=3100999 toast=Saved shows=3100999", 8,
+ 	  false },
+-	{ "S IP gateway typed and saved", "ok 7 6 up ok", "down 3 1 0 0 5 0 0 ok", "set87=3100500 set86=0 toast=Saved", 9,
++	{ "S IP gateway typed and saved", MODES_DMR " up ok", "down 3 1 0 0 5 0 0 ok", "set87=3100500 set86=0 toast=Saved", 9,
+ 	  false },
+-	{ "S ARS server 0 turns it off", "ok 7 6 up ok 3 1 ok", "0 ok", "set86=0 shows=Off", 2, false },
+-	{ "S ARS server: BACK with none typed leaves it", "ok 7 6 up ok 3 1 ok", "3 back back", "set86=31 screen=data-services",
++	{ "S ARS server 0 turns it off", MODES_DMR " up ok 3 1 ok", "0 ok", "set86=0 shows=Off", 2, false },
++	{ "S ARS server: BACK with none typed leaves it", MODES_DMR " up ok 3 1 ok", "3 back back", "set86=31 screen=data-services",
+ 	  3, false },
+-	{ "S ARS server: past the last ID is refused", "ok 7 6 up ok", "1 6 7 7 6 4 1 6", "toast=IDs_go_up", 8, false },
++	{ "S ARS server: past the last ID is refused", MODES_DMR " up ok", "1 6 7 7 6 4 1 6", "toast=IDs_go_up", 8, false },
+ #if CONFIG_NXDN
+ 	{ "S NXDN ID immediately follows DMR ID and shows its fallback", "ok 7 0 ok 7 6 5 4 3 ok", "down",
+ 	  "focus=NXDN_ID shows=1", 1, false },
+@@ -1234,7 +1262,7 @@ static const flow_t flows[] = {
+ 	{ "S the boot splash uses the saved text", MY_RADIO_NAME " down down ok 2 ok", "reboot splash",
+ 	  "shows=Q0TEST shows=Jamie_ThompsonA", 0, true },
+ 	{ "S digits on a name row type no ID", MY_RADIO_NAME, "3 1",
+-	  "screen=dmr-id focus=Radio_name toast=No_item_with_that_number", 2, false },
++	  "screen=dmr-id focus=Callsign_(MYCALL) toast=No_item_with_that_number", 2, false },
+ 	// Vibrate (Settings > Sound, radio-features.md 4.1): ui_vibe_t 0 message, 1 call, 2 emergency
+ 	{ "S vibrate on a message", "", "msg:9991234,Hi", "vibes=1 vibe=0", 0, false },
+ 	{ "S ring and vibrate on a call alert", "", "alert:91", "beeps=1 beep=4 vibes=1 vibe=1", 0, false },
+@@ -1273,7 +1301,7 @@ static const flow_t flows[] = {
+ 	{ "S privacy editable on the VFO's Default", "vfokey quick 4 back", "ok 7 4 down ok down ok 1 2 3 ok",
+ 	  "set31=1 set32=123", 11, false },
+ #endif
+-	{ "S number typed", "", "ok 7 3 down down ok 3 ok", "sq=5 set12=3", 8, false },
++	{ "S number typed", MODES_FM, FM_SQUELCH_STEP "ok 3 ok", "sq=5 set12=3", 8, false },
+ 	{ "S voice prompts not built", "ok 7 1 down down down down down down down down down", "ok", "toast=Voice_prompts", 1, false },
+ 	{ "S mode tile in the VFO", "ok 4 up ok", "quick 4", "toast=VFO:_DMR mode=dmr temporary=0 vfo=1", 2, false },
+ 	{ "S VFO manual AM uses quick tile 4", "amvfo vfokey", "quick 4 4 4",
+@@ -1301,7 +1329,7 @@ static const flow_t flows[] = {
+ 	  "freq=146520000 screen=home", 6, false },
+ 	{ "S VFO step: auto, wide", "vfokey", "up", "freq=146545000", 1, false },
+ 	{ "S VFO step: auto, narrow", "vfokey quick 8 back", "up", "freq=146532500", 1, false },
+-	{ "S VFO step: 2.5 kHz", "ok 7 3 down down down ok showhome vfokey", "up", "freq=146522500", 1, false },
++	{ "S VFO step: 2.5 kHz", "ok 7 3 down down ok showhome vfokey", "up", "freq=146522500", 1, false },
+ 	// Page titles are in Title Case; the row that opens the page keeps its sentence case (ui.md 1)
+ 	{ "S a group's title in Title Case", "", "ok 7 3", "screen=group shows=Talk_&_Listen hides=Talk_&_listen", 3, false },
+ 	{ "S the group's row as it was", "", "ok 7", "screen=settings shows=Talk_&_listen", 2, false },
+@@ -1456,22 +1484,22 @@ static const flow_t flows[] = {
+ 	  "aprs_dmr_dst=310999 toast=Invalid_DMR_destination", 2, false },
+ 	// Settings > Location: what every position report sends (the position service; ui_position.c). The page opens on
+ 	// Answer GPS requests (no GPS here: the rows above are dimmed); the position rows follow it
+-	{ "L position source", "ok 7 5 down", "ok", "pos_source=1 shows=GPS", 1, false },
+-	{ "L position source wraps to auto", "ok 7 5 down ok ok ok", "ok", "pos_source=0 shows=Auto", 1, false },
+-	{ "L position in DMR calls", "ok 7 5 down down down", "ok", "pos_dmrgps=1 focus=Send_in_DMR_calls", 1, false },
+-	{ "L fixed position page", "ok 7 5 down down", "ok", "screen=fixed-pos", 1, false },
+-	{ "L no fixed position yet", "ok 7 5 down down", "ok", "shows=Not_set", 1, false },
++	{ "L position source", "ok 7 5", "ok", "pos_source=1 shows=GPS", 1, false },
++	{ "L position source wraps to auto", "ok 7 5 ok ok ok", "ok", "pos_source=0 shows=Auto", 1, false },
++	{ "L position in DMR calls", MODES_DMR " down", "ok", "pos_dmrgps=1 focus=Send_my_position", 1, false },
++	{ "L fixed position page", "ok 7 5 down", "ok", "screen=fixed-pos", 1, false },
++	{ "L no fixed position yet", "ok 7 5 down", "ok", "shows=Not_set", 1, false },
+ 	{ "L fixed position found by latitude", "", "5 2 8 4 8 8 3 3", "shows=Fixed_position", 8, false },
+-	{ "L latitude while typed", "ok 7 5 down down ok", "1 3 3 7 4", "shows=33.74 pos_lat=0", 5, false },
+-	{ "L fixed latitude", "ok 7 5 down down ok", "1 3 3 7 4 9 0 ok", "pos_lat=337490000", 8, false },
+-	{ "L fixed longitude west", "ok 7 5 down down ok", "2 0 8 4 3 8 8 0 down ok", "pos_lon=-843880000", 10, false },
+-	{ "L longitude's leading zero by itself", "ok 7 5 down down ok", "2 8 4 3 8 8 0 down ok", "pos_lon=-843880000", 9, false },
+-	{ "L longitude of 100 or more", "ok 7 5 down down ok", "2 1 2 2 5 ok", "pos_lon=1225000000", 6, false },
+-	{ "L latitude digits not typed are zeros", "ok 7 5 down down ok", "1 4 5 ok", "pos_lat=450000000", 4, false },
+-	{ "L latitude past 90 refused", "ok 7 5 down down ok", "1 9 5", "toast=Up_to_90", 3, false },
+-	{ "L latitude after a refused digit", "ok 7 5 down down ok", "1 9 5 ok", "pos_lat=900000000", 4, false },
+-	{ "L latitude BACK takes a digit back", "ok 7 5 down down ok", "1 3 9 back 3 ok", "pos_lat=330000000", 6, false },
+-	{ "L latitude BACK leaves unchanged", "ok 7 5 down down ok", "1 1 back back", "pos_lat=0 screen=fixed-pos", 4, false },
++	{ "L latitude while typed", "ok 7 5 down ok", "1 3 3 7 4", "shows=33.74 pos_lat=0", 5, false },
++	{ "L fixed latitude", "ok 7 5 down ok", "1 3 3 7 4 9 0 ok", "pos_lat=337490000", 8, false },
++	{ "L fixed longitude west", "ok 7 5 down ok", "2 0 8 4 3 8 8 0 down ok", "pos_lon=-843880000", 10, false },
++	{ "L longitude's leading zero by itself", "ok 7 5 down ok", "2 8 4 3 8 8 0 down ok", "pos_lon=-843880000", 9, false },
++	{ "L longitude of 100 or more", "ok 7 5 down ok", "2 1 2 2 5 ok", "pos_lon=1225000000", 6, false },
++	{ "L latitude digits not typed are zeros", "ok 7 5 down ok", "1 4 5 ok", "pos_lat=450000000", 4, false },
++	{ "L latitude past 90 refused", "ok 7 5 down ok", "1 9 5", "toast=Up_to_90", 3, false },
++	{ "L latitude after a refused digit", "ok 7 5 down ok", "1 9 5 ok", "pos_lat=900000000", 4, false },
++	{ "L latitude BACK takes a digit back", "ok 7 5 down ok", "1 3 9 back 3 ok", "pos_lat=330000000", 6, false },
++	{ "L latitude BACK leaves unchanged", "ok 7 5 down ok", "1 1 back back", "pos_lat=0 screen=fixed-pos", 4, false },
+ 	// Tools > Position's pages (CONFIG_GPS_SKY, ui_gps.c): Up / Down or the digits turn them
+ 	{ "G GPS status page", "", "ok 6 2", "shows=3D_Fix", 3, false },
+ 	{ "G GPS sky page", "ok 6 2", "down", "screen=gps shows=Sky", 1, false },
+@@ -2034,7 +2062,7 @@ static const flow_t flows_k[] = {
+ 	  "talk=3100 pos=4 screen=home", 1, false },
+ 	{ "N encoder: down a list", "ok", "enc+ enc+", "focus=Recent", 2, false },
+ 	{ "N encoder: back up a list", "ok enc+ enc+", "enc-", "focus=Messages", 1, false },
+-	{ "N encoder: wraps up to the last row", "ok", "enc-", "focus=Settings", 1, false },
++	{ "N encoder: wraps up to the last row", "ok", "enc-", "focus=Modes", 1, false },
+ 	{ "N encoder: a number goes up", "ok 7 2 ok", "enc+", "focus=Brightness", 1, false },
+ 	{ "P auto power off warns", "ok 7 7 down ok showhome", "wait:1741000", "banner=Switching_off poweroff=0", 0,
+ 	  false },
+@@ -2068,7 +2096,7 @@ static const flow_t flows_f[] = {
+ 	  "writes=1 toast=Saved_channel_3", 1, true },
+ #endif
+ 	// No programmable keys: the Keys group ends at its three general rows (ui.md 3.1)
+-	{ "F no key rows without keys", "ok up ok up up up up ok", "down down down", "focus=Long hides=Key_1", 3, false },
++	{ "F no key rows without keys", "ok up up ok up up up up up ok", "down down down", "focus=Long hides=Key_1", 3, false },
+ #if CONFIG_ZONE_EDIT
+ 	// No CONTEXT: long OK opens a zone's list in Zones and Channel actions in the list (information-architecture 7.5)
+ 	{ "F 23 move the channel in use down", "", "ok down down down down ok long:ok long:ok down ok",

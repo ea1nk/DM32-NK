@@ -1,0 +1,236 @@
+SPDX-License-Identifier: AGPL-3.0-only
+Copyright (c) 2026 EA1NK
+
+Bench only, not applied by build_current.py: samples the CPU for 3.5 s after PTT (read with tools/fork/txprof.py).
+
+diff --git a/core/air/air_session.c b/core/air/air_session.c
+index ee8105bf..16478a60 100644
+--- a/core/air/air_session.c
++++ b/core/air/air_session.c
+@@ -40,8 +40,13 @@ static void fill(air_session_t *s)
+ 			return;
+ 		s->preamble_left -= n;
+ 	}
+-	if (s->ops.tx_fill)
++	if (s->ops.tx_fill) {
++		extern uint32_t txprof_cycles(void);
++		extern void txprof_fill(uint32_t);
++		uint32_t t0 = txprof_cycles();
+ 		s->ops.tx_fill(s->ctx);
++		txprof_fill(txprof_cycles() - t0);
++	}
+ }
+ 
+ static void on_event(const air_event_t *ev, void *ctx)
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index d693f0b1..0e3524da 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -12471,6 +12471,10 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
+ 		break;
+ #endif
+ 	case RREQ_PTT:
++		if (req->arg != 0) {
++			extern void txprof_start(void);
++			txprof_start();
++		}
+ 		if (sm->standby && req->arg != 0)
+ 			break;	// soft off: no transmission until the UI wakes it (a PTT release still goes through)
+ #if CONFIG_SATELLITE_TLE && CONFIG_FM_TX_TONES
+diff --git a/core/ui/ui.c b/core/ui/ui.c
+index e22b688e..b30b4068 100644
+--- a/core/ui/ui.c
++++ b/core/ui/ui.c
+@@ -193,8 +193,13 @@ static void ui_task(void *arg)
+ 			dirty = false;
+ 			last_draw = now;
+ 			gfx_frame_begin();
++			extern uint32_t txprof_cycles(void);
++			extern void txprof_draw(uint32_t, uint32_t, uint32_t);
++			uint32_t t0 = txprof_cycles();
+ 			ui_app_draw();
++			uint32_t t1 = txprof_cycles();
+ 			gfx_flush();
++			txprof_draw(t0, t1, txprof_cycles());
+ 		} else if (!have_fb) {
+ 			dirty = false;
+ 		}
+diff --git a/platform/hrc7000/freertos/port.c b/platform/hrc7000/freertos/port.c
+index 6ad8bde4..92ab9ef1 100644
+--- a/platform/hrc7000/freertos/port.c
++++ b/platform/hrc7000/freertos/port.c
+@@ -92,9 +92,11 @@ void vPortExitCritical(void)
+ // Timer 1 handler (registered by hrc_tick_start). The hang check runs here, not in the tick hook: xTaskResumeAll also
+ // calls the hook, from a task, for ticks that came while the scheduler was suspended, and the check needs the frame
+ // the interrupt entry saved
++#include "txprof.h"
+ void vPortTickHandler(void)
+ {
+ 	hrc_timer_ack(TIMER_TICK);
++	txprof_tick();
+ #if CONFIG_WATCHDOG && CONFIG_CRASH_LOG
+ 	watchdog_tick();	// a record before the watchdog's reset (crash-log.md 1.1)
+ #endif
+diff --git a/platform/hrc7000/freertos/portasm.S b/platform/hrc7000/freertos/portasm.S
+index 09ec1020..3d1daf11 100644
+--- a/platform/hrc7000/freertos/portasm.S
++++ b/platform/hrc7000/freertos/portasm.S
+@@ -96,10 +96,7 @@ hrc_irq_entry:
+ 	movi	r1, 64
+ 	cmphs	r0, r1
+ 	bt	1f
+-	lrw	r1, hrc_irq_table
+-	lsli	r2, r0, 2
+-	addu	r1, r1, r2
+-	ldw	r1, (r1, 0)
++	lrw	r1, txprof_irq
+ 	jsr	r1
+ 1:
+ 	lrw	r1, ulPortYieldRequired
+diff --git a/platform/hrc7000/txprof.c b/platform/hrc7000/txprof.c
+new file mode 100644
+index 00000000..0e45b065
+--- /dev/null
++++ b/platform/hrc7000/txprof.c
+@@ -0,0 +1,96 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++// Copyright (c) 2026 EA1NK
++#include "platform.h"
++#include "txprof.h"
++#include "FreeRTOS.h"
++#include "task.h"
++
++txprof_t txprof;
++static volatile bool running;
++#define CYC_MS	(HRC_APB_HZ / 1000u)
++
++uint32_t txprof_cycles(void) { return hrc_cycles(); }
++
++static inline uint32_t bucket(void)
++{
++	uint32_t i = txprof.ticks / TXPROF_BUCKET_MS;
++	return i < TXPROF_BUCKETS ? i : TXPROF_BUCKETS - 1u;
++}
++
++void txprof_start(void)
++{
++	if (running)
++		return;
++	for (uint32_t i = 0; i < TXPROF_BUCKETS; i++) {
++		txprof.b[i].irq_cyc = txprof.b[i].fill_cyc = 0;
++		txprof.b[i].irq_n = txprof.b[i].fill_n = 0;
++	}
++	for (uint32_t i = 0; i < TXPROF_TASKS; i++)
++		txprof.task[i] = 0;
++	txprof.magic = TXPROF_MAGIC;
++	txprof.draws = 0;
++	txprof.ticks = 0;
++	txprof.runs++;
++	txprof.start_cyc = hrc_cycles();
++	running = true;
++}
++
++void txprof_tick(void)
++{
++	if (!running)
++		return;
++	uint32_t t = txprof.ticks++;
++	if (t % TXPROF_STEP_MS != 0)
++		return;
++	uint32_t n = t / TXPROF_STEP_MS;
++	if (n >= TXPROF_SAMPLES) {
++		txprof.ticks--;
++		running = false;
++		return;
++	}
++	TaskHandle_t h = xTaskGetCurrentTaskHandle();
++	const uint32_t *frame = *(const uint32_t *const *)h;	// as hal_crash_hang
++	uint32_t i = 0;
++	while (i < TXPROF_TASKS - 1u && txprof.task[i] != 0 && txprof.task[i] != (uint32_t)(uintptr_t)h)
++		i++;
++	if (txprof.task[i] == 0) {
++		const char *name = pcTaskGetName(h);
++		txprof.task[i] = (uint32_t)(uintptr_t)h;
++		for (uint32_t k = 0; k < 4; k++)
++			txprof.name[i][k] = name[k];
++	}
++	txprof.s[n] = i << 28 | (frame[16] & 0x0FFFFFFFu);
++}
++
++void txprof_fill(uint32_t cycles)
++{
++	if (running) {
++		uint32_t i = bucket();
++		txprof.b[i].fill_cyc += cycles;
++		txprof.b[i].fill_n++;
++	}
++}
++
++void txprof_draw(uint32_t t0, uint32_t t1, uint32_t t2)
++{
++	if (running && txprof.draws < TXPROF_DRAWS) {
++		uint32_t i = txprof.draws++;
++		int32_t at = (int32_t)(t0 - txprof.start_cyc);
++		txprof.d[i].at_ms = at > 0 ? (uint16_t)((uint32_t)at / CYC_MS) : 0;
++		txprof.d[i].draw_ms = (uint16_t)((t1 - t0) / CYC_MS);
++		txprof.d[i].flush_ms = (uint16_t)((t2 - t1) / CYC_MS);
++	}
++}
++
++// In the interrupt entry's place for the table call (portasm.S), in RAM as the handlers that run while flash is written
++void txprof_irq(uint32_t source);
++HRC_RAMFUNC __attribute__((used)) void txprof_irq(uint32_t source)
++{
++	uint32_t t0 = hrc_cycles();
++	hrc_irq_table[source]();
++	if (running) {
++		uint32_t i = bucket();
++		txprof.b[i].irq_cyc += hrc_cycles() - t0;
++		txprof.b[i].irq_n++;
++	}
++}
+diff --git a/platform/hrc7000/txprof.h b/platform/hrc7000/txprof.h
+new file mode 100644
+index 00000000..7fb591bd
+--- /dev/null
++++ b/platform/hrc7000/txprof.h
+@@ -0,0 +1,39 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++// Copyright (c) 2026 EA1NK
++// Bench only: who uses the CPU in the first seconds after PTT. Kept in RAM and read afterwards over the debug link's
++// READ_MEM (tools/fork/txprof.py), so nothing is sent or drawn for it while the radio transmits.
++#pragma once
++#include <stdint.h>
++
++#define TXPROF_STEP_MS	2u
++#define TXPROF_SAMPLES	1750u		// 3.5 s
++#define TXPROF_TASKS	14u
++#define TXPROF_BUCKET_MS 100u
++#define TXPROF_BUCKETS	35u
++#define TXPROF_DRAWS	40u
++#define TXPROF_MAGIC	0x31505854u	// "TXP1"
++
++typedef struct {
++	uint32_t magic;
++	uint32_t runs;			// PTTs recorded since start; the last one is here
++	uint32_t ticks;			// since PTT; the record is whole at SAMPLES * STEP_MS
++	uint32_t start_cyc;
++	uint32_t task[TXPROF_TASKS];	// task handles, in the order seen
++	char name[TXPROF_TASKS][4];
++	struct {
++		uint32_t irq_cyc, fill_cyc;	// 84 MHz counts in interrupts and in the modem queue's fill
++		uint16_t irq_n, fill_n;
++	} b[TXPROF_BUCKETS];
++	struct {
++		uint16_t at_ms, draw_ms, flush_ms, pad;	// wall time, preemption included
++	} d[TXPROF_DRAWS];
++	uint32_t draws;
++	uint32_t s[TXPROF_SAMPLES];	// task index << 28 | interrupted pc
++} txprof_t;
++extern txprof_t txprof;
++
++void txprof_start(void);
++void txprof_tick(void);			// tick interrupt
++void txprof_fill(uint32_t cycles);
++void txprof_draw(uint32_t t0, uint32_t t1, uint32_t t2);
++uint32_t txprof_cycles(void);

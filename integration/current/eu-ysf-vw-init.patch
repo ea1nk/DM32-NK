@@ -1,0 +1,97 @@
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index 5ac5eb48..033200dc 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -10289,6 +10289,13 @@ void radio_sm_init(radio_sm_t *sm, uint32_t now_ms)
+ #if CONFIG_IMBE && CONFIG_BEEP
+ 	p25VoiceSetMixer(beep_mix);
+ #endif
++#elif CONFIG_IMBE
++	// YSF's full rate (VW) without P25: the voice queue gets its audio here, as radio_p25_init gives it. Without
++	// it, a VW PTT found no microphone stream and gave up with nothing said (ysf.tx_pcm_fails; EA1NK, 2026-12-24)
++	p25VoiceInit(pcm_audio());
++#if CONFIG_BEEP
++	p25VoiceSetMixer(beep_mix);
++#endif
+ #endif
+ 
+ 	kv_load(sm, now_ms);
+diff --git a/tests/host/Makefile b/tests/host/Makefile
+index 84b220b5..647784c0 100644
+--- a/tests/host/Makefile
++++ b/tests/host/Makefile
+@@ -495,10 +495,12 @@ RCYSF   := $(sort $(RCORE) $(CORE)/radio/radio_ysf.c $(CORE)/ysf/ysf_engine.c $(
+            $(CORE)/air/air_session.c $(CORE)/air/air_framer.c $(CORE)/air/air_softmodem.c $(FEC) \
+            $(CORE)/debuglink/debuglink_view_ysf.c $(CORE)/hostlink/build_info.c $(CORE)/crypto/air_nonce.c \
+            $(CORE)/crypto/aes256.c)
++# YSF's full rate (VW) without P25 (the EU image): IMBE's voice queue alone, on the vocoder's lent memory as on the radio
++RCYSF   += $(CORE)/p25/p25Voice.c $(MBE)
+ radioCoreTestYsf: $(RCYSF) $(wildcard $(CORE)/radio/*.h) $(wildcard $(CORE)/dmr/call/*.h) $(CORE)/dmr/dmrDataService.h \
+                    $(CORE)/ui/ui_svc.h $(wildcard $(CORE)/ysf/*.h) $(wildcard $(CORE)/air/*.h) $(wildcard $(CORE)/dmr/ambe/*.h)
+ 	$(CC) $(CFLAGS) $(CORE_HAL) -I. -DDMR_RX_TRACE=0 -DCONFIG_DMR_IP_GATEWAY=0 -DCONFIG_SFR=1 -DCONFIG_APRS=0 \
+-		-DCONFIG_YSF=1 -DYSF_INBOX=1 -DCONFIG_AIR_RAW=1 -o $@ $(RCYSF) -lm
++		-DCONFIG_YSF=1 -DYSF_INBOX=1 -DCONFIG_AIR_RAW=1 -DHAL_VOCODER_LEND_BYTES=0x4000 -o $@ $(sort $(RCYSF)) -lm
+ 
+ # The same with M17 beside YSF (CONFIG_M17): the far end is an M17 engine on the fake board.air; the voice goes
+ # through Codec 2 (core/codec2, built as m17VoiceTest builds it; radioCoreTestM17Up as m17VoiceTestUp, with the
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index 7aeeb15a..396b6057 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -11560,7 +11560,10 @@ static bool yfar_ambe(uint8_t vch[9], void *ctx)
+ 	return true;
+ }
+ 
+-#if CONFIG_P25 && CONFIG_IMBE
++#if CONFIG_YSF && CONFIG_IMBE && !CONFIG_P25
++#include "p25/p25Voice.h"	// YSF's full rate alone (the EU image): P25's section isn't built
++#endif
++#if CONFIG_IMBE
+ static bool yfar_imbe(uint8_t imbe[FEC_IMBE88_BYTES], void *ctx)
+ {
+ 	(void)ctx;
+@@ -11576,7 +11579,7 @@ static const ysf_engine_hooks_t yfar_hooks = { .tx_voice = yfar_ambe };
+ static void yfar_begin(uint8_t dt)
+ {
+ 	ysf_engine_cfg_t c = { .dt = dt, .narrow = false, .silence = dmr_ambe_silence };
+-#if CONFIG_P25 && CONFIG_IMBE
++#if CONFIG_IMBE
+ 	c.silence_vw = imbe_silence;
+ #endif
+ 
+@@ -13652,7 +13655,7 @@ static void test_ysf_vfo_tx(void)
+ 	run(100);
+ 	CHECK(radio_ysf_running() && sm.view.ysf.tx_dt == YSF_DT_VD_MODE1 &&
+ 	      (sm.view.ysf.flags & RADIO_YSF_NARROW) == 0 && sm.view.ch.rx_hz == hz);
+-#if CONFIG_P25 && CONFIG_IMBE
++#if CONFIG_IMBE
+ 	CHECK(ui_svc_ysf_dt(YSF_DT_VOICE_FR));
+ 	run(100);
+ 	CHECK(radio_ysf_running() && sm.view.ysf.tx_dt == YSF_DT_VOICE_FR &&
+@@ -14218,7 +14221,7 @@ static void test_ysf_quick(void)
+ }
+ #endif
+ 
+-#if CONFIG_YSF && CONFIG_P25 && CONFIG_IMBE
++#if CONFIG_YSF && CONFIG_IMBE
+ static void test_ysf_cross_dt_rx(void)
+ {
+ 	static const uint8_t configured[] = { YSF_DT_VOICE_FR, YSF_DT_VD_MODE2 };
+@@ -16304,7 +16307,7 @@ static void test_monitor_air(void)
+ 		req(RREQ_MONITOR_SCAN, RADIO_MONITOR_STOP);
+ 	}
+ #endif
+-#if CONFIG_YSF && CONFIG_P25 && CONFIG_IMBE
++#if CONFIG_YSF && CONFIG_IMBE
+ 	CHECK(monitor_profile(RADIO_MODE_YSF, VFO_VARIANT_FIRST << 2));
+ 	yfar_begin(YSF_DT_VOICE_FR);
+ 	yfar_start();
+@@ -16559,7 +16562,7 @@ int main(int argc, char **argv)
+ 	test_ysf_wiresx();
+ 	test_ysf_quick();
+ #endif
+-#if CONFIG_YSF && CONFIG_P25 && CONFIG_IMBE
++#if CONFIG_YSF && CONFIG_IMBE
+ 	test_ysf_cross_dt_rx();
+ #endif
+ #if CONFIG_YSF

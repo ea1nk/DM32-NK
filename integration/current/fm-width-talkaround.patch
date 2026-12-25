@@ -1,0 +1,418 @@
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index 4945c360..87acacc2 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -5999,14 +5999,14 @@ msgid "Default squelch"
+ msgstr "Squelch predet."
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "FM_SET_TONE_RX"
+-msgid "RX tone"
+-msgstr "Tono RX"
++msgctxt "FM_SET_WIDTH"
++msgid "Width"
++msgstr "Ancho de banda"
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "FM_SET_TONE_TX"
+-msgid "TX tone"
+-msgstr "Tono TX"
++msgctxt "FM_SET_TALKAROUND"
++msgid "Talkaround"
++msgstr "Modo directo"
+ 
+ #: core/ui/ui_menus.c
+ msgctxt "MODES_ROW_MY_ID"
+@@ -6328,6 +6328,11 @@ msgctxt "FM_WHY_FM_ONLY"
+ msgid "On an FM channel only"
+ msgstr "Solo en un canal FM"
+ 
++#: core/ui/ui_menus.c
++msgctxt "FM_WHY_TALKAROUND_SPLIT"
++msgid "Only with a split TX frequency"
++msgstr "Solo con frecuencia TX distinta"
++
+ #: core/ui/ui_menus.c
+ msgctxt "WHY_PERMIT_TONE_NOT_IN_BUILD"
+ msgid "Talk permit tone: not in this build"
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index ff1f95ae..48ffc9b8 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -5999,13 +5999,13 @@ msgid "Default squelch"
+ msgstr "Squelch par défaut"
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "FM_SET_TONE_RX"
+-msgid "RX tone"
++msgctxt "FM_SET_WIDTH"
++msgid "Width"
+ msgstr ""
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "FM_SET_TONE_TX"
+-msgid "TX tone"
++msgctxt "FM_SET_TALKAROUND"
++msgid "Talkaround"
+ msgstr ""
+ 
+ #: core/ui/ui_menus.c
+@@ -6328,6 +6328,11 @@ msgctxt "FM_WHY_FM_ONLY"
+ msgid "On an FM channel only"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "FM_WHY_TALKAROUND_SPLIT"
++msgid "Only with a split TX frequency"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "WHY_PERMIT_TONE_NOT_IN_BUILD"
+ msgid "Talk permit tone: not in this build"
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index 11a72ef4..290f82ed 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -5999,13 +5999,13 @@ msgid "Default squelch"
+ msgstr "Squelch predef."
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "FM_SET_TONE_RX"
+-msgid "RX tone"
++msgctxt "FM_SET_WIDTH"
++msgid "Width"
+ msgstr ""
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "FM_SET_TONE_TX"
+-msgid "TX tone"
++msgctxt "FM_SET_TALKAROUND"
++msgid "Talkaround"
+ msgstr ""
+ 
+ #: core/ui/ui_menus.c
+@@ -6328,6 +6328,11 @@ msgctxt "FM_WHY_FM_ONLY"
+ msgid "On an FM channel only"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "FM_WHY_TALKAROUND_SPLIT"
++msgid "Only with a split TX frequency"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "WHY_PERMIT_TONE_NOT_IN_BUILD"
+ msgid "Talk permit tone: not in this build"
+diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
+index ec43f626..73e5ffc5 100644
+--- a/core/ui/lang/zh.po
++++ b/core/ui/lang/zh.po
+@@ -6001,13 +6001,13 @@ msgid "Default squelch"
+ msgstr "默认静噪"
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "FM_SET_TONE_RX"
+-msgid "RX tone"
++msgctxt "FM_SET_WIDTH"
++msgid "Width"
+ msgstr ""
+ 
+ #: core/ui/ui_menus.c
+-msgctxt "FM_SET_TONE_TX"
+-msgid "TX tone"
++msgctxt "FM_SET_TALKAROUND"
++msgid "Talkaround"
+ msgstr ""
+ 
+ #: core/ui/ui_menus.c
+@@ -6330,6 +6330,11 @@ msgctxt "FM_WHY_FM_ONLY"
+ msgid "On an FM channel only"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "FM_WHY_TALKAROUND_SPLIT"
++msgid "Only with a split TX frequency"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "WHY_PERMIT_TONE_NOT_IN_BUILD"
+ msgid "Talk permit tone: not in this build"
+diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
+index f3e255fc..db758cf1 100644
+--- a/core/ui/ui_app.c
++++ b/core/ui/ui_app.c
+@@ -13,6 +13,10 @@
+ // - CONTEXT while a banner is up: open what the banner is about.
+ // Boards without a QUICK key get long SELECT = QUICK on Home; without CONTEXT, the Hub starts with "Last caller"
+ // (information-architecture.md 7.5).
++// UI code: compare-and-branch switches are smaller than jump tables, and speed does not matter here
++#if defined(__GNUC__) && !defined(__clang__)
++#pragma GCC optimize("no-jump-tables")
++#endif
+ #include <string.h>
+ #include <strings.h>
+ #include "board.h"
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index 122741c0..6b626c43 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -5,6 +5,10 @@
+ // The list screens and the screen table (information-architecture.md 4, 6, 8): the Hub with its six destinations,
+ // actions on a station, Contacts, Messages, Recent, Channels, Tools, Settings grouped by intent, the talk target
+ // picker, information pages and the one confirmation (factory reset, P7).
++// UI code: compare-and-branch switches are smaller than jump tables, and speed does not matter here
++#if defined(__GNUC__) && !defined(__clang__)
++#pragma GCC optimize("no-jump-tables")
++#endif
+ #include <stddef.h>
+ #include <string.h>
+ #include "board.h"
+@@ -11234,6 +11238,8 @@ static const set_item_t s_advanced[] = {
+ 
+ // Settings by mode: each mode's own rows on one page, and its screens, under Settings > Modes. The general groups above
+ // keep what every mode shares
++static const int16_t v_fm_width[] = { 0, 1 };	// UI_SET_FM_WIDTH: 1 = 25 kHz
++static const tr_id_t n_fm_width[] = { TRX(FM_VALUE_12K5, "12.5 kHz"), TRX(FM_VALUE_25K, "25 kHz") };
+ static const set_item_t s_mode_fm[] = {
+ #if CONFIG_MDC1200
+ 	LIST(TRN(FM_SET_ROGER, "Roger beep"), "FM transmit end tone MDC Motorola", UI_SET_ROGER_BEEP, v_fm_roger,
+@@ -11245,11 +11251,21 @@ static const set_item_t s_mode_fm[] = {
+ 	TOGGLE(TRN(FM_SET_ROGER, "Roger beep"), "FM transmit end tone", UI_SET_ROGER_BEEP),
+ #endif
+ 	NUMBER(TRN(SET_LABEL_DEFAULT_SQUELCH, "Default squelch"), "FM", UI_SET_SQUELCH, 0, 9, 1, NULL),
+-	// The channel's or VFO's tones for now (as Quick > Tone): another channel takes its own again
+-	NUMBER(TRN(FM_SET_TONE_RX, "RX tone"), "FM CTCSS DCS squelch tone decode", UI_SET_FM_TONE_RX, 0,
+-	       TONES_PICKER_COUNT - 1, 1, NULL),
+-	NUMBER(TRN(FM_SET_TONE_TX, "TX tone"), "FM CTCSS DCS subtone encode repeater access", UI_SET_FM_TONE_TX, 0,
+-	       TONES_PICKER_COUNT - 1, 1, NULL),
++	// The channel's or VFO's tones for now (as Quick > Tone): another channel takes its own again. CTCSS and DCS apart,
++	// each with its own values; setting one replaces the other in that direction
++	NUMBER(TRX(FM_SET_CTCSS_RX, "CTCSS RX"), "FM tone squelch decode subtone", UI_SET_FM_TONE_RX, 0,
++	       TONES_CTCSS_COUNT, 1, NULL),
++	NUMBER(TRX(FM_SET_CTCSS_TX, "CTCSS TX"), "FM tone encode subtone repeater access", UI_SET_FM_TONE_TX, 0,
++	       TONES_CTCSS_COUNT, 1, NULL),
++	NUMBER(TRX(FM_SET_DCS_RX, "DCS RX"), "FM digital code squelch decode", UI_SET_FM_DCS_RX, 0,
++	       2 * TONES_DCS_COUNT, 1, NULL),
++	NUMBER(TRX(FM_SET_DCS_TX, "DCS TX"), "FM digital code squelch encode repeater access", UI_SET_FM_DCS_TX, 0,
++	       2 * TONES_DCS_COUNT, 1, NULL),
++	LIST(TRN(FM_SET_WIDTH, "Width"), "FM bandwidth narrow wide channel spacing", UI_SET_FM_WIDTH, v_fm_width,
++	     n_fm_width),
++#if CONFIG_TALKAROUND
++	TOGGLE(TRN(FM_SET_TALKAROUND, "Talkaround"), "FM simplex direct repeater split", UI_SET_FM_TALKAROUND),
++#endif
+ };
+ static const set_item_t s_mode_dmr[] = {
+ 	ACTION(TRN(MODES_ROW_MY_ID, "My ID"), "DMR radio ID identity", SA_ID_DMR),
+@@ -11697,13 +11713,60 @@ static const char *home_key_default(uint8_t id, int32_t v)
+ }
+ #endif
+ 
+-static bool fm_tone_row(uint8_t id) { return id == UI_SET_FM_TONE_RX || id == UI_SET_FM_TONE_TX; }
++static bool fm_tone_row(uint8_t id) { return id >= UI_SET_FM_TONE_RX && id <= UI_SET_FM_DCS_TX; }
++static bool fm_dcs_row(uint8_t id) { return id == UI_SET_FM_DCS_RX || id == UI_SET_FM_DCS_TX; }
++static bool fm_rx_row(uint8_t id) { return id == UI_SET_FM_TONE_RX || id == UI_SET_FM_DCS_RX; }
++
++// A tone row's value v as a picker entry: the CTCSS rows count from the first tone, the DCS rows from the first code
++static subtone_t fm_row_tone(uint8_t id, int32_t v)
++{
++	return tones_picker(v <= 0 ? 0 : (uint16_t)(v + (fm_dcs_row(id) ? TONES_CTCSS_COUNT : 0)));
++}
++
++// The row's value for a tone: 0 when it is off or of the other kind
++static int32_t fm_row_value(uint8_t id, const subtone_t *t)
++{
++	bool dcs = t->type == TONE_DCS || t->type == TONE_DCS_INV;
++	if (t->type == TONE_NONE || dcs != fm_dcs_row(id))
++		return 0;
++	int32_t i = (int32_t)tones_index(t) - (dcs ? TONES_CTCSS_COUNT : 0);
++	return i < 0 ? 0 : i;
++}
++
++// Digits typed into a tone row, as the channel editor reads them: CTCSS in Hz with the last digit the tenths ("885"
++// 88.5, under 60 whole Hz: "67" 67.0), DCS the octal code ("23" or "023" D023N)
++static char fm_digits[4];
++static uint8_t fm_len;
++
++static int32_t fm_typed(uint8_t id, int d)
++{
++	if (fm_len == sizeof fm_digits)
++		fm_len = 0;	// too long: start again from this digit
++	fm_digits[fm_len++] = (char)('0' + d);
++	uint16_t v = 0;
++	subtone_t t;
++	if (fm_dcs_row(id)) {
++		for (uint8_t i = 0; i < fm_len; i++)
++			v = (uint16_t)(v * 8u + (uint16_t)((fm_digits[i] - '0') & 7));
++		t = (subtone_t){ TONE_DCS, v };
++	} else {
++		for (uint8_t i = 0; i < fm_len; i++)
++			v = (uint16_t)(v * 10u + (uint16_t)(fm_digits[i] - '0'));
++		t = (subtone_t){ TONE_CTCSS, v < 600u ? (uint16_t)(v * 10u) : v };
++	}
++	int32_t r = (int32_t)tones_index(&t) - (fm_dcs_row(id) ? TONES_CTCSS_COUNT : 0);
++	return r < 1 ? 1 : r;
++}
+ 
+-// A row's value: the FM tones are the channel's in use, read from the view
++// A row's value: the FM tones, width and talkaround are the channel's in use, read from the view
+ static int32_t set_current(const set_item_t *s)
+ {
+ 	if (s->type == ST_NUMBER && fm_tone_row(s->id))
+-		return tones_index(s->id == UI_SET_FM_TONE_RX ? &ui_view()->ch.rx_tone : &ui_view()->ch.tx_tone);
++		return fm_row_value(s->id, fm_rx_row(s->id) ? &ui_view()->ch.rx_tone : &ui_view()->ch.tx_tone);
++	if (s->id == UI_SET_FM_WIDTH && s->type == ST_LIST)
++		return ui_view()->ch.bw == RADIO_BW_25K;
++	if (s->id == UI_SET_FM_TALKAROUND && s->type == ST_TOGGLE)
++		return ui_view()->talkaround;
+ 	return ui_svc_setting_get(s->id);
+ }
+ 
+@@ -11712,7 +11775,7 @@ static void set_value_text(const set_item_t *s, int32_t v, char *out, size_t len
+ 	sbuf_t b;
+ 	sb_init(&b, out, len);
+ 	if (s->type == ST_NUMBER && fm_tone_row(s->id)) {
+-		subtone_t t = tones_picker((uint16_t)v);
++		subtone_t t = fm_row_tone(s->id, v);
+ 		if (t.type == TONE_NONE)
+ 			sb_str(&b, TR(VALUE_OFF, "Off"));
+ 		else
+@@ -11915,8 +11978,16 @@ static const char *set_why_not(const set_item_t *s)
+ 	switch (s->id) {
+ 	case UI_SET_FM_TONE_RX:
+ 	case UI_SET_FM_TONE_TX:
++	case UI_SET_FM_DCS_RX:
++	case UI_SET_FM_DCS_TX:
+ 		return !CONFIG_SUBTONE ? TR(WHY_TONES_NOT_IN_BUILD, "Tones: not in this build") :
+ 			ui_view()->ch.mode != RADIO_MODE_FM ? TR(FM_WHY_FM_ONLY, "On an FM channel only") : NULL;
++	case UI_SET_FM_WIDTH:
++		return ui_view()->ch.mode != RADIO_MODE_FM || ui_view()->bcast ?
++			TR(FM_WHY_FM_ONLY, "On an FM channel only") : NULL;
++	case UI_SET_FM_TALKAROUND:
++		return ui_view()->talkaround || ui_talkaround_available(ui_view()) ? NULL :
++			TR(FM_WHY_TALKAROUND_SPLIT, "Only with a split TX frequency");
+ 	case UI_SET_VOICE_PROMPTS:
+ 		return TR(WHY_VOICE_PROMPTS_NOT_IN_BUILD, "Voice prompts: not in this build");
+ 	case UI_SET_TALK_PERMIT:
+@@ -12119,9 +12190,21 @@ static void group_item(uint16_t i, ui_item_t *it)
+ static void set_store(const set_item_t *s, int32_t v)
+ {
+ 	if (s->type == ST_NUMBER && fm_tone_row(s->id)) {
+-		radio_req_tone(s->id == UI_SET_FM_TONE_RX ? RADIO_TONE_RX : RADIO_TONE_TX, tones_picker((uint16_t)v));
++		// Off turns off only this kind: a DCS row left at Off keeps the CTCSS tone set beside it
++		if (v != 0 || set_current(s) != 0)
++			radio_req_tone(fm_rx_row(s->id) ? RADIO_TONE_RX : RADIO_TONE_TX, fm_row_tone(s->id, v));
+ 		return;
+ 	}
++	if (s->id == UI_SET_FM_WIDTH && s->type == ST_LIST) {
++		radio_req_bandwidth(v ? RADIO_BW_25K : RADIO_BW_12K5);
++		return;
++	}
++#if CONFIG_TALKAROUND
++	if (s->id == UI_SET_FM_TALKAROUND && s->type == ST_TOGGLE) {
++		radio_req_talkaround(v != 0);
++		return;
++	}
++#endif
+ 	if (ui_svc_setting_set(s->id, v)) {
+ 		ui_apply_setting(s->id, v);	// the ones the UI acts on itself
+ 		ui_svc_apply(s->id, v);		// and the ones other packages do
+@@ -12317,6 +12400,8 @@ static bool group_key(const input_event_t *ev)
+ 		ev->action == ACT_ENC_STEP ? (ev->value > 0 ? 1 : -1) : 0;
+ 	if (dir != 0 && ev->gesture != GESTURE_UP) {
+ 		int32_t v = set_value + dir * s->step;
++		if (s->type == ST_NUMBER && fm_tone_row(s->id))
++			v = v < lo ? hi : v > hi ? lo : v;	// round the list: Down from Off is the last tone
+ 		set_value = v < lo ? lo : v > hi ? hi : v;
+ 		ui_dirty();
+ 		return true;
+@@ -12325,6 +12410,14 @@ static bool group_key(const input_event_t *ev)
+ 	if (ev->action >= ACT_DIGIT_0 && ev->action <= ACT_DIGIT_9 &&
+ 			(ev->gesture == GESTURE_PRESS || ev->gesture == GESTURE_LONG)) {
+ 		int32_t d = ev->action - ACT_DIGIT_0;
++		if (s->type == ST_NUMBER && fm_tone_row(s->id)) {
++			if (!set_typed)
++				fm_len = 0;
++			set_value = fm_typed(s->id, (int)d);
++			set_typed = true;
++			ui_dirty();
++			return true;
++		}
+ 		int32_t v = set_typed ? set_value * 10 + d : d;
+ 		set_value = v > hi ? d : v;
+ 		set_typed = true;
+diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
+index c61b7192..1fc52ae3 100644
+--- a/core/ui/ui_screens.c
++++ b/core/ui/ui_screens.c
+@@ -5,6 +5,10 @@
+ // Copyright (c) 2026 EA1NK (the dPMR additions, which are AGPL-3.0-only: LICENSES/AGPL-3.0-only.txt)
+ // Home, quick settings and the boot splash, laid out from the display size (docs/ux/information-architecture.md 3, 5;
+ // docs/ux/wireframes). Regions top to bottom: status strip, place, talk target, activity, hint row.
++// UI code: compare-and-branch switches are smaller than jump tables, and speed does not matter here
++#if defined(__GNUC__) && !defined(__clang__)
++#pragma GCC optimize("no-jump-tables")
++#endif
+ #include <string.h>
+ #include "board.h"
+ #include "ui_screens.h"
+diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
+index cd0de864..a44e16cb 100644
+--- a/core/ui/ui_svc.h
++++ b/core/ui/ui_svc.h
+@@ -568,8 +568,12 @@ typedef enum {
+ 	UI_SET_NXDN_ANSWER,	// NXDN: answer a radio check or a confirmed status to us, 0 / 1 (CONFIG_NXDN_STATUS)
+ 	UI_SET_NXDN_MY_STATUS,	// NXDN: our status value, 0-255
+ 	UI_SET_NXDN_UNIT,	// NXDN: the unit a radio check and our status go to, 1-65519
+-	UI_SET_FM_TONE_RX,	// FM: the channel's or VFO's receive tone for now, a picker entry (tones_picker); the UI's own
+-	UI_SET_FM_TONE_TX,	// ... its transmit tone
++	UI_SET_FM_TONE_RX,	// FM: the channel's or VFO's receive CTCSS tone for now, 0 off or 1.. the standard tone; the UI's own
++	UI_SET_FM_TONE_TX,	// ... its transmit CTCSS tone
++	UI_SET_FM_DCS_RX,	// ... its receive DCS code, 0 off or 1.. N and I by code (the picker's DCS entries)
++	UI_SET_FM_DCS_TX,	// ... its transmit DCS code
++	UI_SET_FM_WIDTH,	// ... its bandwidth: 1 = 25 kHz (Quick > Width)
++	UI_SET_FM_TALKAROUND,	// ... talkaround on a split channel or VFO (Quick > Talkaround)
+ 	UI_SET_COUNT
+ } ui_setting_t;
+ 
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index bb3c2ea2..285161a1 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -1564,11 +1564,33 @@ static const flow_t flows[] = {
+ 	// Messages: a new NXDN message on an NXDN channel, to the unit Modes > NXDN checks
+ 	{ "X NXDN new message row", "dlmode:nxdn", "ok 2", "shows=New_NXDN_message", 2, false },
+ 	{ "X NXDN new message composes to the unit", "dlmode:nxdn ok 2 up", "ok", "screen=compose", 1, false },
+-	// Modes > FM: the channel's tones for now, below the squelch; up from Off is the first CTCSS tone
+-	{ "F FM RX tone row", MODES_FM " " FM_SQUELCH_STEP "down", "", "focus=RX_tone shows=Off", 0, false },
+-	{ "F FM RX tone set", "dlmode:fm " MODES_FM " " FM_SQUELCH_STEP "down", "ok up ok", "focus=RX_tone shows=67.0", 3, false },
++	// Modes > FM: the channel's tones for now, below the squelch: CTCSS RX and TX, then DCS RX and TX
++	{ "F FM CTCSS RX row", MODES_FM " " FM_SQUELCH_STEP "down", "", "focus=CTCSS_RX shows=Off", 0, false },
++	{ "F FM CTCSS RX set", "dlmode:fm " MODES_FM " " FM_SQUELCH_STEP "down", "ok up ok", "focus=CTCSS_RX shows=67.0", 3, false },
++	{ "F FM CTCSS TX typed", "dlmode:fm " MODES_FM " " FM_SQUELCH_STEP "down down", "ok 8 8 5 ok",
++	  "focus=CTCSS_TX shows=88.5", 5, false },
++	{ "F FM CTCSS typed whole Hz", "dlmode:fm " MODES_FM " " FM_SQUELCH_STEP "down down", "ok 1 0 0 ok",
++	  "focus=CTCSS_TX shows=100.0", 5, false },
+ 	{ "F FM tones on FM only", MODES_FM " " FM_SQUELCH_STEP "down", "dlmode:dmr ok", "toast=On_an_FM_channel_only", 2, false },
+-	{ "F FM TX tone row", MODES_FM " " FM_SQUELCH_STEP "down down", "", "focus=TX_tone shows=Off", 0, false },
++	{ "F FM DCS RX row", MODES_FM " " FM_SQUELCH_STEP "down down down", "", "focus=DCS_RX shows=Off", 0, false },
++	{ "F FM DCS RX typed", "dlmode:fm wait:500 " MODES_FM " " FM_SQUELCH_STEP "down down down", "ok 0 2 3 ok",
++	  "focus=DCS_RX shows=D023N", 5, false },
++	{ "F FM DCS RX up is the first code", "dlmode:fm wait:500 " MODES_FM " " FM_SQUELCH_STEP "down down down", "ok up ok",
++	  "focus=DCS_RX shows=D023N", 3, false },
++	{ "F FM DCS RX down from Off is the last", "dlmode:fm wait:500 " MODES_FM " " FM_SQUELCH_STEP "down down down", "ok down",
++	  "focus=DCS_RX shows=D754I", 2, false },
++	// A DCS code replaces the CTCSS tone in that direction: the CTCSS row reads Off again
++	{ "F FM DCS replaces CTCSS", "dlmode:fm wait:500 " MODES_FM " " FM_SQUELCH_STEP "down down",
++	  "ok 1 0 0 ok down down ok 2 3 ok up up", "focus=CTCSS_TX shows=Off", 13, false },
++	{ "F FM DCS TX row", MODES_FM " " FM_SQUELCH_STEP "down down down down", "", "focus=DCS_TX shows=Off", 0, false },
++	// Width and talkaround are the channel's for now too (Quick > Width, Quick > Talkaround)
++	{ "F FM width row", "dlmode:fm wait:500 " MODES_FM " " FM_SQUELCH_STEP "down down down down down", "", "focus=Width shows=kHz", 0, false },
++	{ "F FM width round trip", "dlmode:fm wait:500 " MODES_FM " " FM_SQUELCH_STEP "down down down down down", "ok ok", "focus=Width shows=kHz", 2, false },
++	{ "F FM width on FM only", MODES_FM " " FM_SQUELCH_STEP "down down down down down", "dlmode:dmr ok", "toast=On_an_FM_channel_only", 2, false },
++#if CONFIG_TALKAROUND
++	{ "F FM talkaround needs a split", "dlmode:fm wait:500 " MODES_FM " " FM_SQUELCH_STEP "down down down down down down", "ok",
++	  "focus=Talkaround toast=Only_with_a_split_TX_frequency", 1, false },
++#endif
+ 	// The other ways to write: on a DMR channel a contact (Contacts, then Message)
+ 	{ "M new DMR message row", "dlmode:dmr", "ok 2", "shows=New_DMR_message", 2, false },
+ 	{ "M new DMR message opens Contacts", "dlmode:dmr ok 2 up", "ok", "screen=contacts", 1, false },

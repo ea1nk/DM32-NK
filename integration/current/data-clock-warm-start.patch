@@ -1,0 +1,17 @@
+diff --git a/boards/dm32/radio_dm32.c b/boards/dm32/radio_dm32.c
+index a7c66692..532d6b57 100644
+--- a/boards/dm32/radio_dm32.c
++++ b/boards/dm32/radio_dm32.c
+@@ -538,6 +538,12 @@ static void rf_detect(void)
+ 
+ static void init(void)
+ {
++#if CONFIG_APRS_AFSK || CONFIG_CW
++	// A data receiver's 32 kHz audio clock outlives a warm start (the flasher starts the new image without a power
++	// cycle): put the usual one back, or data_profile refuses every data receiver until the radio is switched off
++	if ((DATA_FM_CLK & DATA_FM_NUM) == (384u << 16))
++		DATA_FM_CLK = (DATA_FM_CLK & ~DATA_FM_NUM) | (1536u << 16);
++#endif
+ 	hrc7000_attach(&modem, (volatile uint32_t *)HRC7000_REG_BASE, (volatile uint8_t *)HRC7000_BUF_BASE);
+ 	modem.tx_pre_on = TX_PRE_ON;
+ 	hrc_modem_analog_init(DM32_DAC_C_INIT);

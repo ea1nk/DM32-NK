@@ -1,0 +1,464 @@
+diff --git a/core/codeplug/codeplug_kv.h b/core/codeplug/codeplug_kv.h
+index af88fb04..21b67aee 100644
+--- a/core/codeplug/codeplug_kv.h
++++ b/core/codeplug/codeplug_kv.h
+@@ -43,6 +43,7 @@
+ #define CODEPLUG_KEY_SCAN_ZONES 0x000Au	// multi-zone scan mode and bitmap of physical zone slots
+ #define CODEPLUG_KEY_DSTAR_SUFFIX 0x000Bu	// up to four printable MYCALL suffix bytes
+ #define CODEPLUG_KEY_DSTAR_MSGS 0x000Cu	// D-STAR TX message memories: version 1, the active one, 5 x 20 bytes (ui_svc.h)
++#define CODEPLUG_KEY_DSTAR_OPTS 0x000Du	// u8: D-STAR options, DSTAR_OPT_* (radio_dstar.h)
+ #define CODEPLUG_KEY_ZONE_PRIORITY 0x1E00u	// little-endian channel number, keyed by physical zone slot
+ #define CODEPLUG_KEY_ZONE_TAG	0x1D00u		// reserved: per-zone mode records, 0x1D00 + zone (0x1D00-0x1DFF)
+ 
+diff --git a/core/dstar/radio_dstar.c b/core/dstar/radio_dstar.c
+index 741cf93a..e128f732 100644
+--- a/core/dstar/radio_dstar.c
++++ b/core/dstar/radio_dstar.c
+@@ -89,6 +89,18 @@ void radio_dstar_set_tx_flags(uint8_t flags)
+ {
+ 	__atomic_store_n(&tx_flags, (uint8_t)(flags & (DSTAR_FLAG_EMERGENCY | DSTAR_FLAG_BREAK_IN)), __ATOMIC_RELEASE);
+ }
++
++static uint8_t options;
++
++uint8_t radio_dstar_options(void)
++{
++	return __atomic_load_n(&options, __ATOMIC_ACQUIRE);
++}
++
++void radio_dstar_set_options(uint8_t opts)
++{
++	__atomic_store_n(&options, (uint8_t)(opts & (DSTAR_OPT_FM_DETECT | DSTAR_OPT_AUTO_REPLY)), __ATOMIC_RELEASE);
++}
+ #ifdef HAL_VOCODER_WINDOW
+ static void *stack_top;
+ #else
+@@ -509,6 +521,9 @@ static bool my_call(uint8_t dst[8])
+ void radio_dstar_init(const hal_audio_t *a)
+ {
+ 	audio = a;
++	uint8_t o = 0;
++	if (codeplug_kv_get(CODEPLUG_KEY_DSTAR_OPTS, &o, 1) == 1)
++		radio_dstar_set_options(o);
+ }
+ 
+ bool radio_dstar_fits(void)
+diff --git a/core/dstar/radio_dstar.h b/core/dstar/radio_dstar.h
+index 8c1ec5cc..0e6af905 100644
+--- a/core/dstar/radio_dstar.h
++++ b/core/dstar/radio_dstar.h
+@@ -61,6 +61,13 @@ bool radio_dstar_reply_call(const uint8_t call[8]);
+ // Our calls' emergency and break-in flags (STD 6.0 4.1.1 c bits 3 and 5), RAM only: any task
+ uint8_t radio_dstar_tx_flags(void);
+ void radio_dstar_set_tx_flags(uint8_t flags);
++
++// D-STAR options, kept in the codeplug (CODEPLUG_KEY_DSTAR_OPTS): read at start-up, and set (RAM and, by the caller's
++// storage job, the codeplug) from Modes > D-STAR
++#define DSTAR_OPT_FM_DETECT	0x01u	// an FM signal on a D-STAR channel is heard in FM until it ends
++#define DSTAR_OPT_AUTO_REPLY	0x02u	// an individual call to us is answered with our message
++uint8_t radio_dstar_options(void);
++void radio_dstar_set_options(uint8_t opts);
+ extern const radio_air_ops_t radio_dstar_air;
+ 
+ #endif
+diff --git a/core/radio/radio.h b/core/radio/radio.h
+index c8ce8d37..a8b8abda 100644
+--- a/core/radio/radio.h
++++ b/core/radio/radio.h
+@@ -635,6 +635,7 @@ typedef struct {
+ #endif
+ #if CONFIG_DSTAR
+ 	radio_dstar_view_t dstar;
++	bool dv_fm;		// a D-STAR channel heard in FM for now (Modes > D-STAR > FM detect)
+ #endif
+ #if CONFIG_M17
+ 	radio_m17_view_t m17;	// M17 (docs/spec/m17.md 6): the same
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index 30a72a69..73029fb6 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -13729,6 +13729,68 @@ static int16_t rssi_held(radio_sm_t *sm, int16_t rssi_dbm)
+ }
+ #endif
+ 
++#if CONFIG_DSTAR
++// FM detection on a D-STAR channel (Icom's DV auto detect; EA1NK, 2026-12-24): a carrier at the squelch level with no
++// D-STAR call for DV_FM_DETECT_MS is heard in FM, on the same channel and frequency, until DV_FM_HANG_MS after its
++// last carrier; then D-STAR again. PTT meanwhile transmits in FM, to the station heard. A new channel or frequency
++// ends it as it is. The wait is longer than a D-STAR call joined late takes to start (two syncs 420 ms apart,
++// dv_stream.c LATE_SYNC), so such a call is never taken for FM
++#define DV_FM_DETECT_MS	1200u
++#define DV_FM_HANG_MS	3000u
++
++static void dv_fm_end(radio_sm_t *sm)
++{
++	sm->dv_fm_hold = false;
++	sm->dv_fm_since = 0;
++	if (sm->view.dv_fm) {
++		sm->view.dv_fm = false;
++		changed(sm);
++	}
++}
++
++static void dv_fm_poll(radio_sm_t *sm, uint8_t noise, uint32_t now_ms)
++{
++	if (sm->dv_fm_hold) {
++		if (sm->view.ch.mode != RADIO_MODE_FM || sm->view.vfo != sm->dv_fm_vfo ||
++		    sm->view.channel_number != sm->dv_fm_number || sm->view.ch.rx_hz != sm->dv_fm_hz) {
++			dv_fm_end(sm);	// another channel, frequency or mode: theirs stays
++			return;
++		}
++		if (carrier_heard(sm, noise) || sm->view.state == RS_RX || sm->view.state == RS_TX || sm->ptt) {
++			sm->dv_fm_since = now_ms;
++			return;
++		}
++		if (now_ms - sm->dv_fm_since >= DV_FM_HANG_MS) {
++			dv_fm_end(sm);
++			sm->view.ch.mode = RADIO_MODE_DSTAR;
++			tune(sm, now_ms);
++			changed(sm);
++		}
++		return;
++	}
++	if (sm->view.ch.mode != RADIO_MODE_DSTAR || !(radio_dstar_options() & DSTAR_OPT_FM_DETECT) || sm->view.dstar.rx ||
++	    sm->view.state == RS_TX || sm->ptt || sm->view.scan || !carrier_heard(sm, noise)) {
++		sm->dv_fm_since = 0;
++		return;
++	}
++	if (sm->dv_fm_since == 0) {
++		sm->dv_fm_since = now_ms | 1u;	// never 0 while timing
++		return;
++	}
++	if (now_ms - sm->dv_fm_since < DV_FM_DETECT_MS)
++		return;
++	sm->dv_fm_hold = true;
++	sm->dv_fm_vfo = sm->view.vfo;
++	sm->dv_fm_number = sm->view.channel_number;
++	sm->dv_fm_hz = sm->view.ch.rx_hz;
++	sm->dv_fm_since = now_ms;
++	sm->view.dv_fm = true;
++	sm->view.ch.mode = RADIO_MODE_FM;
++	tune(sm, now_ms);
++	changed(sm);
++}
++#endif
++
+ void radio_sm_poll(radio_sm_t *sm, uint32_t now_ms)
+ {
+ #if CONFIG_MONITOR_SCAN
+@@ -13847,6 +13909,10 @@ void radio_sm_poll(radio_sm_t *sm, uint32_t now_ms)
+ 	}
+ #endif
+ 	sm->view.noise = st.noise;
++#if CONFIG_DSTAR
++	if (own_rx)
++		dv_fm_poll(sm, st.noise, now_ms);
++#endif
+ #if CONFIG_TONE_SCAN
+ 	if (tone_scan_active(sm)) {
+ 		activity(sm, now_ms);
+diff --git a/core/radio/radio_sm.h b/core/radio/radio_sm.h
+index 4fbe903d..c9eb5edc 100644
+--- a/core/radio/radio_sm.h
++++ b/core/radio/radio_sm.h
+@@ -778,6 +778,14 @@ typedef struct {
+ 	uint32_t satellite_arm_end_ms;
+ #endif
+ #endif
++#if CONFIG_DSTAR
++	// FM detection on a D-STAR channel: since when a carrier with no D-STAR call (or, in FM, the last carrier), and
++	// the channel and frequency it holds FM on
++	uint32_t dv_fm_since;
++	uint32_t dv_fm_hz;
++	uint16_t dv_fm_number;
++	bool dv_fm_hold, dv_fm_vfo;
++#endif
+ } radio_sm_t;
+ 
+ // Start-up: the codeplug and the settings (core/settings): the saved zone, channel or VFO, else zone 0 and its
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index 4ba804fb..1d9a2273 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -5908,6 +5908,11 @@ msgctxt "DSTAR_SET_BK"
+ msgid "Break-in (BK)"
+ msgstr "Interrupción (BK)"
+ 
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_FM_DETECT"
++msgid "FM detect"
++msgstr "Detectar FM"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_DPRS_PTT"
+ msgid "D-PRS on PTT"
+@@ -7538,6 +7543,11 @@ msgctxt "CALL_BODY_TO_GROUP"
+ msgid " Group"
+ msgstr " Grupo"
+ 
++#: core/ui/ui_screens.c
++msgctxt "DSTAR_FM_DETECTED"
++msgid "FM on a D-STAR channel"
++msgstr "FM en canal D-STAR"
++
+ #: core/ui/ui_screens.c
+ msgctxt "DUAL_BODY_HEARD"
+ msgid "Heard "
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index 9fe6a7b4..2c951e9f 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -5908,6 +5908,11 @@ msgctxt "DSTAR_SET_BK"
+ msgid "Break-in (BK)"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_FM_DETECT"
++msgid "FM detect"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_DPRS_PTT"
+ msgid "D-PRS on PTT"
+@@ -7538,6 +7543,11 @@ msgctxt "CALL_BODY_TO_GROUP"
+ msgid " Group"
+ msgstr " Groupe"
+ 
++#: core/ui/ui_screens.c
++msgctxt "DSTAR_FM_DETECTED"
++msgid "FM on a D-STAR channel"
++msgstr ""
++
+ #: core/ui/ui_screens.c
+ msgctxt "DUAL_BODY_HEARD"
+ msgid "Heard "
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index f88d927c..34d87354 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -5908,6 +5908,11 @@ msgctxt "DSTAR_SET_BK"
+ msgid "Break-in (BK)"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_FM_DETECT"
++msgid "FM detect"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_DPRS_PTT"
+ msgid "D-PRS on PTT"
+@@ -7538,6 +7543,11 @@ msgctxt "CALL_BODY_TO_GROUP"
+ msgid " Group"
+ msgstr " Gruppo"
+ 
++#: core/ui/ui_screens.c
++msgctxt "DSTAR_FM_DETECTED"
++msgid "FM on a D-STAR channel"
++msgstr ""
++
+ #: core/ui/ui_screens.c
+ msgctxt "DUAL_BODY_HEARD"
+ msgid "Heard "
+diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
+index e5bf29a9..d0795ee3 100644
+--- a/core/ui/lang/zh.po
++++ b/core/ui/lang/zh.po
+@@ -5910,6 +5910,11 @@ msgctxt "DSTAR_SET_BK"
+ msgid "Break-in (BK)"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "DSTAR_SET_FM_DETECT"
++msgid "FM detect"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_DPRS_PTT"
+ msgid "D-PRS on PTT"
+@@ -7540,6 +7545,11 @@ msgctxt "CALL_BODY_TO_GROUP"
+ msgid " Group"
+ msgstr " 组呼"
+ 
++#: core/ui/ui_screens.c
++msgctxt "DSTAR_FM_DETECTED"
++msgid "FM on a D-STAR channel"
++msgstr ""
++
+ #: core/ui/ui_screens.c
+ msgctxt "DUAL_BODY_HEARD"
+ msgid "Heard "
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index dfadce21..ca331944 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -11166,6 +11166,7 @@ static const set_item_t s_mode_dstar[] = {
+ 	// Our calls' emergency and break-in flags (STD 6.0 4.1.1): RAM only, a restart turns them off
+ 	TOGGLE(TRN(DSTAR_SET_EMR, "Emergency (EMR)"), "D-STAR emergency flag transmit", UI_SET_DSTAR_EMR),
+ 	TOGGLE(TRN(DSTAR_SET_BK, "Break-in (BK)"), "D-STAR break-in flag interrupt", UI_SET_DSTAR_BK),
++	TOGGLE(TRN(DSTAR_SET_FM_DETECT, "FM detect"), "D-STAR hear analog FM auto detect", UI_SET_DSTAR_FM_DETECT),
+ #if CONFIG_APRS && CONFIG_POSITION
+ 	TOGGLE(TRN(SET_LABEL_DPRS_PTT, "D-PRS on PTT"), "D-STAR APRS position", UI_SET_DSTAR_DPRS),
+ #endif
+diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
+index e55a16d2..3763d015 100644
+--- a/core/ui/ui_screens.c
++++ b/core/ui/ui_screens.c
+@@ -4986,6 +4986,10 @@ static void classic_air_fields(const radio_view_t *v, bool rx, bool tx, char *ta
+ #endif
+     default: break;
+     }
++#if CONFIG_DSTAR
++    if (v->dv_fm)	// FM detection: the D-STAR channel's FM signal, heard until it ends
++        sb_str(&d, TR(DSTAR_FM_DETECTED, "FM on a D-STAR channel"));
++#endif
+ }
+ 
+ static int factory_home_meter(const radio_view_t *v, const font_t *sm, int y, bool receiving)
+diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
+index c279c59a..8dfa2ede 100644
+--- a/core/ui/ui_svc.h
++++ b/core/ui/ui_svc.h
+@@ -545,6 +545,8 @@ typedef enum {
+ 	UI_SET_DPMR_DST,	// the address PTT calls, as typed, 0 none
+ 	UI_SET_DSTAR_EMR,	// D-STAR: our calls with the emergency flag, 0 / 1, RAM only (radio_dstar_tx_flags)
+ 	UI_SET_DSTAR_BK,	// D-STAR: our calls with the break-in flag, 0 / 1, RAM only
++	UI_SET_DSTAR_FM_DETECT,	// D-STAR: an FM signal on a D-STAR channel heard in FM, 0 / 1 (DSTAR_OPT_FM_DETECT)
++	UI_SET_DSTAR_AUTO_REPLY,	// D-STAR: an individual call answered with our message, 0 / 1 (DSTAR_OPT_AUTO_REPLY)
+ 	UI_SET_COUNT
+ } ui_setting_t;
+ 
+diff --git a/core/ui/ui_svc_storage.c b/core/ui/ui_svc_storage.c
+index 004cf22d..d37c1050 100644
+--- a/core/ui/ui_svc_storage.c
++++ b/core/ui/ui_svc_storage.c
+@@ -167,6 +167,9 @@ static bool data_id_post(uint16_t key, uint32_t id);	// a job too: the key's wri
+ static dpmr_wide_t *dpmr_wide_get(void);
+ static bool dpmr_wide_post(void);
+ #endif
++#if CONFIG_DSTAR
++static bool dstar_options_post(uint8_t opts);	// D-STAR's options (below, with its message memories)
++#endif
+ 
+ #if CONFIG_NXDN
+ // Apart from setting_get: its frame holds a settings_t, and the first read of the record goes down to the flash
+@@ -187,6 +190,10 @@ static __attribute__((noinline)) int32_t setting_get(uint8_t id);
+ int32_t ui_svc_setting_get(uint8_t id)
+ {
+ #if CONFIG_DSTAR
++	if (id == UI_SET_DSTAR_FM_DETECT)
++		return (radio_dstar_options() & DSTAR_OPT_FM_DETECT) != 0;
++	if (id == UI_SET_DSTAR_AUTO_REPLY)
++		return (radio_dstar_options() & DSTAR_OPT_AUTO_REPLY) != 0;
+ 	if (id == UI_SET_DSTAR_EMR)
+ 		return (radio_dstar_tx_flags() & DSTAR_FLAG_EMERGENCY) != 0;
+ 	if (id == UI_SET_DSTAR_BK)
+@@ -589,6 +596,12 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
+ #endif
+ 	switch (id) {
+ #if CONFIG_DSTAR
++	case UI_SET_DSTAR_FM_DETECT:
++	case UI_SET_DSTAR_AUTO_REPLY: {
++		uint8_t bit = id == UI_SET_DSTAR_FM_DETECT ? DSTAR_OPT_FM_DETECT : DSTAR_OPT_AUTO_REPLY;
++		uint8_t o = radio_dstar_options();
++		return dstar_options_post(value ? (uint8_t)(o | bit) : (uint8_t)(o & ~bit));
++	}
+ 	case UI_SET_DSTAR_EMR:
+ 	case UI_SET_DSTAR_BK: {
+ 		uint8_t bit = id == UI_SET_DSTAR_EMR ? DSTAR_FLAG_EMERGENCY : DSTAR_FLAG_BREAK_IN;
+@@ -1397,6 +1410,25 @@ static void dstar_message_job(void *ctx)
+ 		save_failed(TRN(STORE_ERR_CODEPLUG_WRITE, "Couldn't write the codeplug: not saved"));
+ }
+ 
++// D-STAR options (Modes > D-STAR: FM detect, Auto reply): in force at once, kept in the codeplug by a job
++static uint8_t pending_dstar_opts;
++
++static void dstar_opts_job(void *ctx)
++{
++	(void)ctx;
++	if (!codeplug_kv_set(CODEPLUG_KEY_DSTAR_OPTS, &pending_dstar_opts, 1))
++		save_failed(TRN(STORE_ERR_CODEPLUG_WRITE, "Couldn't write the codeplug: not saved"));
++}
++
++static bool dstar_options_post(uint8_t opts)
++{
++	if (job_busy())
++		return false;
++	radio_dstar_set_options(opts);
++	pending_dstar_opts = opts;
++	return storage_job_post(dstar_opts_job, NULL);
++}
++
+ #define DSTAR_MSGS_LEN	(2u + DSTAR_MSG_MEMS * DSTAR_MESSAGE_CHARS)
+ static ui_dstar_msgs_t pending_dstar_msgs;
+ 
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index 9ad6ac03..3d5f6ae5 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -896,7 +896,8 @@ static bool kv_set(uint16_t key, const uint8_t *v, uint16_t len)
+ 	} else if (key == CODEPLUG_KEY_ARS_SERVER && len == 4) {
+ 		kv_ars_present = true;
+ 		kv_ars = v[0] | (uint32_t)v[1] << 8 | (uint32_t)v[2] << 16 | (uint32_t)v[3] << 24;
+-	} else if (key >= 0x100u || key == CODEPLUG_KEY_DSTAR_SUFFIX || key == CODEPLUG_KEY_DSTAR_MSGS) {
++	} else if (key >= 0x100u || key == CODEPLUG_KEY_DSTAR_SUFFIX || key == CODEPLUG_KEY_DSTAR_MSGS ||
++		   key == CODEPLUG_KEY_DSTAR_OPTS) {
+ 		kv_t3_set(key, v, (uint8_t)len);	// record keys, including the conventional digital channel tags
+ 		if (key >= CODEPLUG_KEY_CH_TAG && key < 0x0800u)
+ 			kv_serial++;	// as codeplug_kv_write: a tag written is a change
+@@ -15174,7 +15175,43 @@ static void test_dstar_memory(void)
+ 		CHECK(sm.view.dstar.reply_to[0] == 0);
+ 		req(RREQ_ZONE_POS, 2);
+ 		run(200);
++
++		// FM detection (Modes > D-STAR): a carrier with no D-STAR call is heard in FM, on the same channel, until
++		// its hang after the carrier; off, nothing changes
++		uint16_t number = sm.view.channel_number;
++		CHECK(ui_svc_setting_set(UI_SET_DSTAR_FM_DETECT, 1));
++		storage_job_poll();
++		CHECK(ui_svc_setting_get(UI_SET_DSTAR_FM_DETECT) == 1 && sm.view.ch.mode == RADIO_MODE_DSTAR);
++		rx_signal(30, true);
++		run(900);
++		CHECK(sm.view.ch.mode == RADIO_MODE_DSTAR && !sm.view.dv_fm);	// not yet: a late D-STAR call starts by then
++		run(500);
++		CHECK(sm.view.ch.mode == RADIO_MODE_FM && sm.view.dv_fm && sm.view.channel_number == number);
++		rx_signal(120, false);
++		run(1500);
++		CHECK(sm.view.ch.mode == RADIO_MODE_FM && sm.view.dv_fm);	// its hang
++		run(2000);
++		CHECK(sm.view.ch.mode == RADIO_MODE_DSTAR && !sm.view.dv_fm && sm.view.channel_number == number);
++		// A D-STAR call with its carrier is no FM (the far station anew: the retunes to FM and back reset the air)
++		dstar_engine_close(&far);
++		CHECK(dstar_engine_open(&far, &fake_air1, &hooks, NULL));
++		rx_signal(30, true);
++		CHECK(dstar_engine_prime(&far, &reply) && air_session_tx_go(&far.session));
++		run(1500);
++		CHECK(sm.view.dstar.rx && sm.view.ch.mode == RADIO_MODE_DSTAR && !sm.view.dv_fm);
++		dstar_engine_stop(&far);
++		rx_signal(120, false);
++		run(500);
++		CHECK(sm.view.ch.mode == RADIO_MODE_DSTAR && !sm.view.dv_fm);
++		CHECK(ui_svc_setting_set(UI_SET_DSTAR_FM_DETECT, 0));
++		storage_job_poll();
++		rx_signal(30, true);
++		run(1500);
++		CHECK(sm.view.ch.mode == RADIO_MODE_DSTAR && !sm.view.dv_fm);
++		rx_signal(120, false);
++		run(200);
+ 		// The far station's call again, so the checks below find it as they expect (ended, DONE)
++		air_session_tx_clear(&far.session);
+ 		CHECK(dstar_engine_prime(&far, &reply) && air_session_tx_go(&far.session));
+ 		run(600);
+ 		dstar_engine_stop(&far);
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index 5016067f..0bd91911 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -1224,6 +1224,7 @@ static const flow_t flows[] = {
+ #endif
+ 	// Our calls' emergency flag, after TX message in Modes > D-STAR: on, and EMR on Home's detail line
+ 	{ "S D-STAR emergency transmit", DSTAR_TX_MESSAGE " down", "ok", "focus=Emergency_(EMR)", 1, false },
++	{ "S D-STAR FM detect", DSTAR_TX_MESSAGE " down down down", "ok", "focus=FM_detect", 1, false },
+ 	{ "S D-STAR tone low cut", DSTAR_TONE " ok", "ok", "focus=TX_tone shows=Low_cut", 1, false },
+ 	{ "S D-STAR tone bright", DSTAR_TONE " ok ok", "ok", "focus=TX_tone shows=Bright", 1, false },
+ 	{ "S D-STAR tone returns to Treble", DSTAR_TONE " ok ok ok", "ok", "focus=TX_tone shows=Treble", 1, false },

@@ -1,0 +1,497 @@
+SPDX-License-Identifier: AGPL-3.0-only
+Copyright (c) 2026 EA1NK
+
+The changes this patch makes are AGPL-3.0-only (LICENSES/AGPL-3.0-only.txt). The files it changes keep their own
+notices and, for the rest of their content, their own licenses.
+
+diff --git a/core/nxdn/dpmr_codeplug.c b/core/nxdn/dpmr_codeplug.c
+new file mode 100644
+index 00000000..e8334f52
+--- /dev/null
++++ b/core/nxdn/dpmr_codeplug.c
+@@ -0,0 +1,117 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++// Copyright (c) 2026 EA1NK
++#include "dpmr_codeplug.h"
++#include <string.h>
++
++static uint32_t rd24(const uint8_t *p) { return (uint32_t)(p[0] | p[1] << 8 | (uint32_t)p[2] << 16); }
++
++static void wr24(uint8_t *p, uint32_t v)
++{
++	p[0] = (uint8_t)v;
++	p[1] = (uint8_t)(v >> 8);
++	p[2] = (uint8_t)(v >> 16);
++}
++
++static bool valid(const dpmr_conv_t *c)
++{
++	if ((c->code != DPMR_CODE_AUTO && c->code >= DPMR_CODES) || c->own == 0 || c->own > 0xFFFFFFu ||
++	    c->dst > 0xFFFFFFu || c->ngroups > DPMR_GROUPS_MAX)
++		return false;
++	// ISF: both are Common IDs (the sixteen low bits all ones)
++	return c->csf || ((c->own & 0xFFFFu) == 0xFFFFu && (c->dst == 0 || (c->dst & 0xFFFFu) == 0xFFFFu));
++}
++
++uint16_t dpmr_conv_encode(const dpmr_conv_t *c, uint8_t out[DPMR_CONV_MAX])
++{
++	if (!valid(c))
++		return 0;
++	out[0] = DPMR_CONV_VERSION;
++	out[1] = c->csf ? DPMR_CONV_CSF : 0u;
++	out[2] = c->code;
++	wr24(&out[3], c->own);
++	wr24(&out[6], c->dst);
++	out[9] = c->ngroups;
++	for (unsigned i = 0; i < c->ngroups; i++)
++		wr24(&out[DPMR_CONV_HEAD + 3u * i], c->groups[i]);
++	return (uint16_t)(DPMR_CONV_HEAD + 3u * c->ngroups);
++}
++
++bool dpmr_conv_decode(const uint8_t *in, int len, dpmr_conv_t *c)
++{
++	memset(c, 0, sizeof *c);
++	if (len < (int)DPMR_CONV_HEAD || in[0] != DPMR_CONV_VERSION || (in[1] & ~DPMR_CONV_CSF) != 0 ||
++	    in[9] > DPMR_GROUPS_MAX || len != (int)(DPMR_CONV_HEAD + 3u * in[9]))
++		return false;
++	c->csf = (in[1] & DPMR_CONV_CSF) != 0;
++	c->code = in[2];
++	c->own = rd24(&in[3]);
++	c->dst = rd24(&in[6]);
++	c->ngroups = in[9];
++	for (unsigned i = 0; i < c->ngroups; i++)
++		c->groups[i] = rd24(&in[DPMR_CONV_HEAD + 3u * i]);
++	return valid(c);
++}
++
++void dpmr_admit_set(dpmr_admit_t *a, int loaded, const dpmr_conv_t *c, uint32_t rx_hz)
++{
++	memset(a, 0, sizeof *a);
++	a->open = loaded == 0;
++	a->closed = loaded < 0;
++	if (loaded <= 0)
++		return;
++	a->csf = c->csf;
++	// Automatic: the code of the dPMR446 channel; off those channels no code is asked for
++	a->code = c->code != DPMR_CODE_AUTO ? c->code : dpmr_446_code(rx_hz, c->csf);
++	a->own = c->own;
++	a->ngroups = c->ngroups;
++	memcpy(a->groups, c->groups, sizeof a->groups);
++}
++
++// The seven characters of a CSF address as numbers, 10 for '*'. False past the dialable ones
++static bool dialed(uint32_t air, uint8_t d[7])
++{
++	if (air == 0 || air >= 14641000u)
++		return false;
++	for (int i = 6; i >= 0; i--) {
++		uint32_t base = i >= 3 ? 11 : 10;
++
++		d[i] = (uint8_t)(air % base);
++		air /= base;
++	}
++	return true;
++}
++
++bool dpmr_admitted(const dpmr_admit_t *a, uint8_t code, uint32_t dst)
++{
++	if (a->open)
++		return true;
++	if (a->closed || dst == 0 || (a->code != DPMR_CC_NONE && code != a->code))
++		return false;
++	if (dst == a->own)
++		return true;
++	if (!a->csf)		// Common ID 255 as our own answers 255 alone, which the line above did
++		return dst == 0xFFFFFFu && a->own != 0xFFFFFFu;
++
++	uint8_t own[7], to[7];
++
++	for (unsigned i = 0; i < a->ngroups; i++)
++		if (dst == a->groups[i])
++			return true;
++	if (dst == DPMR_ID_ALL)
++		return true;
++	if (!dialed(a->own, own))
++		return false;
++	if (dst >= 0xF8339Cu && dst < DPMR_ID_ALL)	// all of one prefix
++		return dst - 0xF8339Cu == own[0];
++	if (!dialed(dst, to))
++		return false;
++	bool wild = false;
++
++	for (unsigned i = 0; i < 7; i++) {
++		if (to[i] == 10)
++			wild = true;
++		else if (to[i] != own[i])
++			return false;
++	}
++	return wild;
++}
+diff --git a/core/nxdn/dpmr_codeplug.h b/core/nxdn/dpmr_codeplug.h
+new file mode 100644
+index 00000000..6c1b1eec
+--- /dev/null
++++ b/core/nxdn/dpmr_codeplug.h
+@@ -0,0 +1,44 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++// Copyright (c) 2026 EA1NK
++// A dPMR channel's parameter block (the channel tag's, codeplug_tag.h) and which calls the channel plays.
++// Block, version 1: version, flags, channel code (0 to 63, 0xFF automatic), own address (3 octets, low first),
++// destination (3), the number of talkgroups, then 3 octets each. No block: a channel saved before there was one.
++#pragma once
++#include <stdbool.h>
++#include <stdint.h>
++#include "nxdn/dpmr_air.h"
++
++#define DPMR_CONV_VERSION	1u
++#define DPMR_CONV_CSF		0x01u	// flags: CSF addressing and group B codes, else ISF and group A
++#define DPMR_GROUPS_MAX		16u
++#define DPMR_CONV_HEAD		10u
++#define DPMR_CONV_MAX		(DPMR_CONV_HEAD + 3u * DPMR_GROUPS_MAX)
++#define DPMR_CODE_AUTO		0xFFu
++
++typedef struct {
++	bool csf;
++	uint8_t code;			// DPMR_CODE_AUTO, or 0 to 63
++	uint32_t own, dst;		// air addresses; dst 0: none
++	uint8_t ngroups;
++	uint32_t groups[DPMR_GROUPS_MAX];	// CSF: talkgroups without wildcards to hear
++} dpmr_conv_t;
++
++// What the receiver plays: everything (open), nothing (a block that can't be read), or what matches
++typedef struct {
++	bool open, closed;
++	bool csf;
++	uint8_t code;			// the channel code to match, DPMR_CC_NONE: any
++	uint32_t own;
++	uint8_t ngroups;
++	uint32_t groups[DPMR_GROUPS_MAX];
++} dpmr_admit_t;
++
++// The block's length, 0 when c can't be stored
++uint16_t dpmr_conv_encode(const dpmr_conv_t *c, uint8_t out[DPMR_CONV_MAX]);
++// False for another version, a length that doesn't match, or values out of range
++bool dpmr_conv_decode(const uint8_t *in, int len, dpmr_conv_t *c);
++// The admission of a channel received on rx_hz. loaded: 1 the block in c, 0 none stored, -1 one that can't be read
++void dpmr_admit_set(dpmr_admit_t *a, int loaded, const dpmr_conv_t *c, uint32_t rx_hz);
++// Whether a call with this channel code (DPMR_CC_NONE not read yet) to this air address (0 not yet) is played:
++// TS 102 490 8.1.1 (Common IDs) and annex A (CSF)
++bool dpmr_admitted(const dpmr_admit_t *a, uint8_t code, uint32_t dst);
+diff --git a/core/nxdn/nxdn_engine.c b/core/nxdn/nxdn_engine.c
+index d691be19..94882910 100644
+--- a/core/nxdn/nxdn_engine.c
++++ b/core/nxdn/nxdn_engine.c
+@@ -137,6 +137,7 @@ static void on_end(void *ctx)
+ 	e->view.rx_played = false;
+ 	e->view.rx_crypto_pending = false;
+ 	view_end(e);
++	e->dpmr_in = false;
+ 	if (e->played && e->hooks.rx_end)
+ 		e->hooks.rx_end(e->ctx);
+ 	e->played = false;
+@@ -284,25 +285,37 @@ static void dpmr_frame(const air_frame_t *f, void *ctx)
+ 		return;
+ 	}
+ 	e->dpmr_next_fn = (uint8_t)((c.fn + 1u) & 3u);
+-	if (!e->played) {
++	if (!e->dpmr_in) {
+ 		view_begin(e);
+-		e->view.rx_active = e->view.rx_played = true;
++		e->view.rx_active = true;
++		e->view.rx_played = false;
+ 		e->view.dpmr = (dpmr_call_t){ .cc = DPMR_CC_NONE };
+ 		e->dpmr_seen[0] = e->dpmr_seen[1] = 0;
+ 		e->view.rx_calls++;
+ 		view_end(e);
+-		e->played = true;
+-		if (e->hooks.rx_start)
+-			e->hooks.rx_start(&e->view.rx, e->ctx);
++		e->dpmr_in = true;
++		e->played = false;
+ 	}
+ 	dpmr_fields(e, f, &c);
+-	if (e->hooks.rx_voice) {
++	// The channel code and the called address are in by the second frame: nothing is played before, on a filtered
++	// channel. Judged on every frame, as digital monitor may change inside the call
++	bool play = dpmr_admitted(&e->cfg.dpmr, e->view.dpmr.cc, e->view.dpmr.dst);
++	view_begin(e);
++	e->view.rx_played = play;
++	view_end(e);
++	if (play != e->played) {
++		e->played = play;
++		if (play && e->hooks.rx_start)
++			e->hooks.rx_start(&e->view.rx, e->ctx);
++		if (!play && e->hooks.rx_end)
++			e->hooks.rx_end(e->ctx);
++	}
++	if (play && e->hooks.rx_voice) {
+ 		for (unsigned i = 0; i < 4; i++)
+ 			e->hooks.rx_voice(f->hard + 12 + i * NXDN_EHR_BYTES, e->ctx);
+ 	}
+ }
+ 
+-// FS2 recurs every two 80 ms traffic frames. Cut each pair at the existing 192-symbol buffer boundary.
+ const air_mode_t dpmr_rx_mode = {
+ 	.name = "dPMR", .frame_syms = 384, .head_syms = 48, .lost_frames = 1,
+ 	.profile = { .sym_rate = 2400, .levels = 4, .shape = AIR_SHAPE_RRC, .shape_param = 20,
+diff --git a/core/nxdn/nxdn_engine.h b/core/nxdn/nxdn_engine.h
+index 0261d644..ea03e0fe 100644
+--- a/core/nxdn/nxdn_engine.h
++++ b/core/nxdn/nxdn_engine.h
+@@ -9,6 +9,7 @@
+ #ifndef RFOUNDRY_NXDN_ENGINE_H
+ #define RFOUNDRY_NXDN_ENGINE_H
+ 
++#include "nxdn/dpmr_codeplug.h"
+ #include "nxdn.h"
+ #include "../air/air_session.h"
+ 
+@@ -39,6 +40,7 @@ typedef struct {
+ typedef struct {
+ 	bool type_d;			// monitor outbound RTCH2 on the selected frequency
+ 	bool dpmr_rx;		// standard dPMR conventional voice on a dedicated receive-only memory
++	dpmr_admit_t dpmr;	// which of its calls are played
+ 	bool rate9600;		// 9600 bit/s, 12.5 kHz (EHR voice); else 4800 bit/s, 6.25 kHz
+ 	uint8_t rx_ran;		// NXDN_RAN_ANY: every system's calls
+ 	uint8_t tx_ran;
+@@ -105,6 +107,7 @@ typedef struct {
+ 	uint16_t dpmr_high;	// the address half of the last FS2 frame
+ 	uint32_t dpmr_seen[2];	// called and calling address read once and other than the one shown
+ 	bool played;			// the call in hand passes the squelch
++	bool dpmr_in;			// a dPMR call is being received, played or not
+ 	volatile bool recheck;		// nxdn_engine_set changed what passes it
+ 	volatile uint8_t seq;		// odd while the provider's task writes view
+ 	nxdn_engine_view_t view;
+diff --git a/core/radio/radio_nxdn.c b/core/radio/radio_nxdn.c
+index 5bf2ac1d..3153a138 100644
+--- a/core/radio/radio_nxdn.c
++++ b/core/radio/radio_nxdn.c
+@@ -326,13 +326,29 @@ static void params_quick(nxdn_engine_cfg_t *c, bool follow_group)
+ 	}
+ }
+ 
++// A dPMR channel's parameter block: 1 read into c, 0 none stored, -1 one that can't be read
++static int dpmr_load(uint16_t number, const channel_t *ch, dpmr_conv_t *c)
++{
++	uint8_t b[DPMR_CONV_MAX + CODEPLUG_TAG_HEAD_MAX];
++	int len = number != 0 ? codeplug_tag_params(number, ch, b, DPMR_CONV_MAX) : 0;
++
++	if (len <= 0)
++		return 0;
++	return dpmr_conv_decode(b, len, c) ? 1 : -1;
++}
++
+ static void params_channel(const channel_t *ch, uint16_t number, nxdn_engine_cfg_t *c)
+ {
+ 	nxdn_conv_cfg_t cc;
+ 
+ 	memset(c, 0, sizeof(*c));
+ 	if (ch->kind == CODEPLUG_KIND_DPMR) {
++		dpmr_conv_t dc;
++		int loaded = dpmr_load(number, ch, &dc);
++
+ 		c->dpmr_rx = true;
++		// Channels without a block, the VFO and digital monitor hear every call
++		dpmr_admit_set(&c->dpmr, monitor ? 0 : loaded, &dc, ch->rx_hz);
+ 		return;
+ 	}
+ 	c->silence = dmr_ambe_silence;
+diff --git a/docs/spec/channel-modes.md b/docs/spec/channel-modes.md
+index f07c3690..a6f27fbd 100644
+--- a/docs/spec/channel-modes.md
++++ b/docs/spec/channel-modes.md
+@@ -156,13 +156,30 @@ Ids are only appended and never reused. A kind and a system type that belong tog
+ | 3 | P25 trunked | P25T | `CONFIG_P25_TRUNK` and a board whose air interface receives P25; receive, and transmit where the system allows it ([p25-trunking.md](p25-trunking.md) 5, 7) | [p25-codeplug.md](p25-codeplug.md) |
+ | 4 | NXDN conventional | NXDN | `CONFIG_NXDN` and a board whose air interface carries NXDN (`radio_nxdn_fits`) | [nxdn-codeplug.md](nxdn-codeplug.md) |
+ | 5 | AM, receive only, on any frequency the receiver tunes | AM | `CONFIG_AM_RX`; a board whose receiver does not do AM parks the channel | [airband-and-broadcast.md](airband-and-broadcast.md) 3.1 |
+-| 10 | dPMR conventional voice reception | dPMR | `CONFIG_NXDN` and a 2400-symbol/s receiver | ETSI TS 102 658 standard voice with or without slow data, no parameters, receive only. The channel editor offers it where the receiver takes dPMR (`radio_dpmr_fits`) and saves it as AM's: the DMR stand-in record, receive only, and the tag. |
++| 10 | dPMR conventional voice reception | dPMR | `CONFIG_NXDN` and a 2400-symbol/s receiver | ETSI TS 102 658 standard voice with or without slow data, receive only. Optional block ([dPMR parameter block](#dpmr-parameter-block)): with it the channel plays only its calls, without it every call. The channel editor offers it where the receiver takes dPMR (`radio_dpmr_fits`) and saves it as AM's: the DMR stand-in record, receive only, and the tag. |
+ | 6 | YSF conventional | YSF | `CONFIG_YSF` and a board whose air interface carries YSF (`radio_ysf_fits`) | [ysf-codeplug.md](ysf-codeplug.md) |
+ | 7 | M17 stream mode voice | M17 | `CONFIG_M17` and a board whose air interface carries M17 (`radio_m17_fits`) | [m17.md](m17.md) 5 |
+ | 8 | NXDN conventional voice scrambler | NXDN-S | `CONFIG_NXDN_SCRAMBLER` and a board whose air interface carries NXDN | [nxdn-codeplug.md](nxdn-codeplug.md) |
+ | 9 | D-STAR DV | D-STAR | `CONFIG_DSTAR` and a board whose air interface and audio support DV | Optional 24-byte block with URCALL, RPT1 and RPT2, eight space-padded ASCII bytes each. The radio name is the source. An empty block gives CQCQCQ and direct routing. Blank repeater fields select direct routing. |
+ | 11 | Automatic digital reception | AUTO | `CONFIG_MONITOR_SCAN` and a receiver with an RX-only interlock | No parameter block. The frequency comes from the base record, which is always receive-only. |
+ 
++### dPMR parameter block
++
++| Octet | Content |
++|---|---|
++| 0 | version, 1 |
++| 1 | flags: bit 0 CSF addressing (else ISF); the others 0 |
++| 2 | channel code 0 to 63; 0xFF automatic (the dPMR446 tables of ETSI TS 102 490; none asked off those channels) |
++| 3-5 | own address, 24 bits on the air, low octet first |
++| 6-8 | destination address, 0 none |
++| 9 | number of talkgroups, at most 16 |
++| 10- | the talkgroups, 3 octets each (CSF, without wildcards) |
++
++A call is played when its channel code matches and it is for the channel: ISF, our Common ID or 255 (ID 255 answers
++255 alone); CSF, our address, a wildcard group that covers it, a listed group or an all call. Nothing is played until
++the frame with the called address, so the first 80 ms of a call are lost. A block of another version or with values out
++of range plays nothing. Digital monitor hears every call.
++
+ | System type | Name | Short | Built when | Spec |
+ |---|---|---|---|---|
+ | 1 | DMR Tier III system | T3 | `CONFIG_DMR_TRUNK` | [dmr-trunking-codeplug.md](dmr-trunking-codeplug.md) |
+diff --git a/tests/host/Makefile b/tests/host/Makefile
+index 3408fcea..ac6b09a8 100644
+--- a/tests/host/Makefile
++++ b/tests/host/Makefile
+@@ -129,11 +129,11 @@ p25EngineTestDes: p25EngineTest.c $(CORE)/p25/p25_engine.c $(CORE)/p25/p25_engin
+ 	$(CC) $(CFLAGS) -I$(ROOT)/hal -Wshadow -DCONFIG_P25=1 -DCONFIG_AIR_AES=1 -DCONFIG_P25_DES=1 -o $@ $(filter %.c,$^)
+ 
+ # NXDN frames, their FEC and calls through the framer (core/nxdn); the engine on two made-up providers
+-NXDN    := $(CORE)/nxdn/nxdn_frame.c $(CORE)/nxdn/nxdn_rx.c $(CORE)/nxdn/nxdn_call.c $(CORE)/nxdn/dpmr_air.c $(CORE)/nxdn/nxdn_aes.c $(CORE)/crypto/aes256.c \
++NXDN    := $(CORE)/nxdn/dpmr_codeplug.c $(CORE)/nxdn/nxdn_frame.c $(CORE)/nxdn/nxdn_rx.c $(CORE)/nxdn/nxdn_call.c $(CORE)/nxdn/dpmr_air.c $(CORE)/nxdn/nxdn_aes.c $(CORE)/crypto/aes256.c \
+            $(CORE)/nxdn/nxdn_trunk.c
+ TESTS   += nxdnTest nxdnEngineTest nxdnTrunkTest dpmrAirTest
+-dpmrAirTest: dpmrAirTest.c $(CORE)/nxdn/dpmr_air.c $(CORE)/nxdn/dpmr_air.h
+-	$(CC) $(CFLAGS) -Wshadow -o $@ dpmrAirTest.c $(CORE)/nxdn/dpmr_air.c
++dpmrAirTest: dpmrAirTest.c $(CORE)/nxdn/dpmr_air.c $(CORE)/nxdn/dpmr_codeplug.c $(wildcard $(CORE)/nxdn/dpmr_*.h)
++	$(CC) $(CFLAGS) -Wshadow -o $@ dpmrAirTest.c $(CORE)/nxdn/dpmr_air.c $(CORE)/nxdn/dpmr_codeplug.c
+ # NXDN Type-C trunking: the follower of the control channel's assignments (docs/spec/nxdn-trunking.md)
+ nxdnTrunkTest: nxdnTrunkTest.c $(CORE)/nxdn/nxdn_trunk.c $(wildcard $(CORE)/nxdn/*.h)
+ 	$(CC) $(CFLAGS) -I$(ROOT)/hal -Wshadow -o $@ nxdnTrunkTest.c $(CORE)/nxdn/nxdn_trunk.c
+diff --git a/tests/host/dpmrAirTest.c b/tests/host/dpmrAirTest.c
+index efebb226..5c261387 100644
+--- a/tests/host/dpmrAirTest.c
++++ b/tests/host/dpmrAirTest.c
+@@ -4,6 +4,7 @@
+ #include <stdio.h>
+ #include <string.h>
+ #include "nxdn/dpmr_air.h"
++#include "nxdn/dpmr_codeplug.h"
+ 
+ static int failures, checks;
+ #define CHECK(c, what) do { checks++; if (!(c)) { failures++; printf("FAIL %s (line %d)\n", what, __LINE__); } } while (0)
+@@ -91,6 +92,27 @@ int main(void)
+ 	for (unsigned i = 0; i < sizeof dial / sizeof dial[0]; i++)
+ 		CHECK(dpmr_b2_address(dial[i].dialed) == dial[i].air, "B2 address");
+ 
++	// The channel's block: there and back, and what is refused
++	const dpmr_conv_t conv = { .csf = true, .code = DPMR_CODE_AUTO, .own = 0x1B91FD, .dst = 0x68BF08, .ngroups = 2,
++				   .groups = { 0x02C00A, 0xDF6767 } };
++	uint8_t blk[DPMR_CONV_MAX];
++	dpmr_conv_t back;
++	uint16_t len = dpmr_conv_encode(&conv, blk);
++
++	CHECK(len == 16 && dpmr_conv_decode(blk, len, &back) && back.csf && back.own == conv.own &&
++	      back.dst == conv.dst && back.code == DPMR_CODE_AUTO && back.ngroups == 2 && back.groups[1] == 0xDF6767,
++	      "block round trip");
++	CHECK(!dpmr_conv_decode(blk, len - 1, &back) && !dpmr_conv_decode(blk, 0, &back), "cut block");
++	blk[0] = 2;
++	CHECK(!dpmr_conv_decode(blk, len, &back), "another version");
++	blk[0] = 1;
++	blk[2] = 64;
++	CHECK(!dpmr_conv_decode(blk, len, &back), "code out of range");
++	dpmr_conv_t isf = { .code = 3, .own = 0x05FFFF };
++	CHECK(dpmr_conv_encode(&isf, blk) == 10, "ISF block, no destination");
++	isf.dst = 0x123456;
++	CHECK(!dpmr_conv_encode(&isf, blk), "ISF destination that is no Common ID");
++
+ 	printf("%d checks, %d failures\n", checks, failures);
+ 	return failures ? 1 : 0;
+ }
+diff --git a/tests/host/nxdnEngineTest.c b/tests/host/nxdnEngineTest.c
+index 98e372a2..cbb34ee6 100644
+--- a/tests/host/nxdnEngineTest.c
++++ b/tests/host/nxdnEngineTest.c
+@@ -1075,6 +1075,7 @@ static void testDpmrReceive(void)
+ 	static const uint8_t cch[][9] = { {0xFF, 0x83, 0xDF, 0x17, 0x32, 0x09, 0x4E, 0xD1, 0xE7}, {0xFD, 0x83, 0xDE, 0x13, 0x22, 0x08, 0x4C, 0xD9, 0xC6}, {0xDF, 0x83, 0xDF, 0x17, 0x22, 0x18, 0x6A, 0x47, 0xB6} };
+ 	nxdn_engine_cfg_t cfg = base_cfg(false);
+ 	cfg.dpmr_rx = true;
++	cfg.dpmr.open = true;
+ 	begin(0, &cfg, &hooks);
+ 	CHECK(!nxdn_engine_tx_prepare(&r[0].e) && !nxdn_engine_tx_burst(&r[0].e, NULL), "dPMR receive only");
+ 	for (unsigned half = 0; half < 4; half++) {
+@@ -1140,6 +1141,7 @@ static void testDpmrCall(void)
+ 	nxdn_engine_view_t v;
+ 
+ 	cfg.dpmr_rx = true;
++	cfg.dpmr.open = true;
+ 	begin(0, &cfg, &hooks);
+ 	dpmr_superframe(0x1B91FD, 0x2FD540, false, 0xD5DFFF, 0);
+ 	dpmr_superframe(0x1B91FD, 0x2FD540, false, 0xD5DFFF, 0);
+@@ -1197,6 +1199,7 @@ static void testDpmrEncoderHeard(void)
+ 	const dpmr_tx_t t = { .own = 0x1B91FD, .dst = 0x68BF08, .code = 48 };
+ 
+ 	cfg.dpmr_rx = true;
++	cfg.dpmr.open = true;
+ 	begin(0, &cfg, &hooks);
+ 	for (unsigned fn = 0; fn < 8; fn++) {
+ 		uint8_t frame[DPMR_FRAME_BYTES];
+@@ -1210,6 +1213,67 @@ static void testDpmrEncoderHeard(void)
+ 	nxdn_engine_end(&r[0].e);
+ }
+ 
++// One call of two superframes on a channel that filters: whether it was played
++static bool dpmr_heard(const dpmr_admit_t *a, uint32_t dst, uint8_t code)
++{
++	nxdn_engine_cfg_t cfg = base_cfg(false);
++	nxdn_engine_view_t v;
++	static const uint8_t voice[4][DPMR_VOICE_BYTES];
++	const dpmr_tx_t t = { .own = 0x1B91FD, .dst = dst, .code = code };
++
++	cfg.dpmr_rx = true;
++	cfg.dpmr = *a;
++	begin(0, &cfg, &hooks);
++	for (unsigned fn = 0; fn < 8; fn++) {
++		uint8_t frame[DPMR_FRAME_BYTES];
++		dpmr_tx_frame(&t, (uint8_t)(fn % 4), voice, frame);
++		for (unsigned pos = 0; pos < sizeof frame; pos += 12)
++			deliver(&prov[0], frame + pos, 48);
++		nxdn_engine_view(&r[0].e, &v);
++		if (fn == 0)
++			CHECK(v.rx_active && v.rx_played == a->open,
++			      "dPMR: a filtered channel plays nothing before the called address is in");
++	}
++	nxdn_engine_view(&r[0].e, &v);
++	CHECK(v.rx_active && v.dpmr.dst == dst, "dPMR: a closed call is still shown");
++	nxdn_engine_end(&r[0].e);
++	return v.rx_played;
++}
++
++static void testDpmrAdmission(void)
++{
++	dpmr_conv_t c = { .code = DPMR_CODE_AUTO, .own = dpmr_isf_address(5) };
++	dpmr_admit_t a;
++
++	dpmr_admit_set(&a, 1, &c, 446003125);
++	CHECK(dpmr_heard(&a, 0x05FFFF, 1), "dPMR Common ID: ours");
++	CHECK(dpmr_heard(&a, 0xFFFFFF, 1), "dPMR Common ID: all call");
++	CHECK(!dpmr_heard(&a, 0x06FFFF, 1), "dPMR Common ID: another");
++	CHECK(!dpmr_heard(&a, 0x05FFFF, 2), "dPMR: another channel code");
++	c.own = dpmr_isf_address(255);
++	dpmr_admit_set(&a, 1, &c, 446003125);
++	CHECK(dpmr_heard(&a, 0xFFFFFF, 1) && !dpmr_heard(&a, 0x05FFFF, 1), "dPMR Common ID 255 answers only 255");
++
++	c = (dpmr_conv_t){ .csf = true, .code = DPMR_CODE_AUTO, .own = dpmr_b2_address("1234567"), .ngroups = 1,
++			   .groups = { dpmr_b2_address("7000001") } };
++	dpmr_admit_set(&a, 1, &c, 446003125);
++	static const struct { const char *to; bool heard; } call[] = {
++		{ "1234567", true }, { "1234568", false }, { "123456*", true }, { "12345*7", true },
++		{ "123****", true }, { "124****", false }, { "7000001", true }, { "7000002", false },
++		{ "1******", true }, { "2******", false }, { "*******", true },
++	};
++	for (unsigned i = 0; i < sizeof call / sizeof call[0]; i++)
++		CHECK(dpmr_heard(&a, dpmr_b2_address(call[i].to), 48) == call[i].heard, "dPMR CSF: who is heard");
++
++	dpmr_admit_set(&a, -1, &c, 446003125);
++	CHECK(!dpmr_heard(&a, dpmr_b2_address("1234567"), 48), "dPMR: a block that can't be read plays nothing");
++	dpmr_admit_set(&a, 0, &c, 446003125);
++	CHECK(dpmr_heard(&a, 0x06FFFF, 9), "dPMR: a channel without a block hears every call");
++	// Off the dPMR446 channels an automatic code asks for none
++	dpmr_admit_set(&a, 1, &c, 433475000);
++	CHECK(dpmr_heard(&a, c.own, 9), "dPMR off 446: any code");
++}
++
+ int main(int argc, char **argv)
+ {
+ 	if (argc == 2) {
+@@ -1220,6 +1284,7 @@ int main(int argc, char **argv)
+ 	testDpmrReceive();
+ 	testDpmrCall();
+ 	testDpmrEncoderHeard();
++	testDpmrAdmission();
+ 	testCall(false);
+ 	testCall(true);
+ 	testDoubledTxLead();

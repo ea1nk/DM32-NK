@@ -1,0 +1,820 @@
+diff --git a/boards/dm32/board.c b/boards/dm32/board.c
+index 43d72c98..a77798f7 100644
+--- a/boards/dm32/board.c
++++ b/boards/dm32/board.c
+@@ -97,6 +97,9 @@ static uint8_t dmr_replay[AMBE_REPLAY_BYTES] __attribute__((section(".dmr_replay
+ 
+ const board_t board = {
+ 	.name = "DM-32UV",
++#if CONFIG_RTC
++	.rtc_read = hrc_rtc_read, .rtc_set = hrc_rtc_set,
++#endif
+ 	// CAP_DTMF_SIDE_ON_AIR: a digit takes the microphone off the analog FM path, and then what the codec plays goes on
+ 	// air too (radio_dm32.c, tx_tone_side; hardware-dm32.md 9)
+ 	.caps = CAP_KEYPAD | CAP_ENCODER | (CONFIG_GPS ? CAP_GPS : 0) | (CONFIG_DMR ? CAP_DMR | CAP_BEEP_NOT_ON_AIR : 0) |
+diff --git a/boards/dm32/config.mk b/boards/dm32/config.mk
+index 592c3369..0ef6ad2e 100644
+--- a/boards/dm32/config.mk
++++ b/boards/dm32/config.mk
+@@ -35,6 +35,7 @@ CONFIG_DIGITAL_RX_TRIM ?= $(CONFIG_DMR)
+ CONFIG_RX_EXT_ON ?= y
+ CONFIG_RSSI_GRAPH ?= y
+ # Frequency Scan and Morse are ordinary tools; explicit build switches can omit either.
++CONFIG_RTC ?= y
+ CONFIG_MONITOR_SCAN ?= $(if $(and $(filter y,$(CONFIG_FM)),$(filter y,$(CONFIG_VFO))),y,n)
+ CONFIG_CW ?= $(if $(and $(filter y,$(CONFIG_FM)),$(filter y,$(CONFIG_VFO)),$(filter y,$(CONFIG_BEEP))),y,n)
+ # Conventional P25 DES-OFB is available when both of its dependencies are enabled.
+diff --git a/config/features.mk b/config/features.mk
+index 6d6e59a9..817f3545 100644
+--- a/config/features.mk
++++ b/config/features.mk
+@@ -384,7 +384,8 @@ CONFIG_GPS_SKY ?= $(CONFIG_GPS)
+ CONFIG_GPS_UTM ?= $(CONFIG_GPS_SKY)
+ 
+ 
+-FEATURES := USB_SERIAL_REQUEST FM SUBTONE TONE_SCAN DMR DMR_CRC_DIAG DMR_PRIVACY DMR_TALKER_ALIAS DMR_GPS DMR_SMS DMR_TMS DMR_ARS DMR_LRRP DMR_SIGNALING DMR_EMERGENCY DMR_ROAMING DMR_TRUNK DMR_TRUNK_TX DMR_TRUNK_SUPL DMR_TRUNK_GW VOICE_CAPTURE DMR_REPLAY DMR_IP_GATEWAY ZONE_SHARE DMR_UDP_COMPRESS NET_TCP NET_KISS NET_HTTP NET_HTTP_GZIP NET_WEBCTL NET_RIGCTL NET_APRSIS NET_USRP MDNS TFTP TFTP_IDDB IDDB_COMPACT DMR_CONTROL_STATION SNMP SFR SFR_DUALPATH_RX SFR_CWID TASK_STACKS \
++CONFIG_RTC ?= n
++FEATURES := RTC USB_SERIAL_REQUEST FM SUBTONE TONE_SCAN DMR DMR_CRC_DIAG DMR_PRIVACY DMR_TALKER_ALIAS DMR_GPS DMR_SMS DMR_TMS DMR_ARS DMR_LRRP DMR_SIGNALING DMR_EMERGENCY DMR_ROAMING DMR_TRUNK DMR_TRUNK_TX DMR_TRUNK_SUPL DMR_TRUNK_GW VOICE_CAPTURE DMR_REPLAY DMR_IP_GATEWAY ZONE_SHARE DMR_UDP_COMPRESS NET_TCP NET_KISS NET_HTTP NET_HTTP_GZIP NET_WEBCTL NET_RIGCTL NET_APRSIS NET_USRP MDNS TFTP TFTP_IDDB IDDB_COMPACT DMR_CONTROL_STATION SNMP SFR SFR_DUALPATH_RX SFR_CWID TASK_STACKS \
+ 	USB HOSTLINK USB_NETWORK NET_PPP HOTSPOT HOTSPOT_SPLIT DEBUGLINK CPS_OPENFW CPS_FAST VFO VFO_FM VFO_DMR DIAG BACKLIGHT_TEST FONT_XL FONT_AA FONT_BIG LANG_ES LANG_IT LANG_FR LANG_ZH LANG_DEFAULT_ES LANG_DEFAULT_IT LANG_DEFAULT_FR LANG_DEFAULT_ZH UI_COLOR UI_SETTINGS STARTUP_PIN SCAN DUAL_WATCH BEEP DIGITAL_RX_TRIM FM_TX_TONES DTMF \
+ 	RX_EXT RX_EXT_ON AIR_AES VOX REF_TRIM BATTERY_SAVE VIBRATE GPS AUDIO_PROBE STUB_ENTRY NAND_STORAGE CRASH_LOG CRASH_SCREEN CRASH_REPORT WATCHDOG FAULT_TRACE AM_RX BCAST_FM SPLASH_IMAGE APRS APRS_AFSK APRS_DMR APRS_RX APRS_IGATE GPS_SKY GPS_UTM KEY_ASSIGN CHANNEL_LIST CHANNEL_EDIT ZONE_EDIT CONTACT_EDIT VOLUME_BAR P25 P25_TRUNK P25_DES NXDN NXDN_SCRAMBLER DPMR_TX YSF M17 DSTAR TETRA AIR_RAW UI_KAWAII MDC1200
+ 
+diff --git a/core/config.h b/core/config.h
+index 4d76ca81..5bdd2267 100644
+--- a/core/config.h
++++ b/core/config.h
+@@ -7,6 +7,12 @@
+ #ifndef RFOUNDRY_CONFIG_H
+ #define RFOUNDRY_CONFIG_H
+ 
++#ifndef CONFIG_AIR_RX_ADAPT
++#define CONFIG_AIR_RX_ADAPT 0
++#endif
++#ifndef CONFIG_RTC
++#define CONFIG_RTC 0
++#endif
+ #ifndef CONFIG_FM
+ #define CONFIG_FM			1
+ #endif
+diff --git a/core/debuglink/debuglink_view.c b/core/debuglink/debuglink_view.c
+index 5072f265..dc74e5c7 100644
+--- a/core/debuglink/debuglink_view.c
++++ b/core/debuglink/debuglink_view.c
+@@ -398,6 +398,9 @@ static void link_section(dl_text_t *t)
+ 	dl_text(t, "ui.screen=%s\n", ui_screen_name());
+ 	ui_app_status_t u;
+ 	ui_get_status(&u);
++#if CONFIG_RTC
++	dl_text(t, "rtc.local_minute=%d\n", (int)u.clock_minute);
++#endif
+ 	dl_text(t, "ui.depth=%u\nui.focus=%u\nui.count=%u\nui.locked=%u\nui.unlock_key=%s\n", (unsigned)u.depth,
+ 		(unsigned)u.focus, (unsigned)u.count, (unsigned)u.locked, u.unlock_key);
+ 	dl_text(t, "ui.banner=%s\nui.toast=%s\nui.query=%s\nui.draws=%u\nui.dual=%u\n", u.banner, u.toast, u.query,
+diff --git a/core/position/position.c b/core/position/position.c
+index d0422571..dd2c74f6 100644
+--- a/core/position/position.c
++++ b/core/position/position.c
+@@ -27,6 +27,10 @@ static struct {
+ #endif
+ #if CONFIG_GPS
+ 	fix_t gps;
++#if CONFIG_RTC
++	uint32_t rtc_date, rtc_hms, rtc_fix_ms;
++	bool rtc_sample;
++#endif
+ 	bool gps_off;		// Settings > Location > GPS is off: the board's fix doesn't count (position_gps_enable)
+ 	bool gps_heard;		// the board GPS has sent a valid sentence (fix or not), last at gps_heard_ms
+ 	bool gps_motion;	// speed belongs to a valid RMC received since the last loss of fix
+@@ -375,6 +379,15 @@ void position_nmea(const char *s, size_t n, bool gps, uint32_t now_ms)
+ 	}
+ #endif
+ 	if (gps && pos) {
++#if CONFIG_RTC
++		// Prefer a fresh dated RMC when the receiver emits GGA in the same burst.
++		if (x.fix && x.utc_valid && (x.kind == NMEA_RMC || !p.rtc_date || now_ms - p.rtc_fix_ms >= 1500u)) {
++			p.rtc_date = x.kind == NMEA_RMC && x.date_valid ? x.date : 0;
++			p.rtc_hms = x.utc_hms;
++			p.rtc_fix_ms = now_ms;
++			p.rtc_sample = true;
++		}
++#endif
+ 		p.gps_heard = true;
+ 		p.gps_heard_ms = now_ms;
+ 		if (!x.fix) {
+@@ -449,6 +462,20 @@ void position_gps_enable(bool on)
+ 	UNLOCK();
+ }
+ 
++#if CONFIG_RTC
++bool position_gps_clock(uint32_t *date, uint32_t *hms, uint32_t now)
++{
++	LOCK();
++	bool ok = !p.gps_off && p.gps.valid && p.rtc_sample && now - p.rtc_fix_ms < 1500u;
++	if (ok) {
++		*date = p.rtc_date;
++		*hms = p.rtc_hms;
++	}
++	UNLOCK();
++	return ok;
++}
++#endif
++
+ bool position_gps(position_gps_t *out, uint32_t now_ms)
+ {
+ 	LOCK();
+diff --git a/core/position/position.h b/core/position/position.h
+index bee96680..2c8bbc46 100644
+--- a/core/position/position.h
++++ b/core/position/position.h
+@@ -105,6 +105,9 @@ typedef struct {
+ 	uint8_t mode;		// GSA (CONFIG_GPS_SKY): 1 no fix, 2 2D, 3 3D, 0 unknown
+ 	uint8_t in_view;	// satellites in the table (position_gps_sat)
+ } position_gps_t;
++#if CONFIG_RTC
++bool position_gps_clock(uint32_t *date, uint32_t *hms, uint32_t now);
++#endif
+ bool position_gps(position_gps_t *out, uint32_t now_ms);
+ #if CONFIG_GPS_SKY
+ // Satellite i of the board GPS's table (0 .. in_view - 1) and whether the fix uses it; false past the end
+diff --git a/core/rtc_calendar.h b/core/rtc_calendar.h
+new file mode 100644
+index 00000000..48afcfd0
+--- /dev/null
++++ b/core/rtc_calendar.h
+@@ -0,0 +1,36 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 The RadioFoundry Authors
++#ifndef RFOUNDRY_RTC_CALENDAR_H
++#define RFOUNDRY_RTC_CALENDAR_H
++#include <stdbool.h>
++#include <stdint.h>
++
++static inline int rtc_local_minute(uint32_t seconds, int offset)
++{
++	return ((int)(seconds / 60) + offset + 1440) % 1440;
++}
++
++static inline bool rtc_time_of_day(uint32_t hms, uint32_t *seconds)
++{
++	unsigned h = hms / 10000, m = hms / 100 % 100, s = hms % 100;
++	if (h >= 24 || m >= 60 || s >= 60)
++		return false;
++	*seconds = h * 3600 + m * 60 + s;
++	return true;
++}
++
++// NMEA's two-digit year is interpreted as 2000..2099.
++static inline bool rtc_from_nmea(uint32_t date, uint32_t hms, uint16_t *day, uint32_t *seconds)
++{
++	static const uint8_t lengths[] = {31,28,31,30,31,30,31,31,30,31,30,31};
++	unsigned y = date % 100, m = date / 100 % 100, d = date / 10000;
++	if (!m || m > 12 || !d || d > lengths[m-1] + (unsigned)(m == 2 && y % 4 == 0) ||
++	    !rtc_time_of_day(hms, seconds))
++		return false;
++	unsigned days = 10957 + 365*y + (y+3)/4 + d-1;
++	for (unsigned i = 1; i < m; i++)
++		days += lengths[i-1] + (i == 2 && y % 4 == 0);
++	*day = days;
++	return true;
++}
++#endif
+diff --git a/core/settings/settings.h b/core/settings/settings.h
+index db6e2fa0..8a4530d6 100644
+--- a/core/settings/settings.h
++++ b/core/settings/settings.h
+@@ -280,7 +280,8 @@ typedef struct {
+ 	uint8_t rs_airband_step;	// radio_settings_t.airband_step + 1, 0 = the default (25 kHz); appended
+ 	uint8_t rs_scan_start;	// 0 low, 1 current, 2 last, formerly zero padding
+ 	uint8_t nxdn_gps;	// opt-in position after NXDN PTT, 1 = on (was reserved_airband[0]: off in older records)
+-	uint8_t reserved_airband[1];	// keeps the record free of padding (settings-store.md 3)
++	int8_t utc_quarters;	// the local time's offset east of UTC in quarter hours, CONFIG_RTC (was reserved_airband[1]: 0 = UTC
++				// in older records)
+ } settings_t;
+ 
+ // Pages: settings_t is stored as records of SETTINGS_PAGE_BYTES each (settings-store.md 2.1). Only the pages its size
+diff --git a/core/ui/custom_ui.inc b/core/ui/custom_ui.inc
+index 1a5803c5..a1bc950f 100644
+--- a/core/ui/custom_ui.inc
++++ b/core/ui/custom_ui.inc
+@@ -557,6 +557,21 @@ static void cu_strip(const radio_view_t *v, const ui_state_t *s, radio_state_t s
+ 	// The mode comes first and always shows (shrunk to what is left); the GPS pin and the tags take what remains
+ 	if (x + 8 < room_end)
+ 		x += cu_text(f, x, cy, mw, CU_TAN, CU_LEFT, room_end - x) + 8;
++#if CONFIG_RTC
++	if (s->clock_home && s->clock_minute >= 0) {	// Home's clock (lyra's RTC work), at the strip's right end
++		char clock[6];
++		sbuf_t time;
++		sb_init(&time, clock, sizeof clock);
++		sb_u32(&time, s->clock_minute / 60, 2);
++		sb_chr(&time, ':');
++		sb_u32(&time, s->clock_minute % 60, 2);
++		int left = room_end - cu_tw(f, clock);
++		if (left >= x) {
++			cu_text(f, left, cy, clock, CU_TAN, CU_LEFT, 999);
++			room_end = left - 4;
++		}
++	}
++#endif
+ 	if (!s->locked && s->gps_status != UI_GPS_OFF && x + 16 <= room_end) {
+ 		cu_pin(x, cy, s->gps_status == UI_GPS_FIX ? CU_TAN : CU_LINE);
+ 		x += 18;
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index d2020bb3..d15d5389 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -2023,6 +2023,11 @@ msgctxt "GPS_LABEL_DATE"
+ msgid "Date"
+ msgstr "Fecha"
+ 
++#: core/ui/ui_gps.c
++msgctxt "GPS_RTC_UNVERIFIED"
++msgid "Unverified"
++msgstr "Sin verificar"
++
+ #: core/ui/ui_gps.c
+ msgctxt "GPS_WHY_NO_GPS_OR_OFF"
+ msgid "No GPS, or it is off"
+@@ -5508,6 +5513,11 @@ msgctxt "SET_LABEL_SCAN_CHANNEL_NUMBER"
+ msgid "Scan channel number"
+ msgstr "Número en escaneo"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_UTC_OFFSET"
++msgid "UTC offset"
++msgstr "Desfase UTC"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_LANGUAGE"
+ msgid "Language"
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index 6ee07e14..6cdf0fa8 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -2023,6 +2023,11 @@ msgctxt "GPS_LABEL_DATE"
+ msgid "Date"
+ msgstr "Date"
+ 
++#: core/ui/ui_gps.c
++msgctxt "GPS_RTC_UNVERIFIED"
++msgid "Unverified"
++msgstr ""
++
+ #: core/ui/ui_gps.c
+ msgctxt "GPS_WHY_NO_GPS_OR_OFF"
+ msgid "No GPS, or it is off"
+@@ -5508,6 +5513,11 @@ msgctxt "SET_LABEL_SCAN_CHANNEL_NUMBER"
+ msgid "Scan channel number"
+ msgstr "N° canal en scan"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_UTC_OFFSET"
++msgid "UTC offset"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_LANGUAGE"
+ msgid "Language"
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index 74d66320..6f63f919 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -2023,6 +2023,11 @@ msgctxt "GPS_LABEL_DATE"
+ msgid "Date"
+ msgstr "Data"
+ 
++#: core/ui/ui_gps.c
++msgctxt "GPS_RTC_UNVERIFIED"
++msgid "Unverified"
++msgstr ""
++
+ #: core/ui/ui_gps.c
+ msgctxt "GPS_WHY_NO_GPS_OR_OFF"
+ msgid "No GPS, or it is off"
+@@ -5508,6 +5513,11 @@ msgctxt "SET_LABEL_SCAN_CHANNEL_NUMBER"
+ msgid "Scan channel number"
+ msgstr "N. canale in scan"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_UTC_OFFSET"
++msgid "UTC offset"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_LANGUAGE"
+ msgid "Language"
+diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
+index baa0439e..aab405ec 100644
+--- a/core/ui/lang/zh.po
++++ b/core/ui/lang/zh.po
+@@ -2025,6 +2025,11 @@ msgctxt "GPS_LABEL_DATE"
+ msgid "Date"
+ msgstr "日期"
+ 
++#: core/ui/ui_gps.c
++msgctxt "GPS_RTC_UNVERIFIED"
++msgid "Unverified"
++msgstr ""
++
+ #: core/ui/ui_gps.c
+ msgctxt "GPS_WHY_NO_GPS_OR_OFF"
+ msgid "No GPS, or it is off"
+@@ -5510,6 +5515,11 @@ msgctxt "SET_LABEL_SCAN_CHANNEL_NUMBER"
+ msgid "Scan channel number"
+ msgstr "扫描时显示频道号"
+ 
++#: core/ui/ui_menus.c
++msgctxt "SET_LABEL_UTC_OFFSET"
++msgid "UTC offset"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_LABEL_LANGUAGE"
+ msgid "Language"
+diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
+index 1aa7cf77..f38aabc2 100644
+--- a/core/ui/ui_app.c
++++ b/core/ui/ui_app.c
+@@ -18,6 +18,10 @@
+ #include "board.h"
+ #include "radio/radio_bcast.h"
+ #include "ui_app.h"
++#if CONFIG_RTC
++#include "rtc_calendar.h"
++#include "position/position.h"
++#endif
+ #include "ui_nav.h"
+ #include "ui_svc.h"
+ #include "ui_svc_aprs.h"
+@@ -1833,7 +1837,13 @@ void ui_home_draw(void)
+ {
+ 	ui_auto_live_t live;
+ 	ui_auto_live_begin(view, &live);
++#if CONFIG_RTC
++	ui_st.clock_home = true;	// the clock on Home's status strip only
++#endif
+ 	ui_draw_home(view, &ui_st);
++#if CONFIG_RTC
++	ui_st.clock_home = false;
++#endif
+ 	ui_auto_live_end(view, &live);
+ }
+ 
+@@ -3880,6 +3890,70 @@ __attribute__((noinline)) static void knob_tick(const radio_view_t *v)
+ }
+ #endif
+ 
++#if CONFIG_RTC
++// The clock (lyra's RTC work, 4b267dd, ported 2026-12-24): the radio's RTC read once a second, set from the GPS's UTC when
++// it is off by more than 2 s; with no RTC the GPS time goes on counting. Home shows the local minute (UTC offset).
++// noinline: its locals stay out of the tick's frame
++static __attribute__((noinline)) void clock_tick(uint32_t now_ms)
++{
++	static bool clock_started;
++	static uint32_t clock_poll;
++	if (clock_started && now_ms - clock_poll < 1000u)
++		return;
++	clock_started = true;
++	clock_poll = now_ms;
++	uint16_t day;
++	uint32_t seconds;
++	bool valid = board.rtc_read && board.rtc_read(&day, &seconds);
++	if (ui_st.rtc_verified != valid || (valid && ui_st.rtc_seconds != seconds)) {
++		ui_st.rtc_verified = valid;
++		ui_st.rtc_seconds = valid ? seconds : 0;
++#if CONFIG_GPS_SKY
++		if (stack[sp].scr == SCR_GPS)
++			dirty = true;
++#endif
++	}
++#if CONFIG_GPS
++	uint32_t date, hms, gps_seconds;
++	uint16_t gps_day;
++	static bool gps_seen;
++	static uint32_t gps_anchor, anchor_ms;
++	bool gps_time = position_gps_clock(&date, &hms, now_ms);
++	if (!gps_time && !valid && !gps_seen) {
++		position_gps_t fix;
++		if (position_gps(&fix, now_ms) && fix.fix) {
++			date = fix.date;
++			hms = fix.utc_hms;
++			gps_time = true;
++		}
++	}
++	if (gps_time && rtc_time_of_day(hms, &gps_seconds)) {
++		gps_seen = true;
++		gps_anchor = gps_seconds;
++		anchor_ms = now_ms;
++		if (board.rtc_set && rtc_from_nmea(date, hms, &gps_day, &gps_seconds) &&
++		    (!valid || day != gps_day || seconds + 2 < gps_seconds || gps_seconds + 2 < seconds))
++			board.rtc_set(gps_day, gps_seconds);
++		seconds = gps_seconds;
++		valid = true;
++	} else if (gps_seen) {
++		uint32_t elapsed = (now_ms - anchor_ms) / 1000u;
++		anchor_ms += elapsed * 1000u;
++		gps_anchor = (gps_anchor + elapsed) % 86400u;
++		// Keep displaying acquired UTC through an unavailable or stale hardware clock.
++		if (!valid || seconds + 2 < gps_anchor || gps_anchor + 2 < seconds)
++			seconds = gps_anchor;
++		valid = true;
++	}
++#endif
++	int minute = valid ? rtc_local_minute(seconds, ui_svc_setting_get(UI_SET_UTC_OFFSET)) : -1;
++	if (ui_st.clock_minute != minute) {
++		ui_st.clock_minute = minute;
++		dirty = true;
++	}
++}
++#endif
++
+ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
+ {
+ 	static uint32_t serial_seen;
+@@ -3891,6 +3965,9 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
+ #endif
+ 	now = now_ms;
+ 	ui_st.now_ms = now_ms;
++#if CONFIG_RTC
++	clock_tick(now_ms);
++#endif
+ #if CONFIG_TETRA
+ 	// The TETRA screens show a receiver with no radio view of its own: twice a second
+ 	static uint32_t tetra_drawn;
+@@ -4326,6 +4403,9 @@ void ui_app_status(ui_app_status_t *s)
+ 	}
+ 	s->query = (d->flags & SF_FIND) ? ui_find_query() : (d->flags & SF_FILTER) ? filter_keys : "";
+ 	s->draws = draws;
++#if CONFIG_RTC
++	s->clock_minute = ui_st.clock_minute;
++#endif
+ 	s->strip_drawn = strip_ok;
+ #if CONFIG_DUAL_WATCH
+ 	s->dual = ui_st.dual.on;
+diff --git a/core/ui/ui_app.h b/core/ui/ui_app.h
+index 838b30ac..5ef462fb 100644
+--- a/core/ui/ui_app.h
++++ b/core/ui/ui_app.h
+@@ -53,6 +53,9 @@ typedef struct {
+ 	const char *toast;	// "" = none
+ 	const char *query;	// Find text so far, "" = none
+ 	uint32_t draws;		// frames drawn so far
++#if CONFIG_RTC
++	int16_t clock_minute;
++#endif
+ 	bool strip_drawn;	// the last frame drew the status strip with the state pill or a merged title (P2)
+ 	bool dual;		// the UI runs dual watch: it has taken over a watch the debug link started
+ 	int8_t volbar;		// the knob's volume bar shows this step, -1 = not shown
+diff --git a/core/ui/ui_gps.c b/core/ui/ui_gps.c
+index ac4f3fb9..99e7d4b6 100644
+--- a/core/ui/ui_gps.c
++++ b/core/ui/ui_gps.c
+@@ -590,12 +590,36 @@ static void draw_clock(const ui_position_t *p, int y)
+ 	row(&y, TR(GPS_LABEL_DATE, "Date"), text, ui_col.fg);
+ }
+ 
++#if CONFIG_RTC
++static void draw_rtc(int *y)
++{
++	if (!ui_st.rtc_verified) {
++		row(y, "RTC", TR(GPS_RTC_UNVERIFIED, "Unverified"), ui_col.warn);
++		return;
++	}
++	char text[9];
++	sbuf_t b;
++	uint32_t sec = ui_st.rtc_seconds;
++	sb_init(&b, text, sizeof text);
++	sb_u32(&b, sec / 3600u, 2);
++	sb_chr(&b, ':');
++	sb_u32(&b, sec / 60u % 60u, 2);
++	sb_chr(&b, ':');
++	sb_u32(&b, sec % 60u, 2);
++	row(y, "RTC UTC", text, ui_col.fg);
++}
++#endif
++
+ static void gps_draw(void)
+ {
+ 	ui_position_t p;
+ 	gfx_clear(ui_col.bg);
+ 	uint8_t current = gfx_height() >= UI_TALL_PX && page == PG_GRID ? PG_CLOCK : page;
+ 	int y = ui_draw_top(ui_view(), &ui_st, "GPS", tr(page_names[current])) + 2;
++#if CONFIG_RTC
++	if (current == PG_CLOCK)
++		draw_rtc(&y);
++#endif
+ 	if (!ui_svc_position(&p)) {
+ 		gfx_text(ui_layout.small, 0, y, TR(GPS_WHY_NO_GPS_OR_OFF, "No GPS, or it is off"), ui_col.warn);
+ 		gfx_text(ui_layout.small, 0, y + ui_layout.small->h + 2,
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index 2abc573a..42d63d32 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -10853,6 +10853,10 @@ static const set_item_t s_display[] = {
+ #if CONFIG_SCAN
+ 	TOGGLE(TRN(SET_LABEL_SCAN_CHANNEL_NUMBER, "Scan channel number"), "hide prefix zone scan name",
+ 		UI_SET_SCAN_CHANNEL_NUMBER),
++#endif
++#if CONFIG_RTC
++	// The local time on Home's clock (lyra's RTC work): UTC-12:00 .. UTC+14:00
++	NUMBER(TRN(SET_LABEL_UTC_OFFSET, "UTC offset"), "timezone clock", UI_SET_UTC_OFFSET, -720, 840, 15, " min"),
+ #endif
+ 	// Last, so the rows above keep their places; its search words are "language" in other languages, for a user who
+ 	// can't read the English
+@@ -11599,6 +11603,16 @@ static void set_value_text(const set_item_t *s, int32_t v, char *out, size_t len
+ 		sb_i32(&b, v);
+ 		break;
+ 	case ST_NUMBER:
++#if CONFIG_RTC
++		if (s->id == UI_SET_UTC_OFFSET) {
++			sb_str(&b, v < 0 ? "UTC-" : "UTC+");
++			unsigned minutes = v < 0 ? -v : v;
++			sb_u32(&b, minutes / 60, 2);
++			sb_chr(&b, ':');
++			sb_u32(&b, minutes % 60, 2);
++			break;
++		}
++#endif
+ #if CONFIG_REF_TRIM
+ 		if (s->id == UI_SET_REF_TRIM) {
+ 			sb_ppm(&b, v);
+diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
+index 3fad857b..f2df3361 100644
+--- a/core/ui/ui_screens.c
++++ b/core/ui/ui_screens.c
+@@ -1104,6 +1104,21 @@ static int draw_top_as(const radio_view_t *v, radio_state_t st, const ui_state_t
+ 	if (v->aprs_tx)
+ 		mw = "FM";
+ 	int lx = gfx_text(f, x, ty, mw, sfg);
++#if CONFIG_RTC
++	// Home's clock (lyra's RTC work), right after the mode, before the optional labels and the GPS mark take the room
++	if (s->clock_home && s->clock_minute >= 0) {
++		char clock[6];
++		sb_init(&b, clock, sizeof clock);
++		sb_u32(&b, s->clock_minute / 60, 2);
++		sb_chr(&b, ':');
++		sb_u32(&b, s->clock_minute % 60, 2);
++		int start = rx - f->w / 2 - gfx_text_width(f, clock);
++		if (start >= lx + f->w / 2) {
++			gfx_text(f, start, ty, clock, sfg);
++			rx = start;
++		}
++	}
++#endif
+ #if CONFIG_DMR
+ 	const char *dmon = TR(HOME_CHIP_DMON, "DMon");
+ 	bool show_dmon = v->ch.mode == RADIO_MODE_DMR ? (v->dmr.hear_all || v->dmr.hear_all_latch || s->hear_all) :
+diff --git a/core/ui/ui_screens.h b/core/ui/ui_screens.h
+index 41cb45e6..8bd6f7a5 100644
+--- a/core/ui/ui_screens.h
++++ b/core/ui/ui_screens.h
+@@ -118,6 +118,12 @@ enum { UI_GPS_OFF, UI_GPS_SEARCHING, UI_GPS_FIX, UI_GPS_NO_SATS, UI_GPS_FIX_3D }
+ // What the screens show besides the radio view; owned by the UI (ui_app.c)
+ typedef struct {
+ 	uint32_t now_ms;
++#if CONFIG_RTC
++	bool clock_home;
++	bool rtc_verified;
++	uint32_t rtc_seconds;
++	int16_t clock_minute; // -1 until the RTC is set
++#endif
+ 	uint8_t battery_pct;
+ 	bool no_battery;		// the radio has no battery: no icon, percentage or battery pages (board_has_battery)
+ 	bool dmr_off;			// the DMR channel's modem has been off a while (ui_app.c), not just a moment
+diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
+index bb8d1208..f0431bac 100644
+--- a/core/ui/ui_svc.h
++++ b/core/ui/ui_svc.h
+@@ -549,6 +549,7 @@ typedef enum {
+ 	UI_SET_DSTAR_BK,	// D-STAR: our calls with the break-in flag, 0 / 1, RAM only
+ 	UI_SET_DSTAR_FM_DETECT,	// D-STAR: an FM signal on a D-STAR channel heard in FM, 0 / 1 (DSTAR_OPT_FM_DETECT)
+ 	UI_SET_DSTAR_AUTO_REPLY,	// D-STAR: an individual call answered with our message, 0 / 1 (DSTAR_OPT_AUTO_REPLY)
++	UI_SET_UTC_OFFSET,	// local time's offset east of UTC in minutes, -720..840 by 15 (settings_t.utc_quarters; CONFIG_RTC)
+ 	UI_SET_COUNT
+ } ui_setting_t;
+ 
+diff --git a/core/ui/ui_svc_storage.c b/core/ui/ui_svc_storage.c
+index 6b28def8..a8ca7f23 100644
+--- a/core/ui/ui_svc_storage.c
++++ b/core/ui/ui_svc_storage.c
+@@ -252,6 +252,11 @@ static __attribute__((noinline)) int32_t setting_get(uint8_t id)
+ 	case UI_SET_KNOB_WHEN_LOCKED:
+ 		settings_read(&st);
+ 		return (st.sound_flags & SETTINGS_KNOB_LOCK) == 0;	// stored as the lock, shown as the knob working
++#if CONFIG_RTC
++	case UI_SET_UTC_OFFSET:
++		settings_read(&st);
++		return st.utc_quarters >= -48 && st.utc_quarters <= 56 ? st.utc_quarters * 15 : 0;
++#endif
+ 	case UI_SET_BRIGHTNESS:
+ 		settings_read(&st);
+ 		return st.brightness >= 10 && st.brightness <= 100 ? st.brightness : 100;
+@@ -902,6 +907,15 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
+ 		settings_end(hal_millis());
+ 		radio_req_volume((uint8_t)clamp16(value, 0, RADIO_VOLUME_MAX));	// in force now, not at the next reload
+ 		return true;
++#if CONFIG_RTC
++	case UI_SET_UTC_OFFSET:
++		if (value < -720 || value > 840 || value % 15)
++			return false;
++		st = settings_begin();
++		st->utc_quarters = value / 15;
++		settings_end(hal_millis());
++		return true;
++#endif
+ 	case UI_SET_BRIGHTNESS:
+ 		st = settings_begin();
+ 		st->brightness = (uint8_t)(value < 10 ? 10 : value > 100 ? 100 : value);
+diff --git a/hal/board.h b/hal/board.h
+index a01244fc..abade838 100644
+--- a/hal/board.h
++++ b/hal/board.h
+@@ -163,6 +163,9 @@ typedef struct {
+ 	const hal_hwopt_t *hwopts;
+ 	uint8_t hwopt_count;
+ #endif
++	// RTC calendar uses days since 1970 and seconds since midnight, in UTC.
++	bool (*rtc_read)(uint16_t *day, uint32_t *seconds);
++	bool (*rtc_set)(uint16_t day, uint32_t seconds);
+ } board_t;
+ 
+ extern const board_t board;
+diff --git a/platform/hrc7000/platform.h b/platform/hrc7000/platform.h
+index 6ef1b6f8..7953c50b 100644
+--- a/platform/hrc7000/platform.h
++++ b/platform/hrc7000/platform.h
+@@ -13,6 +13,9 @@
+ #include "hal_input.h"
+ #include "hal_gps.h"
+ 
++bool hrc_rtc_read(uint16_t *day, uint32_t *seconds);
++bool hrc_rtc_set(uint16_t day, uint32_t seconds);
++
+ #define REG32(a)		(*(volatile uint32_t *)(uintptr_t)(a))
+ 
+ // --- Clocks: HRC_CPU_HZ and the APB clocks (clock_hz.h, which FreeRTOSConfig.h reads too) ---
+diff --git a/platform/hrc7000/rtc.c b/platform/hrc7000/rtc.c
+new file mode 100644
+index 00000000..aadc94d3
+--- /dev/null
++++ b/platform/hrc7000/rtc.c
+@@ -0,0 +1,89 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 The RadioFoundry Authors
++#include "config.h"
++#if CONFIG_RTC
++#include "platform.h"
++#include "hal_time.h"
++
++#define I2C2(r) REG32(0x14080000u + (r))
++
++static bool wait_bits(unsigned reg, unsigned mask, unsigned value)
++{
++	uint32_t start = hrc_micros();
++	while ((I2C2(reg) & mask) != value)
++		if (hrc_micros() - start >= 1000u)
++			return false;
++	return true;
++}
++
++static bool transfer(uint8_t reg, uint8_t *data, bool read)
++{
++	I2C2(0x6c) = 0;
++	if (!wait_bits(0x9c, 1, 0))
++		return false;
++	I2C2(0x00) = 0x65;
++	I2C2(0x30) = 0x40;
++	I2C2(0x1c) = 0x61;
++	I2C2(0x20) = 0x68;
++	I2C2(0x38) = I2C2(0x3c) = 6;
++	(void)I2C2(0x40);
++	I2C2(0x04) = 0x70;
++	I2C2(0x6c) = 1;
++	I2C2(0x10) = reg;
++	I2C2(0x10) = read ? 0x100u : *data;
++	I2C2(0xa0) = 1;
++	bool ok = read ? wait_bits(0x70, 8, 8) : wait_bits(0x70, 5, 4);
++	if (ok && read)
++		*data = I2C2(0x10);
++	ok = ok && !(I2C2(0x34) & (1u << 6)); // TX_ABRT includes address NACK
++	I2C2(0xa0) = 0;
++	I2C2(0x6c) = 0;
++	return wait_bits(0x9c, 1, 0) && ok;
++}
++
++bool hrc_rtc_read(uint16_t *day, uint32_t *seconds)
++{
++	uint8_t valid, t[5], last;
++	if (!transfer(0x12, &valid, true) || !(valid & 1))
++		return false;
++	for (unsigned i = 0; i < 5; i++)
++		if (!transfer(i, &t[i], true))
++			return false;
++	if (!transfer(0, &last, true) || last != t[0] || last >= 60 || t[1] >= 60 || t[2] >= 24)
++		return false;
++	*seconds = last + 60u * t[1] + 3600u * t[2];
++	*day = t[3] | ((uint16_t)t[4] << 8);
++	return true;
++}
++
++bool hrc_rtc_set(uint16_t day, uint32_t seconds)
++{
++	static bool reset_pending;
++	static uint32_t reset_ms;
++	uint8_t valid = 0, load = 7;
++	uint8_t t[] = {seconds % 60, seconds / 60 % 60, seconds / 3600, day, day >> 8};
++	if (seconds >= 86400 || !transfer(0x12, &valid, true))
++		return false;
++	if (!(valid & 1)) {
++		uint8_t reset = reset_pending ? 1 : 0;
++		if (reset_pending && hal_millis() - reset_ms < 25u)
++			return false;
++		if (!transfer(0x17, &reset, false))
++			return false;
++		if (!reset_pending) {
++			reset_ms = hal_millis();
++			reset_pending = true;
++			return false;
++		}
++		reset_pending = false;
++	}
++	valid = 0;
++	if (!transfer(0x12, &valid, false))
++		return false;
++	for (unsigned i = 0; i < 5; i++)
++		if (!transfer(0x0c+i, &t[i], false))
++			return false;
++	valid = 1;
++	return transfer(0x11, &load, false) && transfer(0x12, &valid, false);
++}
++#endif
+diff --git a/tests/host/Makefile b/tests/host/Makefile
+index 84b220b5..044cbcf9 100644
+--- a/tests/host/Makefile
++++ b/tests/host/Makefile
+@@ -282,6 +282,10 @@ sfrTest: $(SFRSRC) $(CORE)/dmr/sfr.h
+ 	$(CC) $(CFLAGS) -DHAS_SFR -o $@ $(SFRSRC)
+ 
+ # APRS protocol layers (AX.25, HDLC, AFSK, KISS, formats, NMEA and its satellites, beacon triggers, iGate rules)
++TESTS   += rtcCalendarTest
++rtcCalendarTest: rtcCalendarTest.c $(CORE)/rtc_calendar.h $(CORE)/position/position.c $(CORE)/position/nmea.c
++	$(CC) $(CFLAGS) -I$(ROOT)/hal -DCONFIG_RTC=1 -DCONFIG_GPS=1 -DCONFIG_GPS_SKY=0 -o $@ $(filter %.c,$^)
++
+ TESTS   += aprsTest
+ NMEALIB := $(CORE)/position/nmea.c $(CORE)/position/nmea_sky.c
+ POSLIB  := $(CORE)/position/position.c $(NMEALIB)
+@@ -297,6 +301,7 @@ mdc1200Test: mdc1200Test.c $(CORE)/mdc/mdc1200.c $(CORE)/mdc/mdc1200.h $(APRSLIB
+ 	$(CC) $(CFLAGS) -o $@ mdc1200Test.c $(CORE)/mdc/mdc1200.c $(APRSLIB) -lm
+ 
+ run: $(TESTS)
++	./rtcCalendarTest
+ 	./dmrFecTest
+ 	./dmrDataTest > dmrDataTest.out; status=$$?; grep -E "^(FAIL|# (PASSED|FAILED))" dmrDataTest.out; exit $$status
+ 	./dmrDataServiceTest
+diff --git a/tests/host/rtcCalendarTest.c b/tests/host/rtcCalendarTest.c
+new file mode 100644
+index 00000000..708dd4d5
+--- /dev/null
++++ b/tests/host/rtcCalendarTest.c
+@@ -0,0 +1,43 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 The RadioFoundry Authors
++#include <assert.h>
++#include <string.h>
++#include "position/position.h"
++#include "rtc_calendar.h"
++#include "board.h"
++#include "settings/settings.h"
++
++const board_t board;	// position.c asks for the board's GPS; this test feeds NMEA itself
++// position.c's configuration store: not used by these checks
++static settings_t settings_ram;
++settings_t *settings_begin(void) { return &settings_ram; }
++void settings_end(uint32_t now_ms) { (void)now_ms; }
++void settings_read(settings_t *out) { *out = settings_ram; }
++
++int main(void)
++{
++	uint16_t day;
++	uint32_t seconds;
++	assert(rtc_from_nmea(10100, 0, &day, &seconds) && day == 10957 && seconds == 0);
++	assert(rtc_from_nmea(290224, 235959, &day, &seconds) && day == 19782 && seconds == 86399);
++	assert(!rtc_from_nmea(290223, 0, &day, &seconds));
++	assert(!rtc_from_nmea(10126, 240000, &day, &seconds));
++	assert(rtc_local_minute(86399, 345) == 344);
++	assert(rtc_local_minute(0, -720) == 720);
++	assert(rtc_local_minute(36000, 840) == 0);
++	const char rmc[] = "$GPRMC,010203,A,3352.1300,S,15112.5600,W,0.0,,010125,,*3B";
++	uint32_t date, hms;
++	position_nmea(rmc, strlen(rmc), false, 1000);
++	assert(!position_gps_clock(&date, &hms, 1001));
++	position_nmea(rmc, strlen(rmc), true, 1010);
++	assert(position_gps_clock(&date, &hms, 1011));
++	assert(date == 10125 && hms == 10203);
++	assert(!position_gps_clock(&date, &hms, 2510));
++	const char gga[] = "$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47";
++	position_nmea(gga, strlen(gga), true, 3000);
++	assert(position_gps_clock(&date, &hms, 3010) && date == 0 && hms == 123519);
++	assert(rtc_time_of_day(hms, &seconds) && seconds == 45319);
++	position_gps_enable(false);
++	assert(!position_gps_clock(&date, &hms, 1020));
++	return 0;
++}

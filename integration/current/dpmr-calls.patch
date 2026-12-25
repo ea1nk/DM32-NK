@@ -1,0 +1,593 @@
+SPDX-License-Identifier: AGPL-3.0-only
+Copyright (c) 2026 EA1NK
+
+The changes this patch makes are AGPL-3.0-only (LICENSES/AGPL-3.0-only.txt). The files it changes keep their own
+notices and, for the rest of their content, their own licenses.
+
+diff --git a/core/nxdn/nxdn_engine.c b/core/nxdn/nxdn_engine.c
+index 394935d5..f932808f 100644
+--- a/core/nxdn/nxdn_engine.c
++++ b/core/nxdn/nxdn_engine.c
+@@ -143,7 +143,13 @@ static void on_end(void *ctx)
+ 
+ // ETSI TS 102 658 §§7.1–7.5, 11.1. Each 80 ms traffic frame carries six shortened
+ // Hamming(12,8) words, column-interleaved and whitened with PN9, followed by four AMBE+2 frames.
+-static bool dpmr_voice_cch(const uint8_t *air, uint8_t *fn)
++typedef struct {
++	uint8_t fn;		// frame of the superframe: the called address in 0 and 1, the caller's in 2 and 3
++	uint16_t half;		// its 12 bits, the upper ones first
++	bool emergency;
++} dpmr_cch_t;
++
++static bool dpmr_voice_cch(const uint8_t *air, dpmr_cch_t *c)
+ {
+ 	static const uint8_t syndrome[12] = {14,7,10,5,11,12,6,3,8,4,2,1};
+ 	uint16_t words[6] = {0}, pn = 0x1FF;
+@@ -170,37 +176,129 @@ static bool dpmr_voice_cch(const uint8_t *air, uint8_t *fn)
+ 			crc = (uint8_t)(((crc << 1) & 0x7Fu) ^ (feedback ? 0x09u : 0u));
+ 		}
+ 	}
+-	*fn = data[0] >> 6;
++	c->fn = data[0] >> 6;
++	c->half = (uint16_t)((data[0] & 0x3Fu) << 6 | data[1] >> 2);
++	c->emergency = (data[2] & 0x04u) != 0;
+ 	unsigned mode = ((data[1] & 3u) << 1) | (data[2] >> 7);
+ 	return crc == 0 && mode <= 1 && (data[2] & 0x60u) == 0; // standard voice or voice with slow data
+ }
+ 
+ static uint16_t dpmr_head(const air_frame_t *f, void *ctx)
+ {
+-	uint8_t fn;
++	dpmr_cch_t c;
+ 	(void)ctx;
+-	return dpmr_voice_cch(f->hard + 3, &fn) && !(fn & 1u) ? 384 : 0;
++	return dpmr_voice_cch(f->hard + 3, &c) && !(c.fn & 1u) ? 384 : 0;
++}
++
++// The channel code in frames 2 and 4 (table 6.1): 12 outer symbols, 1 for -3. The 64 codes are code 0 with one
++// pattern for each bit of the number, at least 3 symbols apart: one wrong symbol is corrected
++static uint8_t dpmr_channel_code(const uint8_t *air)
++{
++	static const uint16_t bit[6] = { 0x070, 0x091, 0x123, 0x236, 0x41C, 0x838 };
++	uint32_t w = (uint32_t)air[0] << 16 | (uint32_t)air[1] << 8 | air[2];
++	uint16_t got = 0;
++
++	for (unsigned i = 0; i < 12; i++)
++		got |= (uint16_t)((w >> (2 * i + 1) & 1u) << i);
++	for (uint8_t n = 0; n < 64; n++) {
++		uint16_t diff = got ^ 0x135u;
++		for (unsigned i = 0; i < 6; i++)
++			if (n >> i & 1u)
++				diff ^= bit[i];
++		if ((diff & (diff - 1u)) == 0)
++			return n;
++	}
++	return DPMR_CC_NONE;
++}
++
++uint32_t dpmr_dialed(uint32_t air, char name[DPMR_NAME_LEN], bool *group)
++{
++	uint32_t number = 0, scale = 1, rest = air;
++	bool wild = false;
++
++	name[0] = '\0';
++	*group = true;
++	if (air == 0)
++		return 0;
++	if ((air & 0xFFFFu) == 0xFFFFu) {	// a Common ID, 255 every radio
++		if (air == 0xFFFFFFu)
++			memcpy(name, "*******", DPMR_NAME_LEN);
++		return air >> 16;
++	}
++	if (air >= 0xF8339Cu && air <= 0xF833A6u) {	// every radio, or every one of a prefix
++		memcpy(name, "*******", DPMR_NAME_LEN);
++		if (air != 0xF833A6u)
++			name[0] = (char)('0' + (air - 0xF8339Cu));
++		return 9999999;
++	}
++	if (air >= 14641000u)
++		return 0;
++	for (int i = 6; i >= 0; i--) {	// the last four digits count to 11, the last value the wildcard
++		uint32_t base = i >= 3 ? 11 : 10, digit = rest % base;
++		rest /= base;
++		wild |= digit == 10;
++		name[i] = digit == 10 ? '*' : (char)('0' + digit);
++		number += digit == 10 ? 0 : digit * scale;
++		scale *= 10;
++	}
++	name[wild ? 7 : 0] = '\0';
++	*group = wild;
++	return number;
++}
++
++// An address is shown as soon as it is read. Another one in the same call replaces it when read twice: the 7-bit
++// checksum lets a damaged frame through now and then
++static void dpmr_address(uint32_t *shown, uint32_t *seen, uint32_t id)
++{
++	if (*shown == 0 || *seen == id)
++		*shown = id;
++	*seen = id;
++}
++
++static void dpmr_fields(nxdn_engine_t *e, const air_frame_t *f, const dpmr_cch_t *c)
++{
++	dpmr_call_t *d = &e->view.dpmr;
++
++	if (!(c->fn & 1u)) {
++		e->dpmr_high = c->half;
++		return;
++	}
++	uint32_t id = (uint32_t)e->dpmr_high << 12 | c->half;
++	uint8_t cc = dpmr_channel_code(f->hard);
++
++	view_begin(e);
++	if (c->fn == 1)
++		dpmr_address(&d->dst, &e->dpmr_seen[0], id);
++	else
++		dpmr_address(&d->src, &e->dpmr_seen[1], id);
++	if (cc != DPMR_CC_NONE)
++		d->cc = cc;
++	d->emergency = c->emergency;
++	view_end(e);
+ }
+ 
+ static void dpmr_frame(const air_frame_t *f, void *ctx)
+ {
+ 	nxdn_engine_t *e = ctx;
+-	uint8_t fn;
+-	if (f->nsyms != 192 || !dpmr_voice_cch(f->hard + 3, &fn) ||
+-	    (f->offset ? fn != e->dpmr_next_fn : (fn & 1u) != 0)) {
++	dpmr_cch_t c;
++	if (f->nsyms != 192 || !dpmr_voice_cch(f->hard + 3, &c) ||
++	    (f->offset ? c.fn != e->dpmr_next_fn : (c.fn & 1u) != 0)) {
+ 		on_end(e);
+ 		return;
+ 	}
+-	e->dpmr_next_fn = (uint8_t)((fn + 1u) & 3u);
++	e->dpmr_next_fn = (uint8_t)((c.fn + 1u) & 3u);
+ 	if (!e->played) {
+ 		view_begin(e);
+ 		e->view.rx_active = e->view.rx_played = true;
++		e->view.dpmr = (dpmr_call_t){ .cc = DPMR_CC_NONE };
++		e->dpmr_seen[0] = e->dpmr_seen[1] = 0;
+ 		e->view.rx_calls++;
+ 		view_end(e);
+ 		e->played = true;
+ 		if (e->hooks.rx_start)
+ 			e->hooks.rx_start(&e->view.rx, e->ctx);
+ 	}
++	dpmr_fields(e, f, &c);
+ 	if (e->hooks.rx_voice) {
+ 		for (unsigned i = 0; i < 4; i++)
+ 			e->hooks.rx_voice(f->hard + 12 + i * NXDN_EHR_BYTES, e->ctx);
+diff --git a/core/nxdn/nxdn_engine.h b/core/nxdn/nxdn_engine.h
+index 4e3d70ad..0261d644 100644
+--- a/core/nxdn/nxdn_engine.h
++++ b/core/nxdn/nxdn_engine.h
+@@ -63,11 +63,26 @@ typedef struct {
+ #endif
+ } nxdn_engine_cfg_t;
+ 
++// The dPMR call heard, from the control channel of its voice frames (ETSI TS 102 658 5.2.1.1)
++#define DPMR_CC_NONE	0xFFu	// no channel code read yet (the same in radio_nxdn.h)
++typedef struct {
++	uint32_t src, dst;	// 24-bit air addresses, 0 not known yet
++	uint8_t cc;		// channel code 0 to 63, or DPMR_CC_NONE
++	bool emergency;
++} dpmr_call_t;
++
++// An air address as its user dials it (annex A.1.2.1.1.6): the number returned, 0 for a reserved address. name: its
++// seven characters when the number alone does not say it (wildcards, whose digits are 0 in the number), else "".
++// group: a talkgroup by its address; a Common ID (TS 102 490 8.1.1, radios set up at the factory) is one too
++#define DPMR_NAME_LEN	8
++uint32_t dpmr_dialed(uint32_t air, char name[DPMR_NAME_LEN], bool *group);
++
+ typedef struct {
+ 	bool rx_active;		// a call is being received (whether or not it is played)
+ 	bool rx_played;
+ 	bool rx_crypto_pending;	// a potentially playable encrypted call awaits metadata
+ 	nxdn_call_t rx;		// its fields; kept after it ends (the last call heard)
++	dpmr_call_t dpmr;	// the same for dPMR
+ 	uint8_t tx;		// air_tx_state_t
+ 	uint32_t rx_calls, tx_calls;
+ 	uint32_t tx_filler;	// silence frames sent because the encoder had none ready
+@@ -87,6 +102,8 @@ typedef struct {
+ 	volatile bool tx_stop;		// the radio core let go: end at the next frame boundary
+ 	bool tx_ended;			// ... and the call layer knows
+ 	uint8_t dpmr_next_fn;	// odd numbered CCH expected after the last FS2
++	uint16_t dpmr_high;	// the address half of the last FS2 frame
++	uint32_t dpmr_seen[2];	// called and calling address read once and other than the one shown
+ 	bool played;			// the call in hand passes the squelch
+ 	volatile bool recheck;		// nxdn_engine_set changed what passes it
+ 	volatile uint8_t seq;		// odd while the provider's task writes view
+diff --git a/core/radio/radio_nxdn.c b/core/radio/radio_nxdn.c
+index 896de05d..5bf2ac1d 100644
+--- a/core/radio/radio_nxdn.c
++++ b/core/radio/radio_nxdn.c
+@@ -820,6 +820,18 @@ bool radio_nxdn_poll(radio_nxdn_view_t *v)
+ 		n.src = ev.rx.have_vcall ? ev.rx.vcall.src : 0;
+ 		n.dst = ev.rx.have_vcall ? ev.rx.vcall.dst : 0;
+ 		n.emergency = ev.rx_active && ev.rx.have_vcall && (ev.rx.vcall.cc_opt & NXDN_CC_EMERGENCY) != 0;
++		n.dpmr = eng->cfg.dpmr_rx;
++		if (n.dpmr) {
++			char caller[DPMR_NAME_LEN];
++			bool group;
++
++			n.ran = ev.rx_calls ? ev.dpmr.cc : DPMR_CC_NONE;
++			n.src = dpmr_dialed(ev.dpmr.src, caller, &group);
++			n.dst = dpmr_dialed(ev.dpmr.dst, n.dst_name, &group);
++			if (n.dst != 0 && !group)
++				n.flags |= RADIO_NXDN_UNIT;
++			n.emergency = ev.rx_active && ev.dpmr.emergency;
++		}
+ 	}
+ 	settings_view(&n);
+ 	bool changed = memcmp(&n, v, sizeof(n)) != 0;
+diff --git a/core/radio/radio_nxdn.h b/core/radio/radio_nxdn.h
+index abbe4e75..746f1040 100644
+--- a/core/radio/radio_nxdn.h
++++ b/core/radio/radio_nxdn.h
+@@ -46,12 +46,14 @@ typedef struct {
+ #define RADIO_NXDN_TALK_UNIT	0x40u	// PTT calls a unit, else a group (the settings' unit_call)
+ #define RADIO_NXDN_9600		0x80u	// the rate in force is 9600 bit/s, else 4800
+ 
++#define DPMR_CC_NONE	0xFFu	// no channel code read yet (the same in nxdn_engine.h)
+ // The radio view's part (radio_view_t.nxdn): the call heard now, or the last one
+ typedef struct {
+ 	uint8_t flags;		// RADIO_NXDN_*
+ 	uint8_t tx;		// air_tx_state_t of the engine
+ 	bool tx_aes_ready;	// an active AES voice configuration has its key
++	bool dpmr;		// a dPMR channel: ran is the channel code (DPMR_CC_NONE unknown), src and dst as dialed
+ 	bool tx_scramble_ready;	// conventional scrambler TX has an installed key
+ 	uint8_t ran;		// the RAN of the call heard
+ 	uint8_t rx_ran;		// the settings' (0: any)
+ 	uint8_t tx_ran;
+@@ -60,8 +62,9 @@ typedef struct {
+ 	bool emergency;		// the call heard has the emergency bit
+ 	bool rx_crypto_pending;	// encrypted reception can still pass squelch once its metadata arrives
+ 	uint16_t fit;		// what the board's provider gives this rate (AIR_FIT_*), 0: nothing
+-	uint16_t src;		// the caller's unit ID, 0 not known yet
+-	uint16_t dst;		// the group or unit called
++	uint32_t src;		// the caller's unit ID, 0 not known yet
++	uint32_t dst;		// the group or unit called
++	char dst_name[8];	// dPMR: the group called when it has wildcards ("123456*"), else ""
+ 	uint16_t own_id;	// source unit ID sent on PTT
+ 	uint16_t talk;		// what PTT calls (the settings' tx_dst): a group, or a unit with RADIO_NXDN_TALK_UNIT
+ 	uint8_t trunk;		// RADIO_NXDN_TRUNK_* in force (the VFO's setting when the engine is off)
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index 8aa1cce0..0daf2b3d 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -7944,7 +7944,10 @@ static bool air_poll(radio_sm_t *sm)
+ #if CONFIG_NXDN
+ 	if (nxdn_now(sm)) {
+ 		bool updated = radio_nxdn_poll(&sm->view.nxdn);
+-		if (updated) {
++		if (updated && sm->view.nxdn.dpmr) {	// dPMR numbers are no one's DMR ID: no names from the contacts
++			sm->view.air_src_name[0] = '\0';
++			copy_name_sized(sm->view.air_dst_name, CODEPLUG_NAME_LEN + 1, sm->view.nxdn.dst_name);
++		} else if (updated) {
+ 			find_name(sm, sm->view.nxdn.src, false, sm->view.air_src_name);
+ 			find_name(sm, sm->view.nxdn.dst, (sm->view.nxdn.flags & RADIO_NXDN_UNIT) == 0,
+ 				  sm->view.air_dst_name);
+diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
+index 8d27f2a1..3a74dce0 100644
+--- a/core/ui/ui_screens.c
++++ b/core/ui/ui_screens.c
+@@ -2108,9 +2108,27 @@ static void draw_place(const radio_view_t *v, const ui_state_t *s)
+ }
+ 
+ #if CONFIG_NXDN
++// A dPMR call's channel code, with its emergency bit: "dPMR CC 12", "dPMR CC 12 Emergency"
++static void sb_dpmr_code(sbuf_t *b, const radio_view_t *v)
++{
++	sb_str(b, "dPMR");
++	if (v->nxdn.ran != DPMR_CC_NONE) {
++		sb_str(b, " CC ");
++		sb_u32(b, v->nxdn.ran, 1);
++	}
++	if (v->nxdn.emergency) {
++		sb_chr(b, ' ');
++		sb_str(b, TR(TITLE_EMERGENCY, "Emergency"));
++	}
++}
++
+ // What PTT calls on NXDN: a group, an individual, All call, or RAN only (no TX contact).
+ static void sb_nxdn_talk(sbuf_t *b, const radio_view_t *v)
+ {
++	if (v->nxdn.dpmr) {
++		sb_str(b, TR(WORD_RX_ONLY, "RX only"));
++		return;
++	}
+ 	bool unit = (v->nxdn.flags & RADIO_NXDN_TALK_UNIT) != 0;
+ 
+ 	if (!unit && v->nxdn.talk == 0) {
+@@ -2397,8 +2415,12 @@ static bool monitor_air_fields(sbuf_t *b, const radio_view_t *v)
+ #endif
+ #if CONFIG_NXDN
+ 	if (v->ch.mode == RADIO_MODE_NXDN && (v->nxdn.flags & RADIO_NXDN_RX)) {
+-		sb_str(b, "RAN ");
+-		sb_u32(b, v->nxdn.ran, 1);
++		if (v->nxdn.dpmr) {
++			sb_dpmr_code(b, v);
++		} else {
++			sb_str(b, "RAN ");
++			sb_u32(b, v->nxdn.ran, 1);
++		}
+ 		dst = v->nxdn.dst;
+ 		unit = (v->nxdn.flags & RADIO_NXDN_UNIT) != 0;
+ 	} else
+@@ -2556,9 +2578,13 @@ static void draw_chips(const radio_view_t *v, const ui_state_t *s)
+ 		x = draw_chip_dmon(f, x, y, w, v, s);
+ #if CONFIG_NXDN
+ 		sb_init(&b, buf, sizeof buf);
+-		sb_str(&b, "RAN ");
+-		sb_u32(&b, v->nxdn.tx_ran, 1);
+-		sb_str(&b, (v->nxdn.flags & RADIO_NXDN_9600) != 0 ? " 9600" : " 4800");
++		if (v->nxdn.dpmr) {
++			sb_str(&b, "dPMR 4800");	// receive only: nothing of ours is sent
++		} else {
++			sb_str(&b, "RAN ");
++			sb_u32(&b, v->nxdn.tx_ran, 1);
++			sb_str(&b, (v->nxdn.flags & RADIO_NXDN_9600) != 0 ? " 9600" : " 4800");
++		}
+ 		if (x + gfx_text_width(f, buf) <= w)
+ 			gfx_text(f, x, y, buf, ui_col.fg);
+ #endif
+@@ -3545,10 +3571,12 @@ typedef struct {
+ 	bool played, enc, unit;
+ 	const char *cipher;
+ 	uint32_t src, dst;
++	bool dialed;		// dst_name is the number called itself, with wildcards (dPMR), not a contact
+ } air_call_t;
+ 
+ static bool air_call(const radio_view_t *v, air_call_t *c)
+ {
++	c->dialed = false;
+ #if CONFIG_P25
+ 	if (v->ch.mode == RADIO_MODE_P25 && (v->p25.flags & RADIO_P25_RX) != 0) {
+ 		const radio_p25_view_t *p = &v->p25;
+@@ -3574,6 +3602,7 @@ static bool air_call(const radio_view_t *v, air_call_t *c)
+ 		c->dst_name = v->air_dst_name;
+ 		c->src = n->src;
+ 		c->dst = n->dst;
++		c->dialed = n->dpmr && n->dst_name[0] != '\0';
+ 		return true;
+ 	}
+ #endif
+@@ -3610,6 +3639,11 @@ static void sb_air_dst(sbuf_t *b, const air_call_t *c, bool name_first)
+ {
+ 	bool named = c->dst_name[0] != '\0' && !ui_name_is_id(c->dst_name, c->dst, c->unit);
+ 
++	if (c->dialed) {
++		sb_str(b, "TG ");
++		sb_str(b, c->dst_name);
++		return;
++	}
+ 	if (c->unit) {
+ 		sb_str(b, TR(CALL_VALUE_PRIVATE_TO, "Private to "));
+ 		if (named)
+@@ -4199,7 +4233,7 @@ static bool large_air_dst(sbuf_t *b, const radio_view_t *v, bool name_first)
+ 	if (c.dst == 0)
+ 		return false;
+ 	bool named = c.dst_name[0] != '\0' && !ui_name_is_id(c.dst_name, c.dst, c.unit);
+-	if (named && !name_first && !c.unit) {
++	if (named && !name_first && !c.unit && !c.dialed) {
+ 		sb_str(b, TEXT_ALT_OPEN);
+ 		sb_air_dst(b, &c, false);
+ 		sb_str(b, TEXT_ALT_NEXT);
+@@ -4671,6 +4705,10 @@ static void draw_tx(const radio_view_t *v, const ui_state_t *s)
+ #endif
+ #if CONFIG_NXDN
+ 	case RADIO_MODE_NXDN:
++		if (v->nxdn.dpmr) {
++			sb_str(&b, "dPMR 4800");
++			break;
++		}
+ 		sb_str(&b, "RAN ");
+ 		sb_u32(&b, v->nxdn.tx_ran, 1);
+ 		sb_str(&b, (v->nxdn.flags & RADIO_NXDN_9600) ? " 9600" : " 4800");
+@@ -4832,6 +4870,15 @@ static void classic_air_fields(const radio_view_t *v, bool rx, bool tx, char *ta
+ #endif
+ #if CONFIG_NXDN
+     case RADIO_MODE_NXDN:
++        if (v->nxdn.dpmr) {	// receive only: idle, there is no target of ours
++            if (!rx) sb_str(&b, TR(WORD_RX_ONLY, "RX only"));
++            else if (v->nxdn.dst) {
++                sb_str(&b, (v->nxdn.flags & RADIO_NXDN_UNIT) ? "ID " : "TG ");
++                if (v->nxdn.dst_name[0]) sb_str(&b, v->nxdn.dst_name); else sb_u32(&b, v->nxdn.dst, 1);
++            }
++            if (rx) sb_dpmr_code(&d, v); else sb_str(&d, "dPMR 4800");
++            break;
++        }
+         sb_str(&b, (v->nxdn.flags & (rx ? RADIO_NXDN_UNIT : RADIO_NXDN_TALK_UNIT)) ? "ID " : "TG ");
+         sb_u32(&b, rx ? v->nxdn.dst : v->nxdn.talk, 1);
+         if (rx && v->air_dst_name[0]) { sb_chr(&b, ' '); sb_str(&b, v->air_dst_name); }
+@@ -5004,7 +5051,11 @@ static bool classic_air_portrait(const radio_view_t *v, const ui_state_t *s)
+     }
+     // Fixed target and caller rows: no movement as a call starts or ends.
+     sb_init(&b, buf, sizeof buf);
+-    if (!analog) sb_str(&b, "To ");
++    bool to = !analog;
++#if CONFIG_NXDN
++    if (v->ch.mode == RADIO_MODE_NXDN && v->nxdn.dpmr && !rx) to = false;	// "RX only" is no target
++#endif
++    if (to) sb_str(&b, "To ");
+     sb_str(&b, target[0] ? target : "--");
+     factory_scroll(md, 0, y, w, buf, ui_col.fg, s->now_ms, 9, factory_centered());
+     y += md->h + 2;
+diff --git a/tests/host/nxdnEngineTest.c b/tests/host/nxdnEngineTest.c
+index d50a1428..28926146 100644
+--- a/tests/host/nxdnEngineTest.c
++++ b/tests/host/nxdnEngineTest.c
+@@ -1094,6 +1094,100 @@ static void testDpmrReceive(void)
+ 	nxdn_engine_end(&r[0].e);
+ }
+ 
++// One 80 ms frame as ETSI TS 102 658 clauses 5.2.1.1 and 7 build it: sync or channel code, control channel, voice
++static void dpmr_send(uint8_t fn, uint16_t half, bool emergency, uint32_t code)
++{
++	static const uint8_t parity[8] = {14, 7, 10, 5, 11, 12, 6, 3};
++	uint8_t frame[48], data[6] = { (uint8_t)(fn << 6 | half >> 6), (uint8_t)(half << 2), (uint8_t)(0x08 | emergency << 2) };
++	uint32_t head = fn & 1u ? code : 0x5FF77D;
++	uint16_t words[6], pn = 0x1FF;
++	uint8_t crc = 0;
++
++	memset(frame, 0x11, sizeof frame);
++	memset(frame + 3, 0, 9);
++	frame[0] = (uint8_t)(head >> 16);
++	frame[1] = (uint8_t)(head >> 8);
++	frame[2] = (uint8_t)head;
++	for (unsigned i = 0; i < 41; i++) {
++		unsigned top = (crc >> 6 ^ data[i / 8] >> (7 - i % 8)) & 1u;
++		crc = (uint8_t)((crc << 1 & 0x7F) ^ (top ? 9 : 0));
++	}
++	data[5] |= crc;
++	for (unsigned i = 0; i < 6; i++) {
++		words[i] = (uint16_t)(data[i] << 4);
++		for (unsigned j = 0; j < 8; j++)
++			if (data[i] >> (7 - j) & 1u)
++				words[i] ^= parity[j];
++	}
++	for (unsigned i = 0; i < 72; i++) {
++		frame[3 + i / 8] |= (uint8_t)(((words[i % 6] >> (11 - i / 6) ^ pn) & 1u) << (7 - i % 8));
++		pn = (uint16_t)(pn >> 1 | ((pn ^ pn >> 4) & 1u) << 8);
++	}
++	for (unsigned pos = 0; pos < sizeof frame; pos += 12)
++		deliver(&prov[0], frame + pos, 48);
++}
++
++static void dpmr_superframe(uint32_t dst, uint32_t src, bool emergency, uint32_t code, uint8_t first)
++{
++	for (uint8_t fn = first; fn < 4; fn++)
++		dpmr_send(fn, (uint16_t)((fn < 2 ? dst : src) >> (fn & 1u ? 0 : 12) & 0xFFF), emergency, code);
++}
++
++static void testDpmrCall(void)
++{
++	nxdn_engine_cfg_t cfg = base_cfg(false);
++	nxdn_engine_view_t v;
++
++	cfg.dpmr_rx = true;
++	begin(0, &cfg, &hooks);
++	dpmr_superframe(0x1B91FD, 0x2FD540, false, 0xD5DFFF, 0);
++	dpmr_superframe(0x1B91FD, 0x2FD540, false, 0xD5DFFF, 0);
++	nxdn_engine_view(&r[0].e, &v);
++	CHECK(v.rx_active && v.dpmr.dst == 0x1B91FD && v.dpmr.src == 0x2FD540 && v.dpmr.cc == 38 && !v.dpmr.emergency,
++	      "dPMR caller, called number and channel code");
++	dpmr_superframe(0x1B91FD, 0x123456, false, 0xD5DFFF, 0);
++	nxdn_engine_view(&r[0].e, &v);
++	CHECK(v.dpmr.src == 0x2FD540, "another caller read once does not replace the one shown");
++	dpmr_superframe(0x1B91FD, 0x123456, false, 0xD5DFFF, 0);
++	nxdn_engine_view(&r[0].e, &v);
++	CHECK(v.dpmr.src == 0x123456, "read twice it does");
++	nxdn_engine_end(&r[0].e);
++
++	// Joined at the third frame: the caller first, the number called in the next superframe. One wrong symbol in the code
++	begin(0, &cfg, &hooks);
++	dpmr_superframe(0x05FFFF, 0x05FFFF, true, 0x575F77 ^ 0x000800, 2);
++	nxdn_engine_view(&r[0].e, &v);
++	CHECK(v.dpmr.src == 0x05FFFF && v.dpmr.dst == 0 && v.dpmr.cc == 0 && v.dpmr.emergency, "dPMR late entry, emergency");
++	dpmr_superframe(0x05FFFF, 0x05FFFF, true, 0x575F77, 0);
++	nxdn_engine_view(&r[0].e, &v);
++	CHECK(v.dpmr.dst == 0x05FFFF, "dPMR called number after late entry");
++	nxdn_engine_end(&r[0].e);
++
++	// Every channel code of table 6.1
++	static const uint32_t codes[64] = { 0x575F77, 0x577577, 0x57DD75, 0x57F775, 0x55577D, 0x557D7D, 0x55D57F, 0x55FF7F, 0x5F555F, 0x5F7F5F, 0x5FD75D, 0x5FFD5D, 0x5D5D55, 0x5D7755, 0x5DDF57, 0x5DF557, 0x775DD7, 0x7777D7, 0x77DFD5, 0x77F5D5, 0x7555DD, 0x757FDD, 0x75D7DF, 0x75FDDF, 0x7F57FF, 0x7F7DFF, 0x7FD5FD, 0x7FFFFD, 0x7D5FF5, 0x7D75F5, 0x7DDDF7, 0x7DF7F7, 0xD755F7, 0xD77FF7, 0xD7D7F5, 0xD7FDF5, 0xD55DFD, 0xD577FD, 0xD5DFFF, 0xD5F5FF, 0xDF5FDF, 0xDF75DF, 0xDFDDDD, 0xDFF7DD, 0xDD57D5, 0xDD7DD5, 0xDDD5D7, 0xDDFFD7, 0xF75757, 0xF77D57, 0xF7D555, 0xF7FF55, 0xF55F5D, 0xF5755D, 0xF5DD5F, 0xF5F75F, 0xFF5D7F, 0xFF777F, 0xFFDF7D, 0xFFF57D, 0xFD5575, 0xFD7F75, 0xFDD777, 0xFDFD77 };
++	for (uint8_t n = 0; n < 64; n++) {
++		begin(0, &cfg, &hooks);
++		dpmr_superframe(1, 2, false, codes[n], 0);
++		nxdn_engine_view(&r[0].e, &v);
++		CHECK(v.dpmr.cc == n, "dPMR channel code");
++		nxdn_engine_end(&r[0].e);
++	}
++
++	// Table A.2 of the standard, the calls to all and a Common ID
++	static const struct { uint32_t air, number; const char *name; bool group; } dial[] = {
++		{ 0x1B91FD, 1234567, "", false }, { 0x68BF08, 4689560, "468956*", true }, { 0x02C00A, 123450, "012345*", true },
++		{ 0x02C00B, 123460, "", false }, { 0xDF6767, 9990000, "999****", true }, { 0xF8339D, 9999999, "1******", true },
++		{ 0xF833A6, 9999999, "*******", true }, { 0x05FFFF, 5, "", true }, { 0xFFFFFF, 255, "*******", true },
++		{ 0xE00000, 0, "", true }, { 0, 0, "", true },
++	};
++	for (unsigned i = 0; i < sizeof dial / sizeof dial[0]; i++) {
++		char name[DPMR_NAME_LEN];
++		bool group;
++		uint32_t number = dpmr_dialed(dial[i].air, name, &group);
++		CHECK(number == dial[i].number && !strcmp(name, dial[i].name) && group == dial[i].group, "dPMR address as dialed");
++	}
++}
++
+ int main(int argc, char **argv)
+ {
+ 	if (argc == 2) {
+@@ -1102,6 +1196,7 @@ int main(int argc, char **argv)
+ 		return failures ? 1 : 0;
+ 	}
+ 	testDpmrReceive();
++	testDpmrCall();
+ 	testCall(false);
+ 	testCall(true);
+ 	testDoubledTxLead();
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index 2ffcef39..36884641 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -4433,6 +4433,41 @@ static bool run_token(char *t, char *err, size_t len)
+ 		advance(300);
+ 		return true;
+ 	}
++#endif
++#if CONFIG_NXDN
++	if (strcmp(t, "dpmrrx") == 0) {	// a dPMR channel; dpmrrx:<src>,<dst or 1234**>,<channel code>[,e]: a call on it
++		unsigned src = 0, ran = 0;
++		char dst[8] = "", e = 0;
++		int n = arg ? sscanf(arg, "%u,%7[0-9*],%u,%c", &src, dst, &ran, &e) : 0;
++		view.ch.mode = RADIO_MODE_NXDN;
++		view.ch.kind = CODEPLUG_KIND_DPMR;
++		view.ch.rx_only = true;
++		view.nxdn.dpmr = true;
++		view.nxdn.flags = RADIO_NXDN_ON;
++		view.air_src_name[0] = view.air_dst_name[0] = view.nxdn.dst_name[0] = '\0';
++		if (n >= 3) {
++			view.nxdn.flags |= RADIO_NXDN_RX | RADIO_NXDN_PLAYED;
++			view.nxdn.src = src;
++			if (strchr(dst, '*') != NULL) {
++				snprintf(view.nxdn.dst_name, sizeof view.nxdn.dst_name, "%s", dst);
++				snprintf(view.air_dst_name, sizeof view.air_dst_name, "%s", dst);
++				for (char *p = dst; *p; p++)
++					if (*p == '*')
++						*p = '0';
++			} else {
++				view.nxdn.flags |= RADIO_NXDN_UNIT;
++			}
++			view.nxdn.dst = (uint32_t)atoi(dst);
++			view.nxdn.ran = (uint8_t)ran;
++			view.nxdn.emergency = n == 4;
++			view.rssi_dbm = -75;
++		}
++		view.state = n >= 3 ? RS_RX : RS_IDLE;
++		view.last_rx_ms = now_ms;
++		changed();
++		advance(300);
++		return true;
++	}
+ #endif
+ 	if (strcmp(t, "rxmeta") == 0 && arg != NULL) {
+ 		unsigned ts, cc;
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index af9a4bf8..4071b878 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -1880,6 +1880,11 @@ static const flow_t flows_k[] = {
+ 	  "shows=RAN_22_TG_Dispatch", 0, false },
+ 	{ "K NXDN monitor shows the received RAN and TG", "nxdn dlmode:nxdn mon wait:4000",
+ 	  "nxdnrx:22,3100", "shows=RAN_22_TG_3100", 0, false },
++	// A dPMR call: who calls whom, with its wildcards, and nothing of NXDN's RAN
++	{ "K dPMR call to a unit", "nxdn dpmrrx", "dpmrrx:2141234,2145678,38", "shows=2141234 shows=2145678 hides=RAN", 0, false },
++	{ "K dPMR call to a group by wildcards", "nxdn dpmrrx", "dpmrrx:2141234,21456**,38",
++	  "shows=ID_2141234 shows=TG_21456** hides=RAN", 0, false },
++	{ "K dPMR idle: receive only, no target", "nxdn", "dpmrrx", "shows=RX_only hides=RAN hides=TG", 0, false },
+ #endif
+ 	{ "K a key set to key lock", "", "lockkey", "locked=1", 1, false },
+ 	{ "K key lock unlocks too", "lockkey", "lockkey", "locked=0", 1, false },

@@ -1,0 +1,183 @@
+SPDX-License-Identifier: AGPL-3.0-only
+Copyright (c) 2026 EA1NK
+
+A dPMR channel shows its own channel code, ID and destination in Quick settings (OK opens its editor) and its calls
+in Recent, not NXDN's RAN and talk group.
+
+diff --git a/core/radio/radio_nxdn.c b/core/radio/radio_nxdn.c
+index 5e6862fc..169ab761 100644
+--- a/core/radio/radio_nxdn.c
++++ b/core/radio/radio_nxdn.c
+@@ -795,6 +795,10 @@ static void settings_view(radio_nxdn_view_t *n)
+ 	else
+ 		n->own_id = s.unit_id != 0 ? s.unit_id : nxdn_radio_unit_id();
+ 	n->talk = s.tx_dst;
++	if (eng != NULL && eng->cfg.dpmr_rx) {	// nor a RAN or talk group: the channel code PTT sends, and talk_name
++		n->tx_ran = eng->cfg.dpmr_can_tx ? eng->cfg.dpmr_call.code : DPMR_CC_NONE;
++		n->talk = 0;
++	}
+ 	n->fit = (uint16_t)radio_nxdn_fit(s.rate9600);
+ 	n->trunk = eng != NULL ? (trunked ? trunk_mode : RADIO_NXDN_TRUNK_OFF) : set.trunk;
+ 	n->tstate = !trunked || eng == NULL ? RADIO_NXDN_TS_OFF :
+@@ -864,6 +868,7 @@ bool radio_nxdn_poll(radio_nxdn_view_t *v)
+ 			// What PTT calls, for the screens
+ 			if (eng->cfg.dpmr_can_tx)
+ 				(void)dpmr_address_text(eng->cfg.dpmr_call.dst, eng->cfg.dpmr.csf, n.talk_name);
++			(void)dpmr_address_text(eng->cfg.dpmr.own, eng->cfg.dpmr.csf, n.own_name);
+ 		}
+ 	}
+ 	settings_view(&n);
+diff --git a/core/radio/radio_nxdn.h b/core/radio/radio_nxdn.h
+index 9ebb2ac5..033db5cc 100644
+--- a/core/radio/radio_nxdn.h
++++ b/core/radio/radio_nxdn.h
+@@ -67,6 +67,7 @@ typedef struct {
+ 	uint32_t dst;		// the group or unit called
+ 	char dst_name[8];	// dPMR: the group called when it has wildcards ("123456*"), else ""
+ 	char talk_name[8];	// dPMR: what PTT calls, as dialed; "" when the channel can't transmit
++	char own_name[8];	// dPMR: our address on the channel, as dialed; "" none
+ 	uint16_t own_id;	// source unit ID sent on PTT
+ 	uint16_t talk;		// what PTT calls (the settings' tx_dst): a group, or a unit with RADIO_NXDN_TALK_UNIT
+ 	uint8_t trunk;		// RADIO_NXDN_TRUNK_* in force (the VFO's setting when the engine is off)
+diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
+index dad632f3..b209fed9 100644
+--- a/core/ui/ui_app.c
++++ b/core/ui/ui_app.c
+@@ -559,6 +559,18 @@ static void recent_air_update(const radio_view_t *v)
+ 		}
+ #endif
+ #if CONFIG_NXDN
++		if (r.mode == RADIO_MODE_NXDN && v->nxdn.dpmr) {
++			// The number as dialed; with wildcards (0 in the number) the name says it, as for a call heard
++			const char *to = v->nxdn.talk_name;
++			bool wild = strchr(to, '*') != NULL;
++			for (const char *p = to; *p; p++)
++				r.dst = r.dst * 10u + (*p == '*' ? 0u : (uint32_t)(*p - '0'));
++			r.group = wild || strlen(to) < 7;	// a Common ID is every radio's that has it
++			str_copy(r.name, sizeof r.name, wild ? to : "");
++			if (to[0] != '\0')
++				recent_add(&r);
++			return;
++		}
+ 		if (r.mode == RADIO_MODE_NXDN) {
+ 			r.dst = v->nxdn.talk;
+ 			r.group = (v->nxdn.flags & RADIO_NXDN_TALK_UNIT) == 0;
+@@ -2337,6 +2349,14 @@ static void quick_activate(int tile)
+ 		quick_unavailable(kind);
+ 		return;
+ 	}
++#if CONFIG_NXDN
++	// A dPMR channel's code, own ID and destination are the channel's: its editor changes them
++	if (view->ch.kind == CODEPLUG_KIND_DPMR && !view->vfo &&
++	    (kind == QT_AIR_CODE || kind == QT_DPMR_ID || kind == QT_AIR_TG)) {
++		ui_push(SCR_CHANNEL, view->channel_number);
++		return;
++	}
++#endif
+ 	switch (kind) {
+ 	case QT_BANDWIDTH: {
+ 		bool wide = !view->bcast && view->ch.bw != RADIO_BW_25K;
+diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
+index 9000ed64..d3b85480 100644
+--- a/core/ui/ui_screens.c
++++ b/core/ui/ui_screens.c
+@@ -7129,6 +7129,10 @@ uint8_t ui_quick_kind(int pos, const radio_view_t *v)
+ 		return QT_POWER;
+ 	if (pos == 8 && ui_talkaround_available(v))
+ 		return QT_TALKAROUND;
++#if CONFIG_NXDN
++	if (pos == 2 && v->ch.kind == CODEPLUG_KIND_DPMR && !v->vfo)
++		return QT_DPMR_ID;	// Tone is FM's
++#endif
+ 	if (!v->vfo && pos == 3)
+ 		return QT_TO_VFO;	// a channel's tile 4 copies it to the VFO; the VFO's stays Mode
+ #if CONFIG_AIR_AES
+@@ -7196,6 +7200,7 @@ bool ui_quick_tile(int tile, const radio_view_t *v, const ui_state_t *s, char *l
+ 		[QT_SPLIT] = TRN(QUICK_LABEL_TX_FREQ, TEXT_ALT_OPEN "TX freq" TEXT_ALT_NEXT "TXFreq" TEXT_ALT_CLOSE),
+ 		[QT_AIR_CODE] = TRN(QUICK_LABEL_CODE, "Code"),
+ 		[QT_AIR_TG] = TRX(QUICK_LABEL_TG, "TG"),
++		[QT_DPMR_ID] = TRX(QUICK_LABEL_DPMR_ID, "ID"),
+ 		[QT_YSF_DEST] = TRN(QUICK_LABEL_DEST, TEXT_ALT_OPEN "Destination" TEXT_ALT_NEXT "Dest" TEXT_ALT_CLOSE),
+ 		[QT_TALKAROUND] = TRN(QUICK_LABEL_TALKAROUND, TEXT_ALT_OPEN "Talkaround" TEXT_ALT_NEXT "TalkAr" TEXT_ALT_CLOSE),
+ 		[QT_NXDN_TRUNK] = TRN(QUICK_LABEL_TRUNK, "Trunk"),
+@@ -7239,8 +7244,29 @@ bool ui_quick_tile(int tile, const radio_view_t *v, const ui_state_t *s, char *l
+ 		sb_str(&b, v->ch.mode == RADIO_MODE_P25 ? tr(TRX(CHAN_LABEL_NAC, "NAC")) :
+ 			v->ch.mode == RADIO_MODE_NXDN ? "RAN" : "DG-ID");
+ 	}
++#if CONFIG_NXDN
++	bool dpmr = v->ch.kind == CODEPLUG_KIND_DPMR && !v->vfo;
++	if (dpmr && (kind == QT_AIR_CODE || kind == QT_AIR_TG)) {
++		sb_init(&b, label, label_len);
++		sb_chr(&b, (char)('1' + tile));
++		sb_str(&b, kind == QT_AIR_CODE ? "CC" : "Dest");
++		sb_init(&b, value, value_len);
++		if (kind == QT_AIR_TG)
++			sb_str(&b, v->nxdn.talk_name[0] ? v->nxdn.talk_name : "--");
++		else if (v->nxdn.tx_ran != DPMR_CC_NONE)
++			sb_u32(&b, v->nxdn.tx_ran, 1);
++		else
++			sb_str(&b, "--");
++		return true;
++	}
++#endif
+ 	sb_init(&b, value, value_len);
+ 	switch (kind) {
++#if CONFIG_NXDN
++	case QT_DPMR_ID:
++		sb_str(&b, v->nxdn.own_name[0] ? v->nxdn.own_name : "--");
++		return true;
++#endif
+ 	case QT_POWER:
+ 		if (v->power != channel_power(v))
+ 			sb_str(&b, GLYPH_DOT);
+diff --git a/core/ui/ui_screens.h b/core/ui/ui_screens.h
+index 79b2762f..2a568d11 100644
+--- a/core/ui/ui_screens.h
++++ b/core/ui/ui_screens.h
+@@ -178,6 +178,7 @@ enum {
+ 	QT_SPLIT,		// in the VFO, in place of QT_MONITOR (FM) / QT_PRIVACY (DMR): the TX frequency or offset
+ 	QT_AIR_CODE,		// P25 NAC, NXDN RAN or YSF DG-ID (tile 2 on those modes)
+ 	QT_AIR_TG,		// the talk group PTT calls (P25/NXDN, tile 8)
++	QT_DPMR_ID,		// a dPMR channel's own ID (tile 3); its code and destination are QT_AIR_CODE and QT_AIR_TG
+ 	QT_YSF_DEST,		// the YSF destination PTT calls (tile 8)
+ 	QT_YSF_WX,		// WIRES-X on YSF (tile 9)
+ 	QT_YSF_DT,		// the YSF VFO voice data type (tile 3)
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index 5334721a..a5f87a35 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -4578,6 +4578,20 @@ static bool run_token(char *t, char *err, size_t len)
+ 	}
+ #endif
+ #if CONFIG_NXDN
++	if (strcmp(t, "dpmrch") == 0) {	// a dPMR channel that transmits: 5 calls 7 (Common IDs) with channel code 12
++		view.ch.mode = RADIO_MODE_NXDN;
++		view.ch.kind = CODEPLUG_KIND_DPMR;
++		view.ch.rx_only = false;
++		view.nxdn.dpmr = true;
++		view.nxdn.flags = RADIO_NXDN_ON;
++		view.nxdn.tx_ran = 12;
++		view.nxdn.talk = 0xFFFF;	// what an NXDN channel without a group has: never shown here
++		strcpy(view.nxdn.talk_name, "7");
++		strcpy(view.nxdn.own_name, "5");
++		changed();
++		advance(300);
++		return true;
++	}
+ 	if (strcmp(t, "dpmrrx") == 0) {	// a dPMR channel; dpmrrx:<src>,<dst or 1234**>,<channel code>[,e]: a call on it
+ 		unsigned src = 0, ran = 0;
+ 		char dst[8] = "", e = 0;
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index 64daa07d..98dc4320 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -1935,6 +1935,9 @@ static const flow_t flows_k[] = {
+ 	{ "K dPMR call to a unit", "nxdn dpmrrx", "dpmrrx:2141234,2145678,38", "shows=2141234 shows=2145678 hides=RAN", 0, false },
+ 	{ "K dPMR call to a group by wildcards", "nxdn dpmrrx", "dpmrrx:2141234,21456**,38",
+ 	  "shows=ID_2141234 shows=TG_21456** hides=RAN", 0, false },
++	{ "K dPMR quick settings: its code, ID and destination", "nxdn dpmrch", "quick",
++	  "shows=CC shows=12 shows=ID shows=5 shows=Dest shows=7 hides=65535 hides=RAN hides=TG", 1, false },
++	{ "K dPMR quick settings: OK opens the channel", "nxdn dpmrch", "quick 8", "screen=channel", 2, false },
+ 	{ "K dPMR idle: receive only, no target", "nxdn", "dpmrrx", "shows=RX_only hides=RAN hides=TG", 0, false },
+ #endif
+ 	{ "K a key set to key lock", "", "lockkey", "locked=1", 1, false },

@@ -1,0 +1,678 @@
+diff --git a/core/aprs/aprs.c b/core/aprs/aprs.c
+index a66697f1..75bc2396 100644
+--- a/core/aprs/aprs.c
++++ b/core/aprs/aprs.c
+@@ -42,7 +42,8 @@ void aprs_cfg_default(aprs_cfg_t *c)
+ 	c->rx_on = c->messaging;
+ }
+ 
+-static void cfg_from_settings(const settings_t *s, aprs_cfg_t *c)
++// noinline: LTO would copy it into its callers, which costs flash
++static __attribute__((noinline)) void cfg_from_settings(const settings_t *s, aprs_cfg_t *c)
+ {
+ 	aprs_cfg_default(c);
+ 	if (s->aprs_stored != 1) {
+diff --git a/core/codeplug/codeplug_kv.c b/core/codeplug/codeplug_kv.c
+index a3ea468a..0a301d89 100644
+--- a/core/codeplug/codeplug_kv.c
++++ b/core/codeplug/codeplug_kv.c
+@@ -135,7 +135,8 @@ codeplug_kv_state_t codeplug_kv_check(const uint8_t *sector)
+ 												 CODEPLUG_KV_BAD;
+ }
+ 
+-void codeplug_kv_begin(codeplug_kv_cursor_t *c, uint16_t lo, uint16_t hi)
++// noinline: LTO would copy it into its callers, which costs flash
++__attribute__((noinline)) void codeplug_kv_begin(codeplug_kv_cursor_t *c, uint16_t lo, uint16_t hi)
+ {
+ 	memset(c, 0, sizeof(*c));
+ 	c->lo = lo != 0 ? lo : 1u;		// 0x0000 and 0xFFFF are no keys
+diff --git a/core/codeplug/zone_import.c b/core/codeplug/zone_import.c
+index 749b66f0..bf5f797e 100644
+--- a/core/codeplug/zone_import.c
++++ b/core/codeplug/zone_import.c
+@@ -861,7 +861,8 @@ zone_import_status_t zone_import_channel(const uint8_t *record, int length, uint
+ 
+ // --- Export ---
+ 
+-static void channel_on_air(const channel_t *ch, zsChannel_t *z)
++// noinline: LTO would copy it into both its calls, which costs flash
++static __attribute__((noinline)) void channel_on_air(const channel_t *ch, zsChannel_t *z)
+ {
+ 	memset(z, 0, sizeof(*z));
+ 	strncpy(z->name, ch->name, ZS_NAME_MAX);
+diff --git a/core/dmr/call/dmr_call.c b/core/dmr/call/dmr_call.c
+index 242ce797..5f1d3bb7 100644
+--- a/core/dmr/call/dmr_call.c
++++ b/core/dmr/call/dmr_call.c
+@@ -128,6 +128,7 @@ static struct {
+ 	int8_t le_cc;		// -1 until a good EMB gives the CC
+ 	dmr_burst_t le_burst;
+ 	uint32_t le_burst_slot;
++	bool emg_wait;		// the call's emergency option came in one embedded LC only (emg_confirm)
+ 	// PI header heard before the call was (late entry after a missed voice LC header)
+ 	bool pi_pending;
+ 	uint32_t pi_pending_ms;
+@@ -646,14 +647,29 @@ static bool rx_resuming(const uint8_t lc[DMR_LC_BYTES], const dmr_burst_t *b, ui
+ }
+ 
+ // A voice LC (header, or embedded) for our slot: a new call, or a new talker on the call being heard
++// The emergency option from an embedded LC counts once a second embedded LC agrees, one superframe later: its 5-bit
++// checksum lets a corrupted LC through now and then (RadioFoundry issue 1652, from #2171), and a false alert is loud
++static void emg_confirm(void)
++{
++	if (!s.emg_wait)
++		return;
++	s.emg_wait = false;
++	s.view.caller.emergency = true;
++	stats.rx_emergency_calls++;
++	s.dirty = true;
++}
++
+ static void rx_lc(const uint8_t lc[DMR_LC_BYTES], const dmr_burst_t *b, bool late, uint32_t now)
+ {
+ 	dmr_lc_t l;
+ 
+ 	if (!dmr_lc_is_voice(lc))
+ 		return;
+-	if (s.rx != RXC_NONE && memcmp(lc, s.call_lc, DMR_LC_BYTES) == 0)
++	if (s.rx != RXC_NONE && memcmp(lc, s.call_lc, DMR_LC_BYTES) == 0) {
++		if (late)
++			emg_confirm();
+ 		return;
++	}
+ 	dmr_lc_unpack(lc, &l);
+ 	if (s.cfg.capplus && (l.flco != DMR_FLCO_GROUP_VOICE || l.dst != s.cfg.talk_target.id))
+ 		return;
+@@ -704,7 +720,9 @@ static void rx_lc(const uint8_t lc[DMR_LC_BYTES], const dmr_burst_t *b, bool lat
+ 	bool was_encrypted = (same_voice && c->encrypted && !named_now) || s.emb_private;
+ 
+ 	c->encrypted = (l.svc & DMR_SVC_PRIVACY) != 0 || was_encrypted || (named_now && c->pi_header);
+-	c->emergency = (l.svc & DMR_SVC_EMERGENCY) != 0;
++	// From a header (FEC and CRC), at once; from an embedded LC, once the next one agrees
++	s.emg_wait = late && (l.svc & DMR_SVC_EMERGENCY) != 0;
++	c->emergency = !late && (l.svc & DMR_SVC_EMERGENCY) != 0;
+ 	c->late_entry = late;
+ 	memcpy(c->alias, s.ta.text, sizeof(c->alias));
+ 	c->alias_complete = s.ta.complete;
+@@ -1165,6 +1183,8 @@ static void rx_embedded(const dmr_burst_t *b, uint32_t now)
+ 		if (memcmp(b->lc, s.call_lc, DMR_LC_BYTES) != 0) {
+ 			rx_lc(b->lc, b, true, now);	// a new talker without a header (repeater)
+ 			s.have_index = false;
++		} else if (s.rx != RXC_NONE) {
++			emg_confirm();
+ 		}
+ 	} else if (flco >= DMR_FLCO_TA_HEADER && flco <= DMR_FLCO_TA_BLOCK3) {
+ #if CONFIG_DMR_TALKER_ALIAS
+diff --git a/core/dmr/dmrData.c b/core/dmr/dmrData.c
+index 94c3a732..bf9c5ba4 100644
+--- a/core/dmr/dmrData.c
++++ b/core/dmr/dmrData.c
+@@ -30,7 +30,8 @@ static bool    rxCollecting = false;
+ static uint8_t rxBlocksReceived;
+ static uint16_t rxBytes;
+ 
+-static void putId(uint8_t *p, uint32_t id)
++// noinline: LTO would copy it into its callers, which costs flash
++static __attribute__((noinline)) void putId(uint8_t *p, uint32_t id)
+ {
+ 	p[0] = (id >> 16) & 0xFF;
+ 	p[1] = (id >> 8) & 0xFF;
+@@ -59,7 +60,8 @@ static uint32_t getU32(const uint8_t *p)
+ 	return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+ }
+ 
+-uint32_t dmrDataIdAddress(bool group, uint32_t id)
++// noinline: LTO would copy it into its callers, which costs flash
++__attribute__((noinline)) uint32_t dmrDataIdAddress(bool group, uint32_t id)
+ {
+ 	return ((uint32_t)(group ? CAI_NETWORK_GROUP : CAI_NETWORK_INDIVIDUAL) << 24) | (id & 0xFFFFFF);
+ }
+diff --git a/core/radio/radio_p25.c b/core/radio/radio_p25.c
+index 69f5b820..4a54c061 100644
+--- a/core/radio/radio_p25.c
++++ b/core/radio/radio_p25.c
+@@ -539,7 +539,8 @@ static void trunk_service(p25_mem_t *m)
+ 	tview.seq++;
+ }
+ 
+-void radio_p25_trunk_view(radio_p25_trunk_view_t *out)
++// noinline: LTO would copy it into its one caller as a load and a store per field, which costs flash
++__attribute__((noinline)) void radio_p25_trunk_view(radio_p25_trunk_view_t *out)
+ {
+ 	uint8_t seq;
+ 
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index 0ef9a208..1460ecb6 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -192,4 +192,12 @@ static inline bool air_mode(uint8_t mode)
+ 	       (CONFIG_DSTAR && mode == RADIO_MODE_DSTAR);
+ }
++
++// The receive and transmit filter: 12.5 kHz in DMR and the air modes, the stored bandwidth otherwise (FM, AUTO, TETRA).
++// A DMR channel or VFO can hold 25 kHz (an FM setting kept across a mode change, or a CPS that set it), and the wide
++// filter breaks DMR (RadioFoundry #297, from #2171)
++static inline radio_bw_t mode_bw(uint8_t mode, uint8_t bw)
++{
++	return mode == RADIO_MODE_DMR || air_mode(mode) ? RADIO_BW_12K5 : (radio_bw_t)bw;
++}
+ // What a scan stop hears of an air mode's call (air_heard)
+ enum { AIR_HEARD_NONE, AIR_HEARD_PENDING, AIR_HEARD_PLAYED, AIR_HEARD_OTHER };
+@@ -974,6 +982,7 @@ static void mdc_rx_stop(radio_sm_t *sm);
+ #if CONFIG_CW
+ static void cw_receive_stop(radio_sm_t *sm);
+ #endif
++static void dmr_end_keep(radio_sm_t *sm, bool keep);
+ #if CONFIG_AIR
+ // Not inlined: tune's frame is on the radio task's deepest path
+ static void air_stop(radio_sm_t *sm) __attribute__((noinline));
+@@ -2820,8 +2829,9 @@ static void dmr_reconfigure_sfr(radio_sm_t *sm)
+ 	dmr_reconfigure(sm);
+ }
+ 
+-// Leaving DMR (or into hotspot mode): drop any transmission, stop the stack and the PCM stream
+-static void dmr_end(radio_sm_t *sm)
++// Leaving DMR (or into hotspot mode): drop any transmission, stop the stack and the PCM stream. A pause that comes
++// back to the same channel (an FM APRS beacon, a roam probe) keeps the channel's talk target and hear all latch (RadioFoundry #2112)
++static void dmr_end_keep(radio_sm_t *sm, bool keep)
+ {
+ #if CONFIG_AIR
+ 	air_stop(sm);
+@@ -2844,13 +2854,15 @@ static void dmr_end(radio_sm_t *sm)
+ 	sm->view.dmr.sfr_role = SFR_ROLE_OFF;	// no role in force outside DMR (the VFO keeps its stored one in FM)
+ 	sm->view.dmr.sfr_inbound = 0;
+ #endif
+-	sm->manual = false;		// a chosen talk target ends with the channel
+-	sm->view.dmr.target_manual = false;
+-	sm->one_shot = false;
+-	sm->view.dmr.one_shot = false;
+-	sm->hear_all_latch = false;	// and so does the hear all latch
+-	sm->view.dmr.hear_all_latch = false;
+-	sm->view.dmr.hear_all = false;
++	if (!keep) {
++		sm->manual = false;		// a chosen talk target ends with the channel
++		sm->view.dmr.target_manual = false;
++		sm->one_shot = false;
++		sm->view.dmr.one_shot = false;
++		sm->hear_all_latch = false;	// and so does the hear all latch
++		sm->view.dmr.hear_all_latch = false;
++		sm->view.dmr.hear_all = false;
++	}
+ 	memset(&sm->view.dmr.call, 0, sizeof(sm->view.dmr.call));
+ 	sm->view.dmr.active = false;
+ 	sm->view.dmr.state = RDMR_IDLE;
+@@ -2858,6 +2870,11 @@ static void dmr_end(radio_sm_t *sm)
+ 	sm->view.dmr.alias[0] = '\0';
+ }
+ 
++static void dmr_end(radio_sm_t *sm)
++{
++	dmr_end_keep(sm, false);
++}
++
+ static uint8_t dmr_deny_reason(uint8_t err)
+ {
+ 	switch (err) {
+@@ -3310,7 +3327,7 @@ static void dmr_ptt_down(radio_sm_t *sm, uint32_t now_ms)
+ 	}
+ 	if (!sm->dmr_keyed) {
+ 		static const subtone_t none = { TONE_NONE, 0 };
+-		if (!key_tx(sm, radio_tx_frequency(&sm->view), (radio_bw_t)ch->bw, sm->view.power, &none)) {
++		if (!key_tx(sm, radio_tx_frequency(&sm->view), mode_bw(ch->mode, ch->bw), sm->view.power, &none)) {
+ 			deny(sm, board_refusal());
+ 			return;
+ 		}
+@@ -3446,7 +3463,7 @@ static bool data_send(radio_sm_t *sm, const dmrBurst_t *bursts, int count)
+ 	if (!sm->dmr_keyed) {
+ 		static const subtone_t none = { TONE_NONE, 0 };
+ 		const channel_t *ch = &sm->view.ch;
+-		if (!key_tx(sm, radio_tx_frequency(&sm->view), (radio_bw_t)ch->bw, sm->view.power, &none)) {
++		if (!key_tx(sm, radio_tx_frequency(&sm->view), mode_bw(ch->mode, ch->bw), sm->view.power, &none)) {
+ 			return false;
+ 		}
+ 		sm->dmr_keyed = true;
+@@ -4090,7 +4107,7 @@ static void t3_send(radio_sm_t *sm, const t3_act_t *a, uint32_t now_ms)
+ 	}
+ 	if (!sm->dmr_keyed) {
+ 		static const subtone_t none = { TONE_NONE, 0 };
+-		if (!key_tx(sm, sm->view.ch.tx_hz, (radio_bw_t)sm->view.ch.bw, sm->view.power, &none)) {
++		if (!key_tx(sm, sm->view.ch.tx_hz, mode_bw(sm->view.ch.mode, sm->view.ch.bw), sm->view.power, &none)) {
+ 			radio_t3v.send_fail++;
+ 			t3_ms_sent(&t3m, now_ms, false);
+ 			return;
+@@ -5076,8 +5093,10 @@ static void t3_tick(radio_sm_t *sm, uint32_t now_ms)
+ static void dmr_begin(radio_sm_t *sm) { (void)sm; }
+ #if CONFIG_AIR
+ static void dmr_end(radio_sm_t *sm) { air_stop(sm); }
++static __attribute__((unused)) void dmr_end_keep(radio_sm_t *sm, bool keep) { (void)keep; air_stop(sm); }
+ #else
+ static void dmr_end(radio_sm_t *sm) { (void)sm; }
++static __attribute__((unused)) void dmr_end_keep(radio_sm_t *sm, bool keep) { (void)sm; (void)keep; }
+ #endif
+ #endif
+ 
+@@ -5388,7 +5407,7 @@ static bool rx2_settings(radio_sm_t *sm, uint8_t i, rx2_tune_t *t)
+ 	}
+ 	t->rx_hz = ch.rx_hz;
+ 	t->mode = ch.mode;
+-	t->bw = ch.bw;
++	t->bw = (uint8_t)mode_bw(ch.mode, ch.bw);
+ 	t->squelch = sm->view.squelch;
+ 	t->rx_tone = ch.rx_tone;
+ #if CONFIG_DMR
+@@ -6808,7 +6827,7 @@ static bool roam_probe(radio_sm_t *sm)
+ 	}
+ 	if (!sm->dmr_keyed) {
+ 		static const subtone_t none = { TONE_NONE, 0 };
+-		if (!key_tx(sm, radio_tx_frequency(&sm->view), (radio_bw_t)ch->bw, sm->view.power, &none)) {
++		if (!key_tx(sm, radio_tx_frequency(&sm->view), mode_bw(ch->mode, ch->bw), sm->view.power, &none)) {
+ 			return false;
+ 		}
+ 		sm->dmr_keyed = true;
+@@ -6833,7 +6852,7 @@ static void roam_cancel(radio_sm_t *sm, uint32_t now_ms)
+ 	roam_abort(&sm->roam, now_ms);
+ 	bool restart = sm->roam_probing || dmr_call_data_busy() || sm->dmr_keyed;
+ 	if (restart) {
+-		dmr_end(sm);		// our probe is on the air: stop it with the stack (tune() starts it again)
++		dmr_end_keep(sm, true);	// our probe is on the air: stop it with the stack (tune() starts it again)
+ 		sm->roam_probing = false;
+ 	}
+ 	if (!roam_tune(sm, sm->roam.cur, restart, now_ms)) {
+@@ -7101,7 +7120,7 @@ static void aprs_rf_start(radio_sm_t *sm, uint32_t now_ms)
+ 	}
+ #endif
+ 	if (sm->board_mode == RADIO_MODE_DMR) {
+-		dmr_end(sm);		// the call stack lets go of the modem before the chip leaves DMR
++		dmr_end_keep(sm, true);	// the call stack lets go of the modem before the chip leaves DMR
+ 	}
+ 	if (sm->board_mode != RADIO_MODE_FM) {
+ 		sm->board_mode = RADIO_MODE_FM;
+@@ -8542,7 +8561,7 @@ static void fm_key(radio_sm_t *sm, uint32_t now_ms)
+ 	aprs_rx_stop();
+ #endif
+ 	const subtone_t *tone = sm->view.talkaround ? &ch->rx_tone : &ch->tx_tone;
+-	if (!key_rf(sm, radio_tx_frequency(&sm->view), (radio_bw_t)ch->bw, sm->view.power, tone)) {
++	if (!key_rf(sm, radio_tx_frequency(&sm->view), mode_bw(ch->mode, ch->bw), sm->view.power, tone)) {
+ 		deny(sm, board_refusal());
+ 		return;
+ 	}
+@@ -9750,7 +9769,8 @@ static void clamp_settings(radio_settings_t *s)
+ }
+ 
+ // The radio core's settings as kept in the settings store (docs/spec/settings-store.md 3); the defaults if never set
+-static void settings_to_radio(const settings_t *st, radio_settings_t *s)
++// noinline: LTO would copy it into its callers, which costs flash
++static __attribute__((noinline)) void settings_to_radio(const settings_t *st, radio_settings_t *s)
+ {
+ 	radio_settings_default(s);
+ 	if (st->roam_stored == 1) {
+@@ -12014,7 +12034,7 @@ static void cw_rf_begin(radio_sm_t *sm, const char *text, uint8_t len, uint32_t
+ 	outputs(sm);
+ 	const channel_t *ch = &sm->view.ch;
+ 	const subtone_t *access = sm->view.talkaround ? &ch->rx_tone : &ch->tx_tone;
+-	if (!key_tx(sm, radio_tx_frequency(&sm->view), (radio_bw_t)ch->bw, sm->view.power, access) ||
++	if (!key_tx(sm, radio_tx_frequency(&sm->view), mode_bw(ch->mode, ch->bw), sm->view.power, access) ||
+ 	    !board.radio->tx_tone(sm->view.cw.pitch_hz) ||
+ 	    !board.radio->tx_tone_key(false)) {
+ 		cw_rf_stop(sm, now_ms);
+diff --git a/docs/spec/modem-hrc6000.md b/docs/spec/modem-hrc6000.md
+index 4347e60c..d6a8f75a 100644
+--- a/docs/spec/modem-hrc6000.md
++++ b/docs/spec/modem-hrc6000.md
+@@ -524,6 +524,8 @@ Common: 0x21=0xA2 (polite to own CC, clear the encode buffer), 0x22=0x86 (start
+ 
+ - **Direct mode**: from idle, with the modem interrupts masked: 0x21, 0x22 as above, unmask, then **0x40=0xE3** (active
+   timing). The timeslot interrupts start on the chip's own timing; the next one starts the burst sequence.
++  An aligned start in direct mode (a station heard just before) keys in the slot heard; with no slot numbered yet
++  (a late entry report with no burst behind it) it takes its own timing the same way instead of waiting for a slot.
+ - **Through a repeater, already receiving it** (its hang time or a call): stay in passive timing; when the slot
+   tracking is stable with no disagreement and the slot that just started is the other one, lock to ours, write
+   0x21=0xA2, 0x22=0x86, 0x41=0x00, and start the sequence at the next timeslot interrupt.
+diff --git a/drivers/flash/spi_nor/spi_nor.c b/drivers/flash/spi_nor/spi_nor.c
+index 58e947ee..7cc6f4b7 100644
+--- a/drivers/flash/spi_nor/spi_nor.c
++++ b/drivers/flash/spi_nor/spi_nor.c
+@@ -14,6 +14,9 @@ enum {
+ 	CMD_STATUS1		= 0x05,
+ 	CMD_STATUS2		= 0x35,
+ 	CMD_STATUS3		= 0x15,
++	CMD_WRITE_STATUS1	= 0x01,
++	CMD_WRITE_STATUS2	= 0x31,
++	CMD_VOLATILE_SR_ENABLE	= 0x50,
+ 	CMD_JEDEC_ID		= 0x9F,
+ 	CMD_READ_SECURITY	= 0x48,
+ 	CMD_READ_UID		= 0x4B,
+@@ -21,6 +24,8 @@ enum {
+ 
+ #define STATUS1_BUSY	0x01u
+ #define STATUS1_WEL	0x02u
++#define STATUS1_PROTECT	0x7Cu	// BP0-BP2, TB, SEC (W25Q; BP0-BP4 on GD25Q / PY25Q)
++#define STATUS2_CMP	0x40u	// complement protect: with BP clear, the whole chip is protected
+ 
+ // Busy limits in 1 ms polls (datasheet maximums: page program 3 ms, 4 KB erase 400 ms)
+ #define PROGRAM_POLLS	20u
+@@ -79,6 +84,39 @@ static bool write_enable(const spi_nor_t *nor)
+ 	return command(nor, &cmd, 1, NULL, NULL, 0) && spi_nor_status(nor, 1, &st) && (st & STATUS1_WEL) != 0;
+ }
+ 
++// One status register, written volatile (0x50 first): the bits come back at the next power-up, nothing wears, and
++// the OTP lock bits of status register 2 can't be set this way
++static bool write_status_volatile(const spi_nor_t *nor, uint8_t cmd, uint8_t value)
++{
++	static const uint8_t en = CMD_VOLATILE_SR_ENABLE;
++	return command(nor, &en, 1, NULL, NULL, 0) && command(nor, &cmd, 1, &value, NULL, 1) &&
++	       wait_ready(nor, PROGRAM_POLLS);
++}
++
++// Some chips arrive with block protection set (issue 648: every erase ignored, the codeplug never stored). Clear it for
++// this power-up; status register 2 only when CMP is set, written back as read twice alike but for CMP
++static void unprotect(spi_nor_t *nor)
++{
++	uint8_t sr1, sr2, again;
++	if (!spi_nor_status(nor, 1, &sr1) || !spi_nor_status(nor, 2, &sr2)) {
++		return;
++	}
++	if ((sr1 & STATUS1_PROTECT) == 0 && (sr2 & STATUS2_CMP) == 0) {
++		return;
++	}
++	nor->protect = (uint8_t)((sr1 & STATUS1_PROTECT) | ((sr2 & STATUS2_CMP) != 0 ? 0x80u : 0u));
++	if ((sr1 & STATUS1_PROTECT) != 0) {
++		(void)write_status_volatile(nor, CMD_WRITE_STATUS1, (uint8_t)(sr1 & ~STATUS1_PROTECT));
++	}
++	if ((sr2 & STATUS2_CMP) != 0 && spi_nor_status(nor, 2, &again) && again == sr2) {
++		(void)write_status_volatile(nor, CMD_WRITE_STATUS2, (uint8_t)(sr2 & ~STATUS2_CMP));
++	}
++	if (spi_nor_status(nor, 1, &sr1) && spi_nor_status(nor, 2, &sr2) && (sr1 & STATUS1_PROTECT) == 0 &&
++	    (sr2 & STATUS2_CMP) == 0) {
++		nor->protect |= 0x01u;	// cleared
++	}
++}
++
+ bool spi_nor_probe(spi_nor_t *nor)
+ {
+ 	static const uint8_t cmd = CMD_JEDEC_ID;
+@@ -86,6 +124,7 @@ bool spi_nor_probe(spi_nor_t *nor)
+ 	nor->manufacturer = 0;
+ 	nor->device = 0;
+ 	nor->size = 0;
++	nor->protect = 0;
+ 	if (!command(nor, &cmd, 1, NULL, id, 3)) {
+ 		return false;
+ 	}
+@@ -101,6 +140,9 @@ bool spi_nor_probe(spi_nor_t *nor)
+ 		// reach only the first 16 MB, and an address above that would wrap to the bottom of the chip
+ 		nor->size = SPI_NOR_MAX_SIZE;
+ 	}
++	if (nor->size != 0) {
++		unprotect(nor);
++	}
+ 	return true;
+ }
+ 
+diff --git a/drivers/flash/spi_nor/spi_nor.h b/drivers/flash/spi_nor/spi_nor.h
+index 1643a181..fbff148a 100644
+--- a/drivers/flash/spi_nor/spi_nor.h
++++ b/drivers/flash/spi_nor/spi_nor.h
+@@ -12,6 +12,7 @@
+ typedef struct {
+ 	const spi_bus_t *bus;
+ 	uint8_t manufacturer;	// JEDEC manufacturer ID (0xEF Winbond, 0xC8 GigaDevice, ...)
++	uint8_t protect;	// block protection found at probe: SR1 bits 2-6, bit 7 SR2 CMP, bit 0 cleared; 0 = none
+ 	uint16_t device;	// memory type << 8 | capacity code
+ 	uint32_t size;		// bytes, from the capacity code (0 if unknown)
+ } spi_nor_t;
+@@ -20,8 +21,8 @@ typedef struct {
+ #define SPI_NOR_SECTOR_SIZE	4096u
+ #define SPI_NOR_MAX_SIZE	0x1000000u	// what 3-byte addresses reach: a larger part is used as 16 MB
+ 
+-// Read the JEDEC ID (0x9F) and fill in manufacturer, device and size (at most SPI_NOR_MAX_SIZE). False if the bus fails
+-// or nothing answers
++// Read the JEDEC ID (0x9F) and fill in manufacturer, device and size (at most SPI_NOR_MAX_SIZE). A part with block
++// protection set gets it cleared until the next power-up. False if the bus fails or nothing answers
+ bool spi_nor_probe(spi_nor_t *nor);
+ bool spi_nor_read(const spi_nor_t *nor, uint32_t addr, void *buf, uint32_t len);
+ // Program already erased bytes; split at page boundaries, waits for each page
+diff --git a/drivers/modem/hrc_common/hrc6000_dmr.c b/drivers/modem/hrc_common/hrc6000_dmr.c
+index 8f95ebd3..4cc71bbf 100644
+--- a/drivers/modem/hrc_common/hrc6000_dmr.c
++++ b/drivers/modem/hrc_common/hrc6000_dmr.c
+@@ -2212,6 +2212,12 @@ bool hrc6000_dmr_tx_begin(hrc6000_dmr_t *e, dmr_timing_t timing, int8_t ts, dmr_
+ 		if (timing == DMR_TIMING_ASAP && !have_timing) {
+ 			timing = DMR_TIMING_OWN;
+ 		}
++		// Direct mode with no slot heard to number: nothing to align to, so our own timing, as the HR_C7000 driver
++		// does. Waiting refused the start at ALIGN_TIMEOUT_TICKS when a late entry report with no burst behind it
++		// (at a retune) had asked for an aligned start
++		if (timing == DMR_TIMING_ALIGNED && !rmo(e) && e->phase_ts[0] == 0 && e->phase_ts[1] == 0) {
++			timing = DMR_TIMING_OWN;
++		}
+ 		e->tx_timing = (uint8_t)timing;
+ 		e->tx_ts = timing == DMR_TIMING_ALIGNED ? ts : 0;
+ 		e->tx_access = (uint8_t)access;
+diff --git a/tests/host/hrc6000DmrTest.c b/tests/host/hrc6000DmrTest.c
+index e30b9636..a28edd42 100644
+--- a/tests/host/hrc6000DmrTest.c
++++ b/tests/host/hrc6000DmrTest.c
+@@ -1036,21 +1036,35 @@ static void test_tx_aligned_deaf(void)
+ 	}
+ 	CHECK(!hrc6000_dmr_is_transmitting(&eng));
+ 
+-	// Direct mode, deaf for the whole wait: no restart (it would drop the chip's sync), refused at the timeout
++	// Direct mode, no slot heard (an aligned start asked for by a late entry report with no burst behind it): our own
++	// timing at once, no restart (it would drop the chip's sync) and no refusal
+ 	fresh_engine();
+ 	pending_burst = false;
+ 	dmr_config_t dmo = cfg;
+ 	dmo.repeater = false;
+ 	hrc6000_dmr_configure(&eng, &dmo);
+ 	rd[4][0x52] = 0x73;
++	log_reset();
+ 	CHECK(hrc6000_dmr_tx_begin(&eng, DMR_TIMING_ALIGNED, 2, DMR_ACCESS_POLITE_CC));
++	CHECK(eng.tx_timing == DMR_TIMING_OWN && last_write(4, 0x40) == 0xE3);
+ 	hrc6000_dmr_tx_queue(&eng, &h);
++	hrc6000_dmr_tx_end(&eng);
+ 	for (int k = 0; k < 60; k++) {
+ 		tx_tick(t += 30000, &r50, &r41);
+ 		drain();
+ 	}
+ 	CHECK(eng.st.rs_why[HRC6000_RS_ALIGN] == 0);
+-	CHECK(count_ev(DMR_EV_TX_REJECTED) == 1);
++	CHECK(count_ev(DMR_EV_TX_REJECTED) == 0 && count_ev(DMR_EV_TX_DONE) == 1 && eng.st.tx_bursts == 1);
++
++	// Direct mode with a slot heard: the start stays aligned to it
++	fresh_engine();
++	pending_burst = false;
++	hrc6000_dmr_configure(&eng, &dmo);
++	eng.phase_ts[0] = 1;
++	eng.phase_ts[1] = 2;
++	CHECK(hrc6000_dmr_tx_begin(&eng, DMR_TIMING_ALIGNED, 2, DMR_ACCESS_POLITE_CC));
++	CHECK(eng.tx_timing == DMR_TIMING_ALIGNED && eng.tx_ts == 2);
++	hrc6000_dmr_tx_abort(&eng);
+ }
+ 
+ // Locked to one slot of a repeater: the other slot is closed, so the TC read after our slot follows a slot not
+diff --git a/tests/host/spiNorTest.c b/tests/host/spiNorTest.c
+index cdac0bc0..7f9578b8 100644
+--- a/tests/host/spiNorTest.c
++++ b/tests/host/spiNorTest.c
+@@ -9,8 +9,8 @@
+ // can fail the bus, refuse the write enable (write protected), stay busy forever and lose power in the middle of a
+ // program or an erase. Then core/storage and core/settings run on the driver as the boards wire it (16 MB and 1 MB
+ // parts), with power cuts at every program / erase of a settings save and a codeplug sector rewrite. Every command any
+-// test sent is checked at the end: none may erase or program a security register or write a status register (the
+-// factory calibration lives there). A board's own storage test includes this file with SPI_NOR_TEST_LIB defined and
++// test sent is checked at the end: none may erase or program a security register (the factory calibration lives
++// there) or write a status register other than volatile, to clear block protection. A board's own storage test includes this file with SPI_NOR_TEST_LIB defined and
+ // brings its own main (boards/<id>/tests).
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -45,6 +45,10 @@ static struct {
+ 	uint32_t busy;		// status polls left that still read busy
+ 	uint32_t busy_polls;	// busy polls after a program / erase (UINT32_MAX: stuck)
+ 	bool protect;		// write enable refused (WP / block protect)
++	uint8_t sr1, sr2;	// status registers 1 and 2 (bits the driver may read: SR1 protect bits, SR2 as is)
++	bool sr_locked;		// status register writes ignored (SRP with WP held low)
++	bool vwe;		// 0x50 sent: the next status register write is volatile
++	uint32_t sr_writes, sr_nv_writes, lb_changes;	// status writes, ones without 0x50 first, OTP lock bits touched
+ 	// The command in progress (chip select low)
+ 	bool selected;
+ 	uint32_t pos;		// bytes clocked in this command
+@@ -78,6 +82,7 @@ static void chip_create(uint32_t size, uint8_t mfr, uint8_t type, uint8_t cap)
+ 	chip.id[1] = type;
+ 	chip.id[2] = cap;
+ 	chip.busy_polls = 2;
++	chip.sr2 = 0x10;	// LB2 set: a security register locked at the factory
+ 	for (int r = 0; r < 3; r++) {
+ 		for (int i = 0; i < 256; i++) {
+ 			chip.security[r][i] = (uint8_t)(r * 0x40 + i);
+@@ -107,8 +112,18 @@ static bool chip_op_survives(void)
+ 	return true;
+ }
+ 
++// Block protection, simplified: any BP bit or CMP protects the whole array
++static bool chip_protected(void)
++{
++	return (chip.sr1 & 0x7C) != 0 || (chip.sr2 & 0x40) != 0;
++}
++
+ static void chip_execute(void)
+ {
++	if ((chip.cmd == 0x02 || chip.cmd == 0x20) && chip_protected()) {
++		chip.wel = false;	// accepted, ignored (issue 648)
++		return;
++	}
+ 	if (chip.cmd == 0x02 && chip.pos >= 4 && chip.wel && chip.busy == 0) {
+ 		uint32_t base = (chip.addr % chip.size) & ~0xFFu;
+ 		bool whole = chip_op_survives();
+@@ -171,18 +186,42 @@ static uint8_t chip_byte(uint8_t in)
+ 		if (in == 0x06 && !chip.protect && chip.busy == 0) {
+ 			chip.wel = true;
+ 		}
++		if (in == 0x50) {
++			chip.vwe = true;
++			return 0xFF;
++		}
++		if (in != 0x01 && in != 0x31) {
++			chip.vwe = false;
++		}
+ 		return 0xFF;
+ 	}
+ 	switch (chip.cmd) {
++	case 0x01:
++	case 0x31:
++		if (p == 1) {
++			chip.sr_writes++;
++			chip.sr_nv_writes += !chip.vwe;
++			if ((chip.vwe || chip.wel) && !chip.sr_locked) {
++				if (chip.cmd == 0x01) {
++					chip.sr1 = (uint8_t)((chip.sr1 & 0x03) | (in & 0xFC));
++				} else {
++					chip.lb_changes += ((in ^ chip.sr2) & 0x38) != 0;
++					chip.sr2 = (uint8_t)((in & ~0x38) | (chip.sr2 & 0x38));
++				}
++			}
++			chip.vwe = false;
++			chip.wel = false;
++		}
++		return 0xFF;
+ 	case 0x05:
+ 	case 0x35:
+ 	case 0x15: {
+ 		int which = chip.cmd == 0x05 ? 0 : chip.cmd == 0x35 ? 1 : 2;
+ 		chip.status_reads[which]++;
+ 		if (which != 0) {
+-			return (uint8_t)(0x10 * which);
++			return which == 1 ? chip.sr2 : 0x20;
+ 		}
+-		uint8_t st = (uint8_t)((chip.busy != 0 ? 0x01 : 0) | (chip.wel ? 0x02 : 0));
++		uint8_t st = (uint8_t)((chip.busy != 0 ? 0x01 : 0) | (chip.wel ? 0x02 : 0) | (chip.sr1 & 0xFC));
+ 		if (chip.busy != 0 && chip.busy != UINT32_MAX) {
+ 			chip.busy--;
+ 		}
+@@ -261,6 +300,9 @@ static void test_probe(void)
+ 	} ids[] = {
+ 		{ 0xEF, 0x40, 0x18, 16u << 20, true },	// W25Q128JV: 16 MB
+ 		{ 0xC8, 0x40, 0x18, 16u << 20, true },	// GD25Q128
++		{ 0x85, 0x20, 0x18, 16u << 20, true },	// PY25Q128HA (#1701)
++		{ 0x68, 0x40, 0x18, 16u << 20, true },	// BY25Q128
++		{ 0xC8, 0x40, 0x14, 1u << 20, true },	// GD25Q80
+ 		{ 0xEF, 0x40, 0x17, 8u << 20, true },	// W25Q64: 8 MB
+ 		{ 0xEF, 0x40, 0x14, 1u << 20, true },	// W25Q80: 1 MB
+ 		{ 0xEF, 0x40, 0x10, 64u << 10, true },	// W25X05 class: 64 KB
+@@ -290,7 +332,8 @@ static void test_probe(void)
+ 		} else {
+ 			CHECK(nor.manufacturer == 0 && nor.device == 0 && nor.size == 0);
+ 		}
+-		CHECK(chip.selects == 1 && chip.deselects == 1 && chip.outside == 0);
++		CHECK(chip.selects == chip.deselects && chip.outside == 0 && chip.sr_writes == 0);
++		CHECK(nor.protect == 0);
+ 	}
+ 	// The bus fails: false, nothing filled in, chip select released
+ 	chip_create(64u << 10, 0xEF, 0x40, 0x18);
+@@ -302,6 +345,43 @@ static void test_probe(void)
+ 	CHECK(chip.selects == chip.deselects && !chip.selected);
+ }
+ 
++// A chip that arrives with block protection set (issue 648): cleared at probe, volatile, the OTP lock bits untouched
++static void test_unprotect(void)
++{
++	spi_nor_t nor = { .bus = &bus };
++	static const struct {
++		uint8_t sr1, sr2;
++		bool locked;
++		uint8_t protect;
++		bool works;
++	} cases[] = {
++		{ 0x1C, 0x10, false, 0x1D, true },	// BP0-BP2
++		{ 0x7C, 0x10, false, 0x7D, true },	// every protect bit of SR1
++		{ 0x00, 0x50, false, 0x81, true },	// CMP alone: the whole chip
++		{ 0x04, 0x52, false, 0x85, true },	// BP0 and CMP, QE kept
++		{ 0x9C, 0x11, true, 0x1C, false },	// SRP with WP low: the writes are ignored, so not cleared
++	};
++	for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
++		chip_create(1u << 20, 0xEF, 0x40, 0x14);
++		chip.sr1 = cases[i].sr1;
++		chip.sr2 = cases[i].sr2;
++		chip.sr_locked = cases[i].locked;
++		uint8_t sr2_was = chip.sr2;
++		CHECK(spi_nor_probe(&nor) && nor.size == (1u << 20));
++		CHECK(nor.protect == cases[i].protect);
++		CHECK(chip.sr_nv_writes == 0 && chip.lb_changes == 0 && (chip.sr2 & 0xBF) == (sr2_was & 0xBF));
++		CHECK(chip.selects == chip.deselects && chip.outside == 0);
++		uint8_t b = 0x5A, r = 0;
++		bool ok = spi_nor_erase_sector(&nor, 0) && spi_nor_program(&nor, 0, &b, 1) && spi_nor_read(&nor, 0, &r, 1);
++		CHECK(ok && (r == 0x5A) == cases[i].works);
++	}
++	// Without RadioFoundry's flash part table (#2189, not in this tree) a part's family isn't checked: any part with
++	// protection set gets it cleared, the same way
++	chip_create(1u << 20, 0x20, 0x40, 0x14);
++	chip.sr1 = 0x1C;
++	CHECK(spi_nor_probe(&nor) && nor.protect == 0x1D && chip.sr_nv_writes == 0);
++}
++
+ static void test_read_program_erase(void)
+ {
+ 	spi_nor_t nor = { .bus = &bus };
+@@ -628,11 +708,11 @@ static void test_store_cuts(void)
+ }
+ 
+ // Over every test: only the commands the driver is meant to send. None may erase (0x44) or program (0x42) a security
+-// register, write a status register (0x01, 0x31, 0x11: the security register lock bits), or erase more than a sector.
+-// 0x4B reads the unique ID
++// register, write status register 3 (0x11) or erase more than a sector. Status registers 1 and 2 (0x01, 0x31) only
++// after 0x50, volatile, so the security register lock bits can't be set (checked per write). 0x4B reads the unique ID
+ static void test_commands_sent(void)
+ {
+-	static const uint8_t allowed[] = { 0x03, 0x02, 0x20, 0x06, 0x05, 0x35, 0x15, 0x9F, 0x48, 0x4B };
++	static const uint8_t allowed[] = { 0x03, 0x02, 0x20, 0x06, 0x05, 0x35, 0x15, 0x9F, 0x48, 0x4B, 0x50, 0x01, 0x31 };
+ 	for (unsigned c = 0; c < 256; c++) {
+ 		bool ok = false;
+ 		for (unsigned i = 0; i < sizeof allowed; i++) {
+@@ -652,6 +732,7 @@ static void test_commands_sent(void)
+ int main(void)
+ {
+ 	test_probe();
++	test_unprotect();
+ 	test_read_program_erase();
+ 	test_store_16mb();
+ 	test_store_small_part();

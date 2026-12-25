@@ -1,0 +1,79 @@
+diff --git a/core/debuglink/debuglink_view.c b/core/debuglink/debuglink_view.c
+index c3724b37..5072f265 100644
+--- a/core/debuglink/debuglink_view.c
++++ b/core/debuglink/debuglink_view.c
+@@ -113,6 +113,7 @@ static void core_section(const radio_view_t *v, dl_text_t *t)
+ 		v->dstar.rx, v->dstar.source, v->dstar.ur, v->dstar.rpt1, v->dstar.rpt2, v->dstar.flags);
+ 	dl_text(t, "dstar.reply=%u\ndstar.reply_seq=%u\ndstar.reply_from=%s\ndstar.msg=%s\n", v->dstar.reply,
+ 		v->dstar.reply_seq, v->dstar.reply_from, v->dstar.message);
++	dl_text(t, "dstar.reply_to=%s\ndstar.suffix=%s\n", v->dstar.reply_to, v->dstar.suffix);	// quick reply's URCALL
+ #endif
+ 	dl_text(t, "am=%u\nbcast=%u\nbcast_fault=%u\nbcast_khz=%u\n", v->am, v->bcast, v->bcast_fault, (unsigned)v->bcast_khz);
+ 	dl_text(t, "vfo=%u\nvfo_index=%u\n", v->vfo, v->vfo_index);
+diff --git a/core/ui/ui_dstar.c b/core/ui/ui_dstar.c
+index f6078459..c4647ae5 100644
+--- a/core/ui/ui_dstar.c
++++ b/core/ui/ui_dstar.c
+@@ -83,10 +83,12 @@ static void received_item(uint16_t row, ui_item_t *it)
+ 	sb_init(&b, it->value, sizeof it->value);
+ 	bool available = true;
+ 	switch (row) {
+-	case DS_FROM:
+-		available = received.rx.source[0] != '\0';
+-		if (available) sb_str(&b, received.rx.source);
++	case DS_FROM: {	// the last caller, also one that sent no text or position (the view's)
++		const char *who = received.rx.source[0] ? received.rx.source : ui_view()->dstar.source;
++		available = who[0] != '\0';
++		if (available) sb_str(&b, who);
+ 		break;
++	}
+ 	case DS_MESSAGE:
+ 		available = received.rx.has_message;
+ 		if (available) sb_str(&b, received.rx.message);
+@@ -147,8 +149,8 @@ static void received_select(uint16_t row, bool hold)
+ 		ui_push(SCR_DSTAR_MESSAGE, 0);
+ 	else if (row == DS_HEARD)
+ 		ui_push(SCR_DSTAR_HEARD, 0);
+-	else if (row == DS_FROM && received.rx.source[0]) {
+-		ui_dstar_reply_toggle();	// reply to the station (or off again), back where the PTT is
++	else if (row == DS_FROM && (ui_view()->dstar.source[0] || ui_view()->dstar.reply_to[0])) {
++		ui_dstar_reply_toggle();	// reply to the station, or off again when one is set; back where the PTT is
+ 		ui_pop();
+ 	}
+ }
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index fda97572..2c40700e 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -5078,6 +5078,15 @@ static bool run_token(char *t, char *err, size_t len)
+ 		advance(100);
+ 		return true;
+ 	}
++	if (strcmp(t, "dstarcall") == 0 && arg != NULL) {	// dstarcall:CALL: a call with no text or position, '_' a space
++		str_copy(view.dstar.source, sizeof view.dstar.source, arg);
++		for (char *p = view.dstar.source; *p; ++p) if (*p == '_') *p = ' ';
++		view.dstar.rx = view.dstar.played = true;
++		view.state = RS_RX;
++		changed();
++		advance(100);
++		return true;
++	}
+ 	if (strcmp(t, "dstarheader") == 0 && arg != NULL) {	// dstarheader:UR,RPT1,FLAG1 (hex): the header heard, '_' a space
+ 		char ur[9] = "", rpt1[9] = "";
+ 		unsigned flags = 0;
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index 198fbd94..4a70a96f 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -865,6 +865,11 @@ static const flow_t flows[] = {
+ 	{ "D-STAR emergency call", "dstar dlmode:dstar", "dstarheader:CQCQCQ,EA1RPT_B,48 dstarmessage:HELP",
+ 	  "toast=D-STAR_emergency_call", 0, false },	// the detail line (DV EA1RPT B EMR) is the 240x320 layouts' only
+ 	// Quick reply (Icom's RX->CS): OK on the station in Quick > D-STAR RX
++	// A caller that sent no text or position is still the station to reply to, and OK again turns it off
++	{ "D-STAR quick reply without text", "dstar dlmode:dstar dstarcall:EA1NK_B", "quick 9 ok",
++	  "toast=Reply_to_EA1NK_B", 3, false },
++	{ "D-STAR quick reply off again", "dstar dlmode:dstar dstarcall:EA1NK_B quick 9 ok back", "quick 9 ok",
++	  "toast=Reply_off:_channel_URCALL", 3, false },
+ 	{ "D-STAR quick reply from D-STAR RX", "dstar dlmode:dstar dstarmessage:HI", "quick 9 ok",
+ 	  "toast=Reply_to_N0CALL", 3, false },
+ 	// The calls heard (ID-92's RX history): the last row of D-STAR RX, a call's detail, Reply from it

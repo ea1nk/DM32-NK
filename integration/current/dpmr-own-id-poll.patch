@@ -1,0 +1,59 @@
+SPDX-License-Identifier: AGPL-3.0-only
+Copyright (c) 2026 EA1NK
+
+On a dPMR channel the radio task no longer reads the NXDN unit ID from the codeplug at every poll: it took half the
+CPU, held the screen back for seconds while transmitting, and the watchdog restarted the radio.
+
+diff --git a/core/radio/radio_nxdn.c b/core/radio/radio_nxdn.c
+index 53fea24a..5e6862fc 100644
+--- a/core/radio/radio_nxdn.c
++++ b/core/radio/radio_nxdn.c
+@@ -795,7 +795,12 @@ static void settings_view(radio_nxdn_view_t *n)
+ #endif
+ 			       v_key(eng->cfg.scramble_kid, NULL) != 0;
+ #endif
+-	n->own_id = s.unit_id != 0 ? s.unit_id : nxdn_radio_unit_id();
++	// A dPMR channel has no NXDN unit ID. Looking for the radio's here, at every poll, read the codeplug's flash all the
++	// time: with the vocoder running nothing was left for the screen, and the watchdog restarted the radio
++	if (eng != NULL && eng->cfg.dpmr_rx)
++		n->own_id = 0;
++	else
++		n->own_id = s.unit_id != 0 ? s.unit_id : nxdn_radio_unit_id();
+ 	n->talk = s.tx_dst;
+ 	n->fit = (uint16_t)radio_nxdn_fit(s.rate9600);
+ 	n->trunk = eng != NULL ? (trunked ? trunk_mode : RADIO_NXDN_TRUNK_OFF) : set.trunk;
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index fcf61b4b..3d327a94 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -836,8 +836,10 @@ static int16_t kv_sig_len[SIG_EV_COUNT] = { -1, -1, -1 };
+ static uint8_t kv_sig[SIG_EV_COUNT][SIG_REC_LEN];
+ static bool kv_is_sig(uint16_t key) { return key >= CODEPLUG_KEY_SIG_BEGIN && key <= CODEPLUG_KEY_SIG_IDLE; }
+ static bool kv_is_tone(uint16_t key) { return key >= CODEPLUG_KEY_CALL_END_TONE && key <= CODEPLUG_KEY_TX_DENY_TONE; }
++static unsigned kv_reads;	// each one reads and checks the settings area in flash on a radio
+ int codeplug_kv_get(uint16_t key, void *buf, uint16_t max)
+ {
++	kv_reads++;
+ 	if (kv_is_sig(key)) {
+ 		int e = key - CODEPLUG_KEY_SIG_BEGIN;
+ 		if (kv_sig_len[e] < 0) {
+@@ -10651,6 +10653,19 @@ static void test_dpmr_ptt(void)
+ 	CHECK(codeplug_tag_write(3, chans[3].name, &tag, blk, len));
+ 	run(200);
+ 	CHECK(!sm.view.ch.rx_only);
++	// On the channel and while sending, the radio task takes nothing from the codeplug's keys: read at every poll
++	// they left a radio without CPU for its screen, and the watchdog restarted it
++	run(200);
++	kv_reads = 0;
++	run(1000);
++	CHECK(kv_reads == 0);
++	req(RREQ_PTT, 1);
++	run(200);
++	kv_reads = 0;
++	run(1000);
++	CHECK(sm.view.state == RS_TX && kv_reads == 0);
++	req(RREQ_PTT, 0);
++	run(1000);
+ 	// A new channel: read before its tag was there at all
+ 	(void)codeplug_tag_remove(3);
+ 	req(RREQ_ZONE_POS, 0);

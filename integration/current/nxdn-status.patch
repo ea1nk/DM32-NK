@@ -1,0 +1,1753 @@
+diff --git a/config/features.mk b/config/features.mk
+index 9d8353ab..60d3965f 100644
+--- a/config/features.mk
++++ b/config/features.mk
+@@ -385,7 +385,9 @@ CONFIG_GPS_UTM ?= $(CONFIG_GPS_SKY)
+ CONFIG_RTC ?= n
+ # Smart Navigation: a compass page to an APRS station, a Group Monitor member, a ship, or a Backtrack point (needs GPS_SKY, APRS_RX)
+ CONFIG_SMART_NAV ?= n
+-FEATURES := RTC SMART_NAV USB_SERIAL_REQUEST FM SUBTONE TONE_SCAN DMR DMR_CRC_DIAG DMR_PRIVACY DMR_TALKER_ALIAS DMR_GPS DMR_SMS DMR_TMS DMR_ARS DMR_LRRP DMR_SIGNALING DMR_EMERGENCY DMR_ROAMING DMR_TRUNK DMR_TRUNK_TX DMR_TRUNK_SUPL DMR_TRUNK_GW VOICE_CAPTURE DMR_REPLAY DMR_IP_GATEWAY ZONE_SHARE DMR_UDP_COMPRESS NET_TCP NET_KISS NET_HTTP NET_HTTP_GZIP NET_WEBCTL NET_RIGCTL NET_APRSIS NET_USRP MDNS TFTP TFTP_IDDB IDDB_COMPACT DMR_CONTROL_STATION SNMP SFR SFR_DUALPATH_RX SFR_CWID TASK_STACKS \
++# NXDN status calls: radio check and status, received, answered and sent (needs NXDN)
++CONFIG_NXDN_STATUS ?= n
++FEATURES := RTC SMART_NAV NXDN_STATUS USB_SERIAL_REQUEST FM SUBTONE TONE_SCAN DMR DMR_CRC_DIAG DMR_PRIVACY DMR_TALKER_ALIAS DMR_GPS DMR_SMS DMR_TMS DMR_ARS DMR_LRRP DMR_SIGNALING DMR_EMERGENCY DMR_ROAMING DMR_TRUNK DMR_TRUNK_TX DMR_TRUNK_SUPL DMR_TRUNK_GW VOICE_CAPTURE DMR_REPLAY DMR_IP_GATEWAY ZONE_SHARE DMR_UDP_COMPRESS NET_TCP NET_KISS NET_HTTP NET_HTTP_GZIP NET_WEBCTL NET_RIGCTL NET_APRSIS NET_USRP MDNS TFTP TFTP_IDDB IDDB_COMPACT DMR_CONTROL_STATION SNMP SFR SFR_DUALPATH_RX SFR_CWID TASK_STACKS \
+ 	USB HOSTLINK USB_NETWORK NET_PPP HOTSPOT HOTSPOT_SPLIT DEBUGLINK CPS_OPENFW CPS_FAST VFO VFO_FM VFO_DMR DIAG BACKLIGHT_TEST FONT_XL FONT_AA FONT_BIG LANG_ES LANG_IT LANG_FR LANG_ZH LANG_DEFAULT_ES LANG_DEFAULT_IT LANG_DEFAULT_FR LANG_DEFAULT_ZH UI_COLOR UI_SETTINGS STARTUP_PIN SCAN DUAL_WATCH BEEP DIGITAL_RX_TRIM FM_TX_TONES DTMF \
+ 	RX_EXT RX_EXT_ON AIR_AES VOX REF_TRIM BATTERY_SAVE VIBRATE GPS AUDIO_PROBE STUB_ENTRY NAND_STORAGE CRASH_LOG CRASH_SCREEN CRASH_REPORT WATCHDOG FAULT_TRACE AM_RX BCAST_FM SPLASH_IMAGE APRS APRS_AFSK APRS_DMR APRS_RX APRS_IGATE GPS_SKY GPS_UTM KEY_ASSIGN CHANNEL_LIST CHANNEL_EDIT ZONE_EDIT CONTACT_EDIT VOLUME_BAR P25 P25_TRUNK P25_DES NXDN NXDN_SCRAMBLER DPMR_TX YSF M17 DSTAR AIR_RAW UI_KAWAII MDC1200
+ 
+diff --git a/core/codeplug/codeplug_kv.h b/core/codeplug/codeplug_kv.h
+index 5037a3fc..d74e0d53 100644
+--- a/core/codeplug/codeplug_kv.h
++++ b/core/codeplug/codeplug_kv.h
+@@ -45,6 +45,7 @@
+ #define CODEPLUG_KEY_DSTAR_MSGS 0x000Cu	// D-STAR TX message memories: version 1, the active one, 5 x 20 bytes (ui_svc.h)
+ #define CODEPLUG_KEY_DSTAR_OPTS 0x000Du	// u8: D-STAR options, DSTAR_OPT_* (radio_dstar.h)
+ #define CODEPLUG_KEY_BACKTRACK 0x000Eu	// Smart Navigation's three points: 3 latitudes then 3 longitudes, int32 little-endian (ui_backtrack_t)
++#define CODEPLUG_KEY_NXDN_STATUS 0x000Fu	// NXDN status calls: options (RADIO_NXDN_OPT_*), our status, the unit checked (u16 BE)
+ #define CODEPLUG_KEY_ZONE_PRIORITY 0x1E00u	// little-endian channel number, keyed by physical zone slot
+ #define CODEPLUG_KEY_ZONE_TAG	0x1D00u		// reserved: per-zone mode records, 0x1D00 + zone (0x1D00-0x1DFF)
+ 
+diff --git a/core/config.h b/core/config.h
+index e2ea82f2..099e45be 100644
+--- a/core/config.h
++++ b/core/config.h
+@@ -16,6 +16,9 @@
+ #ifndef CONFIG_SMART_NAV
+ #define CONFIG_SMART_NAV 0
+ #endif
++#ifndef CONFIG_NXDN_STATUS
++#define CONFIG_NXDN_STATUS 0
++#endif
+ #ifndef CONFIG_FM
+ #define CONFIG_FM			1
+ #endif
+@@ -662,6 +665,9 @@
+ #if CONFIG_GPS_UTM && !CONFIG_GPS_SKY
+ #error "CONFIG_GPS_UTM needs CONFIG_GPS_SKY"
+ #endif
++#if CONFIG_NXDN_STATUS && !CONFIG_NXDN
++#error "CONFIG_NXDN_STATUS needs CONFIG_NXDN"
++#endif
+ #if CONFIG_SMART_NAV && !(CONFIG_GPS_SKY && CONFIG_APRS_RX)
+ #error "CONFIG_SMART_NAV needs CONFIG_GPS_SKY and CONFIG_APRS_RX"
+ #endif
+diff --git a/core/debuglink/debuglink_view_nxdn.c b/core/debuglink/debuglink_view_nxdn.c
+index 9679e706..9f0fc4f3 100644
+--- a/core/debuglink/debuglink_view_nxdn.c
++++ b/core/debuglink/debuglink_view_nxdn.c
+@@ -53,6 +53,13 @@ void debuglink_view_nxdn(const radio_view_t *v, dl_text_t *t)
+ 	// and the last one's first octets
+ 	dl_text(t, "nxdn.data_rx=%u\nnxdn.data_pos=%u\nnxdn.data_no_crc=%u\n", (unsigned)c.data_rx, (unsigned)c.data_pos,
+ 		(unsigned)c.data_no_crc);
++#if CONFIG_NXDN_STATUS
++	// Status calls: messages heard and sent, the last event (RADIO_NXDN_EV_*), the options
++	dl_text(t, "nxdn.stat_rx=%u\nnxdn.stat_tx=%u\nnxdn.ev_seq=%u\nnxdn.ev_kind=%u\nnxdn.ev_unit=%u\nnxdn.ev_value=%u\n",
++		(unsigned)c.stat_rx, (unsigned)c.stat_tx, n->ev_seq, n->ev_kind, n->ev_unit, n->ev_value);
++	dl_text(t, "nxdn.stat_answer=%u\nnxdn.my_status=%u\nnxdn.check_unit=%u\n",
++		(radio_nxdn_status_opts() & RADIO_NXDN_OPT_ANSWER) != 0, radio_nxdn_my_status(), radio_nxdn_check_unit());
++#endif
+ 	char hex[2 * RADIO_NXDN_DATA_HEX + 1];
+ 	if (radio_nxdn_last_data(hex, sizeof hex))
+ 		dl_text(t, "nxdn.data_last=%s\n", hex);
+diff --git a/core/nxdn/nxdn.h b/core/nxdn/nxdn.h
+index 398658f1..98e4f367 100644
+--- a/core/nxdn/nxdn.h
++++ b/core/nxdn/nxdn.h
+@@ -80,6 +80,15 @@
+ #define NXDN_MSG_IDLE		0x10
+ #define NXDN_MSG_DCALL_HDR	0x09		// a data call's header (RDCH, UDCH)
+ #define NXDN_MSG_DCALL		0x0B		// its data: frame and block number, then a 20-octet block
++// Status calls (TS 1-A 6.4.1.13-18, TS 1-B 4.3): alone in a FACCH2 (a UDCH frame, steal flags 00) or with a voice call
++#define NXDN_MSG_STAT_INQ_REQ	0x30		// "what is your status?": a radio check
++#define NXDN_MSG_STAT_INQ_RESP	0x31
++#define NXDN_MSG_STAT_REQ	0x32		// a status sent
++#define NXDN_MSG_STAT_RESP	0x33		// ... acknowledged (confirmed delivery)
++#define NXDN_MSG_REM_CON_REQ	0x34		// remote control: stun, revive, kill, remote monitor (never obeyed here)
++#define NXDN_MSG_REM_CON_RESP	0x35
++#define NXDN_STAT_CONFIRMED	0x08		// Status Call Option: confirmed delivery (TS 1-A table 6.5-11)
++#define NXDN_CAUSE_ACK		0x01		// Cause (SS): ACK, receive success (table 6.5-29)
+ // A data call after a voice call (nxdn_call_tx_data): unconfirmed, at most this many 20-octet blocks. Icom radios
+ // send an NMEA sentence this way, its first octet NXDN_DATA_GPS (what MMDVM gateways and their APRS gates read)
+ #define NXDN_DCALL_BLOCK_BYTES	20
+@@ -126,6 +135,20 @@ typedef struct {
+ 
+ // Build into a FACCH1 (10 bytes) or a superframe's SACCH message (9 bytes); the octets past the message are 0
+ void nxdn_vcall_build(const nxdn_vcall_t *v, uint8_t *out, uint8_t len);
++// A status call's message: STAT_INQ_REQ / _RESP, STAT_REQ / _RESP, REM_CON_REQ / _RESP
++typedef struct {
++	uint8_t msg;		// NXDN_MSG_STAT_* or NXDN_MSG_REM_CON_*
++	uint16_t src, dst;
++	bool group;		// to a group, else to a unit
++	bool confirmed;		// an answer is asked for
++	uint8_t status;		// STAT_REQ, STAT_INQ_RESP: the status value (its meaning agreed per fleet)
++	uint8_t cause;		// the responses: Cause (SS), NXDN_CAUSE_ACK
++	uint8_t command;	// REM_CON_*: the control command (0 stun, 1 revive, 2 kill, 4 remote monitor)
++} nxdn_status_t;
++// False for another message
++bool nxdn_status_parse(const uint8_t *msg, nxdn_status_t *s);
++// Into out (len octets, zeros past the message)
++void nxdn_status_build(const nxdn_status_t *s, uint8_t *out, uint8_t len);
+ // False: not a VCALL or TX_REL
+ bool nxdn_vcall_parse(const uint8_t *msg, nxdn_vcall_t *v);
+ static inline uint8_t nxdn_msg_type(const uint8_t *msg) { return msg[0] & 0x3F; }
+@@ -258,6 +281,8 @@ typedef struct {
+ 	// A data call's packet, whole (TS 1-B 5.4, unconfirmed or confirmed; no answer is sent): the user data without
+ 	// the Message CRC and the pad octets. crc_ok: its Message CRC matched (false: none, or a wrong one). NULL: dropped
+ 	void (*data)(const nxdn_data_t *d, void *ctx);
++	// A status call's message, in a FACCH2 or a voice call's FACCH1. NULL: dropped
++	void (*status)(const nxdn_status_t *s, void *ctx);
+ } nxdn_call_sink_t;
+ 
+ typedef struct {
+@@ -333,6 +358,7 @@ typedef struct {
+ 	uint8_t data[NXDN_DCALL_MAX_BLOCKS * NXDN_DCALL_BLOCK_BYTES];
+ 	uint8_t data_blocks, data_next;
+ 	uint8_t data_pad;	// null octets after the Message CRC in the last block
++	bool status;		// a status call (nxdn_call_tx_status): the preamble, its message and TX_REL in FACCH2
+ #if CONFIG_NXDN_SCRAMBLER
+ 	uint16_t scramble_key;	// the seed of this transmission; 0 means clear or AES
+ #endif
+@@ -368,5 +394,7 @@ bool nxdn_call_tx_done(const nxdn_call_tx_t *t);
+ // the last one filled with nulls) as one unconfirmed data call from the same unit to the same destination: DCALL_HDR, the blocks numbered down
+ // to 0, TX_REL, each in a UDCH frame. Between begin and nxdn_call_tx_end; not for bursts. False: too long, or too late
+ bool nxdn_call_tx_data(nxdn_call_tx_t *t, const uint8_t *data, uint8_t len);
++// A status call alone (TS 1-B figure 4.3-1): the preamble, the message in a FACCH2, TX_REL in a FACCH2; then done
++void nxdn_call_tx_status(nxdn_call_tx_t *t, const nxdn_status_t *s, uint8_t ran, uint8_t dir);
+ 
+ #endif
+diff --git a/core/nxdn/nxdn_call.c b/core/nxdn/nxdn_call.c
+index e5ad9abb..2dfde8f2 100644
+--- a/core/nxdn/nxdn_call.c
++++ b/core/nxdn/nxdn_call.c
+@@ -100,6 +100,8 @@ static bool aes_judge(nxdn_call_rx_t *c)
+ }
+ #endif
+ 
++static void status_in(nxdn_call_rx_t *c, const uint8_t *m);
++
+ // A layer 3 message from a FACCH1 or a superframe's SACCH. head: from a call's first frame (non-superframe)
+ static void on_msg(nxdn_call_rx_t *c, const nxdn_rx_frame_t *f, const uint8_t *msg, bool head, bool sacch)
+ {
+@@ -158,6 +160,7 @@ static void on_msg(nxdn_call_rx_t *c, const nxdn_rx_frame_t *f, const uint8_t *m
+ 		call_end(c);
+ 		break;
+ 	default:
++		status_in(c, msg);	// a status with the voice call (TS 1-B 4.1.8)
+ 		break;
+ 	}
+ }
+@@ -259,6 +262,20 @@ static void type_d_frame(nxdn_call_rx_t *c, const nxdn_rx_frame_t *f, uint8_t pa
+ 	}
+ }
+ 
++// A status call's message (FACCH2 alone, or FACCH1 in a voice call): on to the sink
++static void status_in(nxdn_call_rx_t *c, const uint8_t *m)
++{
++#if CONFIG_NXDN_STATUS
++	nxdn_status_t st;
++
++	if (c->sink->status && nxdn_status_parse(m, &st))
++		c->sink->status(&st, c->ctx);
++#else
++	(void)c;
++	(void)m;
++#endif
++}
++
+ // ── Data calls (TS 1-A 6.4.1.3-4, TS 1-B 5): DCALL_HDR, the blocks numbered down to 0, then TX_REL ──
+ // A packet with every block in: the user data before its Message CRC and pad octets. A packet whose CRC doesn't hold
+ // is still handed on, whole less its trailing nulls (our own builds before 2026-12-25 sent none), marked as such
+@@ -330,6 +347,7 @@ static void data_msg_in(nxdn_call_rx_t *c, const uint8_t *m)
+ 		}
+ 		break;
+ 	default:
++		status_in(c, m);	// a status call in a FACCH2
+ 		break;
+ 	}
+ }
+@@ -484,16 +502,17 @@ void nxdn_call_rx_init(nxdn_call_rx_t *c, uint8_t ran, const nxdn_call_sink_t *s
+ }
+ 
+ // ── Transmit (TS 1-B 4.1.3, figure 4.1-7) ──
+-enum { TX_PRE, TX_HEAD, TX_SF, TX_END, TX_DONE, TX_BURST, TX_DHDR, TX_DATA, TX_DREL };
++enum { TX_PRE, TX_HEAD, TX_SF, TX_END, TX_DONE, TX_BURST, TX_DHDR, TX_DATA, TX_DREL, TX_STAT };
+ 
+-// A UDCH frame of the data call after the release: SR with the RAN alone (a single message), then the message
+-static void udch_frame(nxdn_call_tx_t *t, const uint8_t msg[NXDN_UDCH_MSG_BYTES])
++// A frame of the data call after the release (TS 1-B figure 4.2-1): the DCALLs in UDCH (steal flags 11), the TX_REL in
++// FACCH2 (00, the same coding). The SR's structure field is spare there (TS 1-A 6.3.1): the RAN alone
++static void udch_frame(nxdn_call_tx_t *t, const uint8_t msg[NXDN_UDCH_MSG_BYTES], bool facch2)
+ {
+ 	uint8_t in[NXDN_UDCH_BYTES];
+ 
+-	in[0] = NXDN_SR(3, t->ran);
++	in[0] = NXDN_SR(0, t->ran);
+ 	memcpy(&in[1], msg, NXDN_UDCH_MSG_BYTES);
+-	nxdn_frame_begin(t->frame, NXDN_LICH(t->rf, NXDN_USC_UDCH, 0, t->dir));
++	nxdn_frame_begin(t->frame, NXDN_LICH(t->rf, NXDN_USC_UDCH, facch2 ? NXDN_STEAL_BOTH : NXDN_STEAL_NONE, t->dir));
+ 	nxdn_udch_put(t->frame, in);
+ 	t->nsyms = t->ready = NXDN_FRAME_SYMS;
+ }
+@@ -604,9 +623,14 @@ static void tx_frame(nxdn_call_tx_t *t, uint8_t state)
+ 		uint8_t msg[NXDN_UDCH_MSG_BYTES];
+ 
+ 		data_msg(t, state, msg);
+-		udch_frame(t, msg);
++		udch_frame(t, msg, state == TX_DREL);
+ 		break;
+ 	}
++#if CONFIG_NXDN_STATUS
++	case TX_STAT:
++		udch_frame(t, t->data, true);	// the status call's message, kept in data
++		break;
++#endif
+ 	case TX_BURST:
+ 		nxdn_frame_begin(t->frame, NXDN_LICH(NXDN_RF_RCCH, NXDN_USC_LCAC, 0, NXDN_DIR_INBOUND));
+ 		nxdn_lcac_put(t->frame, t->msg);
+@@ -672,8 +696,13 @@ void nxdn_call_tx_sent(nxdn_call_tx_t *t, uint16_t n)
+ 		return;
+ 	switch (t->state) {
+ 	case TX_PRE:
+-		tx_frame(t, t->burst ? TX_BURST : TX_HEAD);
++		tx_frame(t, t->burst ? TX_BURST : CONFIG_NXDN_STATUS && t->status ? TX_STAT : TX_HEAD);
+ 		break;
++#if CONFIG_NXDN_STATUS
++	case TX_STAT:
++		tx_frame(t, TX_DREL);
++		break;
++#endif
+ 	case TX_HEAD:
+ 		t->sf_frame = 0;
+ #if CONFIG_AIR_AES
+@@ -799,6 +828,24 @@ void nxdn_call_tx_burst(nxdn_call_tx_t *t, const uint8_t *msg, uint8_t ran)
+ 	tx_frame(t, TX_PRE);
+ }
+ 
++#if CONFIG_NXDN_STATUS
++void nxdn_call_tx_status(nxdn_call_tx_t *t, const nxdn_status_t *s, uint8_t ran, uint8_t dir)
++{
++	nxdn_vcall_t rel = { .msg = NXDN_MSG_TX_REL, .call_type = s->group ? NXDN_CALL_GROUP : NXDN_CALL_INDIVIDUAL,
++			     .src = s->src, .dst = s->dst };
++
++	memset(t, 0, sizeof *t);
++	t->ran = ran;
++	t->dir = dir;
++	t->rf = NXDN_RF_RDCH;
++	t->status = true;
++	t->ending = true;
++	nxdn_status_build(s, t->data, NXDN_UDCH_MSG_BYTES);
++	nxdn_vcall_build(&rel, t->rel, sizeof t->rel);
++	tx_frame(t, TX_PRE);
++}
++#endif
++
+ bool nxdn_call_tx_done(const nxdn_call_tx_t *t)
+ {
+ 	return t->state == TX_DONE;
+diff --git a/core/nxdn/nxdn_engine.c b/core/nxdn/nxdn_engine.c
+index 8d06fc9c..7bd9aedb 100644
+--- a/core/nxdn/nxdn_engine.c
++++ b/core/nxdn/nxdn_engine.c
+@@ -333,7 +333,20 @@ static void on_data(const nxdn_data_t *d, void *ctx)
+ 		e->hooks.rx_data(d, e->ctx);
+ }
+ 
+-static const nxdn_call_sink_t sink = { on_start, on_update, on_voice, on_end, on_data };
++#if CONFIG_NXDN_STATUS
++// A status call heard (a radio check, a status): on to the radio core
++static void on_status(const nxdn_status_t *st, void *ctx)
++{
++	nxdn_engine_t *e = ctx;
++
++	if (e->hooks.rx_status)
++		e->hooks.rx_status(st, e->ctx);
++}
++#else
++#define on_status NULL
++#endif
++
++static const nxdn_call_sink_t sink = { on_start, on_update, on_voice, on_end, on_data, on_status };
+ 
+ // ── Transmit ──
+ // Symbols to the session while its queue has room. A voice frame the encoder has not made yet is waited for as
+@@ -634,6 +647,18 @@ bool nxdn_engine_tx_burst(nxdn_engine_t *e, const uint8_t *msg)
+ 	return air_session_tx_prime(&e->session);
+ }
+ 
++#if CONFIG_NXDN_STATUS
++bool nxdn_engine_tx_status(nxdn_engine_t *e, const nxdn_status_t *st)
++{
++	if (e->cfg.dpmr_rx || !air_session_is_open(&e->session) || !(e->session.fit & AIR_FIT_TX) ||
++	    air_session_tx_state(&e->session) != AIR_TX_IDLE)
++		return false;
++	e->tx_stop = e->tx_ended = true;	// two frames: nothing to end
++	nxdn_call_tx_status(&e->tx, st, e->cfg.tx_ran, NXDN_DIR_INBOUND);
++	return air_session_tx_prime(&e->session);
++}
++#endif
++
+ bool nxdn_engine_tx_go(nxdn_engine_t *e)
+ {
+ 	if (!air_session_tx_go(&e->session))
+diff --git a/core/nxdn/nxdn_engine.h b/core/nxdn/nxdn_engine.h
+index 8f582517..12f31cc2 100644
+--- a/core/nxdn/nxdn_engine.h
++++ b/core/nxdn/nxdn_engine.h
+@@ -23,6 +23,8 @@ typedef struct {
+ 	void (*rx_end)(void *ctx);
+ 	// A data call's packet, from the provider's task (nxdn_call_sink_t.data); NULL: dropped
+ 	void (*rx_data)(const nxdn_data_t *d, void *ctx);
++	// A status call's message (nxdn_call_sink_t.status), from the provider's task; NULL: dropped
++	void (*rx_status)(const nxdn_status_t *s, void *ctx);
+ 	// Trunked: a control channel message (CAC, NXDN_CAC_MSG_BYTES) of our RAN, from the provider's task. NULL: the
+ 	// receiver drops control channel frames
+ 	void (*rx_cac)(const uint8_t *msg, void *ctx);
+@@ -157,6 +159,8 @@ bool nxdn_engine_tx_go(nxdn_engine_t *e);
+ // Trunking: one inbound control channel burst with msg (NXDN_LCAC_MSG_BYTES) on the TX RAN, primed as prepare does;
+ // then hal_radio_t.tx() on the control channel's inbound frequency and go. False: not idle, no transmit fit
+ bool nxdn_engine_tx_burst(nxdn_engine_t *e, const uint8_t *msg);
++// A status call alone (a radio check, a status, an answer) on the TX RAN, primed as prepare does; tx_go sends it
++bool nxdn_engine_tx_status(nxdn_engine_t *e, const nxdn_status_t *st);
+ void nxdn_engine_tx_stop(nxdn_engine_t *e);
+ void nxdn_engine_tx_abort(nxdn_engine_t *e);
+ air_tx_state_t nxdn_engine_tx_state(const nxdn_engine_t *e);
+diff --git a/core/nxdn/nxdn_frame.c b/core/nxdn/nxdn_frame.c
+index 1fa356b5..2e78ece1 100644
+--- a/core/nxdn/nxdn_frame.c
++++ b/core/nxdn/nxdn_frame.c
+@@ -312,6 +312,53 @@ void nxdn_vcall_build(const nxdn_vcall_t *v, uint8_t *out, uint8_t len)
+ 		out[7] = (uint8_t)((v->cipher & 3) << 6 | (v->key_id & 0x3F));
+ }
+ 
++bool nxdn_status_parse(const uint8_t *msg, nxdn_status_t *s)
++{
++	uint8_t t = nxdn_msg_type(msg);
++
++	if (t < NXDN_MSG_STAT_INQ_REQ || t > NXDN_MSG_REM_CON_RESP)
++		return false;
++	memset(s, 0, sizeof *s);
++	s->msg = t;
++	s->src = (uint16_t)(msg[3] << 8 | msg[4]);
++	s->dst = (uint16_t)(msg[5] << 8 | msg[6]);
++	if (t == NXDN_MSG_REM_CON_REQ || t == NXDN_MSG_REM_CON_RESP) {
++		// G/U, spare, D, the control command (TS 1-A figure 6.4-20)
++		s->group = !(msg[2] & 0x80);
++		s->confirmed = (msg[2] & 0x20) != 0;
++		s->command = msg[2] & 0x1F;
++		s->cause = msg[7];
++		return true;
++	}
++	s->group = (msg[2] >> 5) != NXDN_CALL_INDIVIDUAL;
++	s->confirmed = (msg[2] & NXDN_STAT_CONFIRMED) != 0;
++	if (t == NXDN_MSG_STAT_INQ_RESP || t == NXDN_MSG_STAT_RESP)
++		s->cause = msg[7];
++	if (t == NXDN_MSG_STAT_INQ_RESP || t == NXDN_MSG_STAT_REQ)
++		s->status = msg[8];
++	return true;
++}
++
++void nxdn_status_build(const nxdn_status_t *s, uint8_t *out, uint8_t len)
++{
++	memset(out, 0, len);
++	if (len < 9)
++		return;
++	out[0] = s->msg;
++	// CC option 0; call type and the Status Call Option (TS 1-A 6.5.11: an inquiry is always "confirmed")
++	out[2] = (uint8_t)((s->group ? NXDN_CALL_GROUP : NXDN_CALL_INDIVIDUAL) << 5);
++	if (s->msg == NXDN_MSG_STAT_INQ_REQ || (s->msg == NXDN_MSG_STAT_REQ && s->confirmed))
++		out[2] |= NXDN_STAT_CONFIRMED;
++	out[3] = (uint8_t)(s->src >> 8);
++	out[4] = (uint8_t)s->src;
++	out[5] = (uint8_t)(s->dst >> 8);
++	out[6] = (uint8_t)s->dst;
++	if (s->msg == NXDN_MSG_STAT_INQ_RESP || s->msg == NXDN_MSG_STAT_RESP)
++		out[7] = s->cause;
++	if (s->msg == NXDN_MSG_STAT_INQ_RESP || s->msg == NXDN_MSG_STAT_REQ)
++		out[8] = s->status;
++}
++
+ bool nxdn_vcall_parse(const uint8_t *msg, nxdn_vcall_t *v)
+ {
+ 	uint8_t t = nxdn_msg_type(msg);
+diff --git a/core/radio/radio.h b/core/radio/radio.h
+index a8b8abda..e15c8639 100644
+--- a/core/radio/radio.h
++++ b/core/radio/radio.h
+@@ -830,6 +830,10 @@ void radio_req_p25_hold(uint16_t channel, uint16_t tg);
+ #if CONFIG_NXDN
+ // The NXDN settings (RAM only, radio_nxdn.h): the same
+ void radio_req_nxdn_settings(const radio_nxdn_settings_t *s);
++#if CONFIG_NXDN_STATUS
++// A radio check (check) or our status to the unit Modes > NXDN names (radio_nxdn_check_unit)
++void radio_req_nxdn_status(bool check);
++#endif
+ // A stored channel's RAN and/or talk group for now (mask RADIO_NXDN_QUICK_*): the same
+ void radio_req_nxdn_quick(const radio_nxdn_settings_t *s, uint8_t mask);
+ #endif
+diff --git a/core/radio/radio_nxdn.c b/core/radio/radio_nxdn.c
+index 2b2168ce..9807c6c2 100644
+--- a/core/radio/radio_nxdn.c
++++ b/core/radio/radio_nxdn.c
+@@ -84,11 +84,18 @@ static uint8_t burst_want, burst_done;
+ static uint32_t burst_hz;
+ static uint8_t burst_msg[NXDN_LCAC_MSG_BYTES];
+ 
++#if CONFIG_NXDN_STATUS
++static void status_load(void);
++#endif
++
+ void radio_nxdn_init(void)
+ {
+ 	set = defaults;
+ 	quick_mask = 0;
+ 	eng = NULL;
++#if CONFIG_NXDN_STATUS
++	status_load();
++#endif
+ }
+ 
+ void radio_nxdn_settings(radio_nxdn_settings_t *out)
+@@ -562,8 +569,163 @@ static void v_data(const nxdn_data_t *d, void *ctx)
+ 	__atomic_store_n(&rxd_seq, (uint8_t)(rxd_seq + 1u), __ATOMIC_RELEASE);
+ }
+ 
++#if CONFIG_NXDN_STATUS
++// ── Status calls (TS 1-B 4.3): a radio check (STAT_INQ_REQ) or a status (STAT_REQ), heard, answered, sent ──
++#define STAT_ANSWER_MS	400u	// an answer waits this long after the call heard, for the sender to turn round
++#define STAT_DUE_MAX_MS	8000u	// one not sent by then is dropped (the channel stayed busy)
++#define STAT_WAIT_MS	4000u	// our radio check or confirmed status waits this long for its answer
++static nxdn_status_t rxs;		// the provider's task hands one at a time to the radio task (radio_nxdn_poll)
++static uint8_t rxs_seq, rxs_done;
++static uint8_t st_opts, st_value;	// RADIO_NXDN_OPT_*, our status (radio_nxdn_set_status_opts)
++static uint16_t st_unit = 1;
++static nxdn_status_t st_out;		// ours: due at out_ms; staged for the next transmission; on air
++static bool out_due, out_staged, out_sending;
++static uint32_t out_ms;
++static uint8_t wait_msg;		// the answer ours waits for (0: none), from wait_unit until wait_until
++static uint16_t wait_unit;
++static uint32_t wait_until;
++static uint8_t ev_seq, ev_kind, ev_value;
++static uint16_t ev_unit;
++
++static void v_status(const nxdn_status_t *st, void *ctx)
++{
++	(void)ctx;
++	if (__atomic_load_n(&rxs_seq, __ATOMIC_ACQUIRE) != __atomic_load_n(&rxs_done, __ATOMIC_ACQUIRE))
++		return;
++	rxs = *st;
++	__atomic_store_n(&rxs_seq, (uint8_t)(rxs_seq + 1u), __ATOMIC_RELEASE);
++}
++
++static void event(uint8_t kind, uint16_t unit, uint8_t value)
++{
++	ev_kind = kind;
++	ev_unit = unit;
++	ev_value = value;
++	ev_seq++;
++}
++
++uint8_t radio_nxdn_status_opts(void) { return __atomic_load_n(&st_opts, __ATOMIC_ACQUIRE); }
++uint8_t radio_nxdn_my_status(void) { return __atomic_load_n(&st_value, __ATOMIC_ACQUIRE); }
++uint16_t radio_nxdn_check_unit(void) { return __atomic_load_n(&st_unit, __ATOMIC_ACQUIRE); }
++
++void radio_nxdn_set_status_opts(uint8_t opts, uint8_t status, uint16_t unit)
++{
++	__atomic_store_n(&st_opts, opts, __ATOMIC_RELEASE);
++	__atomic_store_n(&st_value, status, __ATOMIC_RELEASE);
++	__atomic_store_n(&st_unit, unit >= 1 && unit <= RADIO_NXDN_UNIT_MAX ? unit : (uint16_t)1, __ATOMIC_RELEASE);
++}
++
++static void status_load(void)
++{
++	uint8_t b[4];
++
++	if (codeplug_kv_get(CODEPLUG_KEY_NXDN_STATUS, b, sizeof b) == (int)sizeof b)
++		radio_nxdn_set_status_opts(b[0], b[1], (uint16_t)(b[2] << 8 | b[3]));
++}
++
++// Ours (an answer, a radio check, a status), from our unit ID, due at `at`
++static void status_queue(uint8_t msg, uint16_t dst, uint8_t value, uint8_t cause, uint32_t at)
++{
++	st_out = (nxdn_status_t){ .msg = msg, .src = eng != NULL ? eng->cfg.unit_id : set.unit_id, .dst = dst,
++			       .confirmed = msg == NXDN_MSG_STAT_INQ_REQ || msg == NXDN_MSG_STAT_REQ, .status = value,
++			       .cause = cause };
++	out_due = true;
++	out_staged = false;
++	out_ms = at;
++}
++
++// A status call's message heard, in the radio task
++static void status_in(uint32_t now)
++{
++	const nxdn_status_t *st = &rxs;
++	uint16_t own = eng != NULL ? eng->cfg.unit_id : set.unit_id;
++	bool to_us = !st->group && st->dst == own;
++	bool answer = (st_opts & RADIO_NXDN_OPT_ANSWER) != 0;
++
++	stats.stat_rx++;
++	switch (st->msg) {
++	case NXDN_MSG_STAT_INQ_REQ:
++		if (!to_us)
++			break;
++		event(RADIO_NXDN_EV_CHECK, st->src, answer);
++		if (answer)
++			status_queue(NXDN_MSG_STAT_INQ_RESP, st->src, st_value, NXDN_CAUSE_ACK, now + STAT_ANSWER_MS);
++		break;
++	case NXDN_MSG_STAT_REQ:
++		if (!to_us && !st->group)
++			break;
++		event(RADIO_NXDN_EV_STATUS, st->src, st->status);
++		if (to_us && st->confirmed && answer)
++			status_queue(NXDN_MSG_STAT_RESP, st->src, 0, NXDN_CAUSE_ACK, now + STAT_ANSWER_MS);
++		break;
++	case NXDN_MSG_STAT_INQ_RESP:
++	case NXDN_MSG_STAT_RESP:
++		if (!to_us || !wait_msg || st->src != wait_unit ||
++		    st->msg != (wait_msg == NXDN_MSG_STAT_INQ_REQ ? NXDN_MSG_STAT_INQ_RESP : NXDN_MSG_STAT_RESP))
++			break;
++		event(st->msg == NXDN_MSG_STAT_INQ_RESP ? RADIO_NXDN_EV_CHECK_OK : RADIO_NXDN_EV_STATUS_ACK, st->src,
++		      st->status);
++		wait_msg = 0;
++		break;
++	case NXDN_MSG_REM_CON_REQ:
++		if (to_us)
++			event(RADIO_NXDN_EV_REMOTE, st->src, st->command);
++		break;
++	default:
++		break;
++	}
++}
++
++// The radio task, every poll: the answer waited for that never came
++static void status_tick(uint32_t now)
++{
++	if (wait_msg && !out_sending && (int32_t)(now - wait_until) >= 0) {
++		event(wait_msg == NXDN_MSG_STAT_INQ_REQ ? RADIO_NXDN_EV_CHECK_NONE : RADIO_NXDN_EV_STATUS_NONE, wait_unit, 0);
++		wait_msg = 0;
++	}
++	if (out_sending && eng != NULL && nxdn_engine_tx_state(eng) == AIR_TX_IDLE)
++		out_sending = false;
++	if (out_due && (int32_t)(now - out_ms) >= (int32_t)STAT_DUE_MAX_MS) {
++		out_due = false;
++		event(RADIO_NXDN_EV_NOT_SENT, st_out.dst, 0);
++	}
++}
++
++void radio_nxdn_status_send(bool check)
++{
++	uint16_t unit = radio_nxdn_check_unit();
++
++	status_queue(check ? NXDN_MSG_STAT_INQ_REQ : NXDN_MSG_STAT_REQ, unit, st_value, 0, hal_millis());
++}
++
++bool radio_nxdn_status_due(uint32_t now_ms)
++{
++	return out_due && !out_staged && eng != NULL && (int32_t)(now_ms - out_ms) >= 0;
++}
++
++bool radio_nxdn_status_stage(void)
++{
++	out_staged = true;
++	return true;
++}
++
++void radio_nxdn_status_refused(void)
++{
++	out_staged = out_due = false;
++	event(RADIO_NXDN_EV_NOT_SENT, st_out.dst, 0);
++}
++
++bool radio_nxdn_status_sending(void)
++{
++	return out_sending;
++}
++#endif
++
+ static const nxdn_engine_hooks_t voice_hooks = {
+ 	.rx_start = v_start, .rx_voice = v_voice, .rx_end = v_end, .tx_voice = v_tx, .rx_data = v_data,
++#if CONFIG_NXDN_STATUS
++	.rx_status = v_status,
++#endif
+ #if CONFIG_DMR_REPLAY
+ 	.rx_update = v_update,
+ #endif
+@@ -944,6 +1106,15 @@ bool radio_nxdn_poll(radio_nxdn_view_t *v)
+ 		data_in();
+ 		__atomic_store_n(&rxd_done, rxd_seq, __ATOMIC_RELEASE);
+ 	}
++#if CONFIG_NXDN_STATUS
++	uint32_t now = hal_millis();
++
++	if (__atomic_load_n(&rxs_seq, __ATOMIC_ACQUIRE) != rxs_done) {
++		status_in(now);
++		__atomic_store_n(&rxs_done, rxs_seq, __ATOMIC_RELEASE);
++	}
++	status_tick(now);
++#endif
+ 	nxdn_engine_view_t ev;
+ 	radio_nxdn_view_t n;
+ 
+@@ -1005,6 +1176,12 @@ bool radio_nxdn_poll(radio_nxdn_view_t *v)
+ 		}
+ 	}
+ 	settings_view(&n);
++#if CONFIG_NXDN_STATUS
++	n.ev_seq = ev_seq;
++	n.ev_kind = ev_kind;
++	n.ev_value = ev_value;
++	n.ev_unit = ev_unit;
++#endif
+ 	bool changed = memcmp(&n, v, sizeof(n)) != 0;
+ 	*v = n;
+ 	return changed;
+@@ -1116,6 +1293,23 @@ static bool nxdn_tx_prepare(void)
+ {
+ 	if (eng == NULL)
+ 		return false;
++#if CONFIG_NXDN_STATUS
++	if (out_staged) {
++		// A status call of ours (an answer, a radio check, a status): two frames, no voice
++		out_staged = out_due = false;
++		air_session_tx_preamble(&eng->session, 0x5F, 200);
++		if (!nxdn_engine_tx_status(eng, &st_out))
++			return false;
++		out_sending = true;
++		stats.stat_tx++;
++		if (st_out.msg == NXDN_MSG_STAT_INQ_REQ || st_out.msg == NXDN_MSG_STAT_REQ) {
++			wait_msg = st_out.msg;
++			wait_unit = st_out.dst;
++			wait_until = hal_millis() + STAT_WAIT_MS;
++		}
++		return true;
++	}
++#endif
+ 	tx_position();
+ 	air_session_tx_preamble(&eng->session, 0x5F, 200);
+ 	if (!nxdn_engine_tx_prepare(eng))
+@@ -1128,6 +1322,10 @@ static bool nxdn_tx_go(void)
+ {
+ 	if (eng == NULL || !nxdn_engine_tx_go(eng))
+ 		return false;
++#if CONFIG_NXDN_STATUS
++	if (out_sending)
++		return true;	// no voice
++#endif
+ 	voice_tx(true);
+ 	if (board.audio != NULL && !ambeVoiceStreaming()) {
+ 		voice_tx(false);
+diff --git a/core/radio/radio_nxdn.h b/core/radio/radio_nxdn.h
+index f6974987..662c5c7a 100644
+--- a/core/radio/radio_nxdn.h
++++ b/core/radio/radio_nxdn.h
+@@ -74,7 +74,21 @@ typedef struct {
+ 	uint16_t talk;		// what PTT calls (the settings' tx_dst): a group, or a unit with RADIO_NXDN_TALK_UNIT
+ 	uint8_t trunk;		// RADIO_NXDN_TRUNK_* in force (the VFO's setting when the engine is off)
+ 	uint8_t tstate;		// trunked: RADIO_NXDN_TS_*
++	// The last status call event (CONFIG_NXDN_STATUS): ev_seq moves on with each, for the screens
++	uint8_t ev_seq, ev_kind, ev_value;	// RADIO_NXDN_EV_*; the status value where it has one
++	uint16_t ev_unit;			// the other unit
+ } radio_nxdn_view_t;
++enum {
++	RADIO_NXDN_EV_NONE,
++	RADIO_NXDN_EV_STATUS,		// a status heard (to us or to a group): ev_value
++	RADIO_NXDN_EV_CHECK,		// a radio check of us heard (ev_value 1: answered)
++	RADIO_NXDN_EV_CHECK_OK,		// our radio check answered: ev_value its status
++	RADIO_NXDN_EV_CHECK_NONE,	// ... no answer
++	RADIO_NXDN_EV_STATUS_ACK,	// our status acknowledged
++	RADIO_NXDN_EV_STATUS_NONE,	// ... no acknowledgment
++	RADIO_NXDN_EV_REMOTE,		// a remote control request to us (stun, kill, monitor): never obeyed
++	RADIO_NXDN_EV_NOT_SENT,		// ours could not go out (the channel, a transmit check)
++};
+ enum { RADIO_NXDN_TS_OFF, RADIO_NXDN_TS_CONTROL, RADIO_NXDN_TS_VOICE, RADIO_NXDN_TS_TALK, RADIO_NXDN_TS_UNREG };
+ 
+ // Counters for the debug link (any task reads them; the radio task writes them while NXDN runs)
+@@ -84,12 +98,30 @@ typedef struct {
+ 	uint32_t rx_chunks, tx_underruns, tx_syms;	// the session's
+ 	uint32_t begins, begin_fails;	// engine starts, and the ones the provider refused (no provider, no fit, no memory)
+ 	uint32_t data_rx, data_pos, data_no_crc;	// data calls heard; Icom positions among them; without a good Message CRC
++	uint32_t stat_rx, stat_tx;	// status call messages heard, sent (CONFIG_NXDN_STATUS)
+ } radio_nxdn_stats_t;
+ 
+ #if CONFIG_NXDN
+ #include "radio/radio_air.h"
+ 
+ extern const radio_air_ops_t radio_nxdn_air;
++#if CONFIG_NXDN_STATUS
++// Status calls (TS 1-B 4.3). The options: answer a radio check or a confirmed status sent to us (it transmits on its
++// own, off by default); our status value; the unit Modes > NXDN checks and sends the status to. Kept in the codeplug
++#define RADIO_NXDN_OPT_ANSWER	0x01u
++uint8_t radio_nxdn_status_opts(void);
++uint8_t radio_nxdn_my_status(void);
++uint16_t radio_nxdn_check_unit(void);
++void radio_nxdn_set_status_opts(uint8_t opts, uint8_t status, uint16_t unit);	// any task; the caller stores them
++// The radio task (RREQ_NXDN_STATUS): a radio check of the unit (check), else our status to it, confirmed
++void radio_nxdn_status_send(bool check);
++// The radio task's air tick: one of ours is due; stage it for the next transmission (true: staged); it was refused;
++// it is the one on air now
++bool radio_nxdn_status_due(uint32_t now_ms);
++bool radio_nxdn_status_stage(void);
++void radio_nxdn_status_refused(void);
++bool radio_nxdn_status_sending(void);
++#endif
+ // The last data call heard: its first RADIO_NXDN_DATA_HEX octets as hex (false: none yet). For the debug link
+ #define RADIO_NXDN_DATA_HEX	40
+ bool radio_nxdn_last_data(char *out, size_t cap);
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index 67357b3f..39a59f73 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -8284,6 +8284,10 @@ static void air_key(radio_sm_t *sm, uint32_t now_ms, uint32_t hz)
+ #if CONFIG_DSTAR
+ 	if (o == &radio_dstar_air)
+ 		sm->view.tx_auto = radio_dstar_auto_sending();
++#endif
++#if CONFIG_NXDN_STATUS
++	if (o == &radio_nxdn_air)
++		sm->view.tx_auto = radio_nxdn_status_sending();
+ #endif
+ 	sm->view.last_tx_ms = now_ms != 0 ? now_ms : 1;
+ 	sm->view.tx_deny = TXDENY_NONE;
+@@ -8476,6 +8480,18 @@ static __attribute__((noinline)) void air_tick(radio_sm_t *sm, uint32_t now_ms)
+ 			radio_dstar_auto_reply_refused();
+ 	}
+ #endif
++#if CONFIG_NXDN_STATUS
++	// NXDN status calls: an answer to a radio check of us, or our own radio check or status, once the channel is free
++	if (o == &radio_nxdn_air && radio_nxdn_status_due(now_ms) &&
++	    sm->view.ch.mode == RADIO_MODE_NXDN && sm->view.state == RS_IDLE &&
++	    !sm->hotspot && !sm->ptt && !sm->standby && !sm->power_off_req && !sm->air_tx &&
++	    !sm->view.scan && !dual_running(sm) && !BENCH_HELD(sm) &&
++	    tx_check(sm) == TXDENY_NONE && radio_nxdn_status_stage()) {
++		air_key(sm, now_ms, sm->view.ch.tx_hz);
++		if (sm->view.state != RS_TX)
++			radio_nxdn_status_refused();
++	}
++#endif
+ 
+ 	if (air_poll(sm)) {
+ 		changed(sm);
+@@ -13301,6 +13317,11 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
+ 		break;
+ #endif
+ #if CONFIG_NXDN
++#if CONFIG_NXDN_STATUS
++	case RREQ_NXDN_STATUS:
++		radio_nxdn_status_send(req->arg != 0);
++		break;
++#endif
+ 	case RREQ_NXDN_SET:
+ 		// The same for NXDN; a new rate starts the engine over (radio_nxdn_apply)
+ 		if (req->arg != 0 && !sm->view.vfo && sm->view.ch.mode == RADIO_MODE_NXDN) {
+diff --git a/core/radio/radio_sm.h b/core/radio/radio_sm.h
+index c9eb5edc..2c5fed64 100644
+--- a/core/radio/radio_sm.h
++++ b/core/radio/radio_sm.h
+@@ -222,6 +222,7 @@ typedef enum {
+ 	RREQ_AIR_BENCH,		// the air interface bench (CONFIG_AIR_RAW): arg 1 take the modem, 0 give it back
+ 	RREQ_AIR_TX,		// ... arg 1 key (arg2: the longest time in ms), 0 unkey
+ 	RREQ_NXDN_SET,		// radio_task.c: the pending NXDN settings were copied (radio_nxdn_set_settings); applied here
++	RREQ_NXDN_STATUS,	// NXDN status call (CONFIG_NXDN_STATUS): arg 1 a radio check, 0 our status, to the unit set
+ 	RREQ_YSF_WX,		// WIRES-X command and room ID, tied to the channel shown at submission
+ 	RREQ_YSF_SET,		// radio_task.c: the pending YSF settings were copied (radio_ysf_set_settings); applied here
+ 	RREQ_TONE_SCAN,		// arg: radio_tscan_cmd_t
+diff --git a/core/radio/radio_task.c b/core/radio/radio_task.c
+index bc305c53..9fb43184 100644
+--- a/core/radio/radio_task.c
++++ b/core/radio/radio_task.c
+@@ -1004,6 +1004,9 @@ static void nxdn_post(const radio_nxdn_settings_t *s, uint8_t quick)
+ 	post(RREQ_NXDN_SET, quick, pdMS_TO_TICKS(50));
+ }
+ void radio_req_nxdn_settings(const radio_nxdn_settings_t *s) { nxdn_post(s, 0); }
++#if CONFIG_NXDN_STATUS
++void radio_req_nxdn_status(bool check) { post(RREQ_NXDN_STATUS, check, 0); }
++#endif
+ void radio_req_nxdn_quick(const radio_nxdn_settings_t *s, uint8_t mask) { nxdn_post(s, mask); }
+ #endif
+ #if CONFIG_YSF
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index f6330f1d..7990b8f5 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -98,6 +98,56 @@ msgctxt "DSTAR_TOAST_EMERGENCY"
+ msgid "D-STAR emergency call"
+ msgstr "D-STAR: emergencia"
+ 
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_STATUS"
++msgid "Status "
++msgstr "Estado "
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_FROM"
++msgid " from "
++msgstr " de "
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_CHECK_ANSWERED"
++msgid "Radio check answered: "
++msgstr "Radio check contestado: "
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_CHECK_IN"
++msgid "Radio check from "
++msgstr "Radio check de "
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_CHECK_OK"
++msgid "In range, status "
++msgstr "En alcance, estado "
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_CHECK_NONE"
++msgid "No answer: "
++msgstr "Sin respuesta: "
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_STATUS_ACK"
++msgid "Status received by "
++msgstr "Estado recibido por "
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_STATUS_NONE"
++msgid "Status not confirmed: "
++msgstr "Estado sin confirmar: "
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_REMOTE"
++msgid "Remote control ignored: "
++msgstr "Control remoto ignorado: "
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_NOT_SENT"
++msgid "Not sent: "
++msgstr "No enviado: "
++
+ #: core/ui/ui_app.c core/ui/ui_menus.c core/ui/ui_screens.c
+ msgctxt "VALUE_ALL_CALL"
+ msgid "All call"
+@@ -6013,6 +6063,31 @@ msgctxt "SET_LABEL_DPRS_PTT"
+ msgid "D-PRS on PTT"
+ msgstr "D-PRS al pulsar PTT"
+ 
++#: core/ui/ui_menus.c
++msgctxt "NXDN_SET_UNIT"
++msgid "Unit to check"
++msgstr "Unidad a comprobar"
++
++#: core/ui/ui_menus.c
++msgctxt "NXDN_SET_CHECK"
++msgid "Radio check"
++msgstr "Radio check"
++
++#: core/ui/ui_menus.c
++msgctxt "NXDN_SET_MY_STATUS"
++msgid "My status"
++msgstr "Mi estado"
++
++#: core/ui/ui_menus.c
++msgctxt "NXDN_SET_SEND_STATUS"
++msgid "Send status"
++msgstr "Enviar estado"
++
++#: core/ui/ui_menus.c
++msgctxt "NXDN_SET_ANSWER"
++msgid "Answer radio check"
++msgstr "Contestar radio check"
++
+ #: core/ui/ui_menus.c
+ msgctxt "DPMR_SET_ADDRESSING"
+ msgid "Addressing"
+@@ -6273,6 +6348,21 @@ msgctxt "SET_VALUE_PRIVACY_CHANNEL"
+ msgid "Channel's"
+ msgstr "Del canal"
+ 
++#: core/ui/ui_menus.c
++msgctxt "NXDN_TOAST_NOT_NXDN"
++msgid "On an NXDN channel only"
++msgstr "Solo en un canal NXDN"
++
++#: core/ui/ui_menus.c
++msgctxt "NXDN_TOAST_CHECKING"
++msgid "Radio check sent"
++msgstr "Radio check enviado"
++
++#: core/ui/ui_menus.c
++msgctxt "NXDN_TOAST_STATUS_SENT"
++msgid "Status sent"
++msgstr "Estado enviado"
++
+ #: core/ui/ui_menus.c
+ msgctxt "GPS_POSITION_SAVED"
+ msgid "GPS position saved"
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index 0a08251f..36d7745d 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -98,6 +98,56 @@ msgctxt "DSTAR_TOAST_EMERGENCY"
+ msgid "D-STAR emergency call"
+ msgstr ""
+ 
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_STATUS"
++msgid "Status "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_FROM"
++msgid " from "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_CHECK_ANSWERED"
++msgid "Radio check answered: "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_CHECK_IN"
++msgid "Radio check from "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_CHECK_OK"
++msgid "In range, status "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_CHECK_NONE"
++msgid "No answer: "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_STATUS_ACK"
++msgid "Status received by "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_STATUS_NONE"
++msgid "Status not confirmed: "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_REMOTE"
++msgid "Remote control ignored: "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_NOT_SENT"
++msgid "Not sent: "
++msgstr ""
++
+ #: core/ui/ui_app.c core/ui/ui_menus.c core/ui/ui_screens.c
+ msgctxt "VALUE_ALL_CALL"
+ msgid "All call"
+@@ -6013,6 +6063,31 @@ msgctxt "SET_LABEL_DPRS_PTT"
+ msgid "D-PRS on PTT"
+ msgstr "D-PRS sur PTT"
+ 
++#: core/ui/ui_menus.c
++msgctxt "NXDN_SET_UNIT"
++msgid "Unit to check"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "NXDN_SET_CHECK"
++msgid "Radio check"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "NXDN_SET_MY_STATUS"
++msgid "My status"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "NXDN_SET_SEND_STATUS"
++msgid "Send status"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "NXDN_SET_ANSWER"
++msgid "Answer radio check"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "DPMR_SET_ADDRESSING"
+ msgid "Addressing"
+@@ -6273,6 +6348,21 @@ msgctxt "SET_VALUE_PRIVACY_CHANNEL"
+ msgid "Channel's"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "NXDN_TOAST_NOT_NXDN"
++msgid "On an NXDN channel only"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "NXDN_TOAST_CHECKING"
++msgid "Radio check sent"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "NXDN_TOAST_STATUS_SENT"
++msgid "Status sent"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "GPS_POSITION_SAVED"
+ msgid "GPS position saved"
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index 7b44b5f2..565019f5 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -98,6 +98,56 @@ msgctxt "DSTAR_TOAST_EMERGENCY"
+ msgid "D-STAR emergency call"
+ msgstr ""
+ 
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_STATUS"
++msgid "Status "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_FROM"
++msgid " from "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_CHECK_ANSWERED"
++msgid "Radio check answered: "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_CHECK_IN"
++msgid "Radio check from "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_CHECK_OK"
++msgid "In range, status "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_CHECK_NONE"
++msgid "No answer: "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_STATUS_ACK"
++msgid "Status received by "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_STATUS_NONE"
++msgid "Status not confirmed: "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_REMOTE"
++msgid "Remote control ignored: "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_NOT_SENT"
++msgid "Not sent: "
++msgstr ""
++
+ #: core/ui/ui_app.c core/ui/ui_menus.c core/ui/ui_screens.c
+ msgctxt "VALUE_ALL_CALL"
+ msgid "All call"
+@@ -6013,6 +6063,31 @@ msgctxt "SET_LABEL_DPRS_PTT"
+ msgid "D-PRS on PTT"
+ msgstr "D-PRS su PTT"
+ 
++#: core/ui/ui_menus.c
++msgctxt "NXDN_SET_UNIT"
++msgid "Unit to check"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "NXDN_SET_CHECK"
++msgid "Radio check"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "NXDN_SET_MY_STATUS"
++msgid "My status"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "NXDN_SET_SEND_STATUS"
++msgid "Send status"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "NXDN_SET_ANSWER"
++msgid "Answer radio check"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "DPMR_SET_ADDRESSING"
+ msgid "Addressing"
+@@ -6273,6 +6348,21 @@ msgctxt "SET_VALUE_PRIVACY_CHANNEL"
+ msgid "Channel's"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "NXDN_TOAST_NOT_NXDN"
++msgid "On an NXDN channel only"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "NXDN_TOAST_CHECKING"
++msgid "Radio check sent"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "NXDN_TOAST_STATUS_SENT"
++msgid "Status sent"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "GPS_POSITION_SAVED"
+ msgid "GPS position saved"
+diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
+index 896198f3..fc66a80b 100644
+--- a/core/ui/lang/zh.po
++++ b/core/ui/lang/zh.po
+@@ -100,6 +100,56 @@ msgctxt "DSTAR_TOAST_EMERGENCY"
+ msgid "D-STAR emergency call"
+ msgstr ""
+ 
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_STATUS"
++msgid "Status "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_FROM"
++msgid " from "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_CHECK_ANSWERED"
++msgid "Radio check answered: "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_CHECK_IN"
++msgid "Radio check from "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_CHECK_OK"
++msgid "In range, status "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_CHECK_NONE"
++msgid "No answer: "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_STATUS_ACK"
++msgid "Status received by "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_STATUS_NONE"
++msgid "Status not confirmed: "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_REMOTE"
++msgid "Remote control ignored: "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "NXDN_EV_NOT_SENT"
++msgid "Not sent: "
++msgstr ""
++
+ #: core/ui/ui_app.c core/ui/ui_menus.c core/ui/ui_screens.c
+ msgctxt "VALUE_ALL_CALL"
+ msgid "All call"
+@@ -6015,6 +6065,31 @@ msgctxt "SET_LABEL_DPRS_PTT"
+ msgid "D-PRS on PTT"
+ msgstr "按 PTT 发送 D-PRS"
+ 
++#: core/ui/ui_menus.c
++msgctxt "NXDN_SET_UNIT"
++msgid "Unit to check"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "NXDN_SET_CHECK"
++msgid "Radio check"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "NXDN_SET_MY_STATUS"
++msgid "My status"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "NXDN_SET_SEND_STATUS"
++msgid "Send status"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "NXDN_SET_ANSWER"
++msgid "Answer radio check"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "DPMR_SET_ADDRESSING"
+ msgid "Addressing"
+@@ -6275,6 +6350,21 @@ msgctxt "SET_VALUE_PRIVACY_CHANNEL"
+ msgid "Channel's"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "NXDN_TOAST_NOT_NXDN"
++msgid "On an NXDN channel only"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "NXDN_TOAST_CHECKING"
++msgid "Radio check sent"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "NXDN_TOAST_STATUS_SENT"
++msgid "Status sent"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "GPS_POSITION_SAVED"
+ msgid "GPS position saved"
+diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
+index 50ff8a1a..18b98a5f 100644
+--- a/core/ui/ui_app.c
++++ b/core/ui/ui_app.c
+@@ -673,6 +673,52 @@ static void dstar_notices(const radio_view_t *v)
+ }
+ #endif
+ 
++#if CONFIG_NXDN_STATUS
++// NXDN status calls (radio_nxdn_view_t.ev_*): a status or a radio check heard, and how ours went
++static void nxdn_events(const radio_view_t *v)
++{
++	static uint8_t seen;
++	static bool started;
++	if (!started) {
++		started = true;
++		seen = v->nxdn.ev_seq;
++		return;
++	}
++	if (v->nxdn.ev_seq == seen)
++		return;
++	seen = v->nxdn.ev_seq;
++	static char msg[48];
++	sbuf_t b;
++	sb_init(&b, msg, sizeof msg);
++	switch (v->nxdn.ev_kind) {
++	case RADIO_NXDN_EV_STATUS:
++		sb_str(&b, TR(NXDN_EV_STATUS, "Status "));
++		sb_u32(&b, v->nxdn.ev_value, 1);
++		sb_str(&b, TR(NXDN_EV_FROM, " from "));
++		break;
++	case RADIO_NXDN_EV_CHECK:
++		sb_str(&b, v->nxdn.ev_value ? TR(NXDN_EV_CHECK_ANSWERED, "Radio check answered: ") :
++			TR(NXDN_EV_CHECK_IN, "Radio check from "));
++		break;
++	case RADIO_NXDN_EV_CHECK_OK:
++		sb_str(&b, TR(NXDN_EV_CHECK_OK, "In range, status "));
++		sb_u32(&b, v->nxdn.ev_value, 1);
++		sb_str(&b, ": ");
++		break;
++	case RADIO_NXDN_EV_CHECK_NONE: sb_str(&b, TR(NXDN_EV_CHECK_NONE, "No answer: ")); break;
++	case RADIO_NXDN_EV_STATUS_ACK: sb_str(&b, TR(NXDN_EV_STATUS_ACK, "Status received by ")); break;
++	case RADIO_NXDN_EV_STATUS_NONE: sb_str(&b, TR(NXDN_EV_STATUS_NONE, "Status not confirmed: ")); break;
++	case RADIO_NXDN_EV_REMOTE: sb_str(&b, TR(NXDN_EV_REMOTE, "Remote control ignored: ")); break;
++	case RADIO_NXDN_EV_NOT_SENT: sb_str(&b, TR(NXDN_EV_NOT_SENT, "Not sent: ")); break;
++	default: return;
++	}
++	sb_u32(&b, v->nxdn.ev_unit, 1);
++	ui_toast(msg);
++	if (v->nxdn.ev_kind == RADIO_NXDN_EV_STATUS || v->nxdn.ev_kind == RADIO_NXDN_EV_CHECK)
++		ui_svc_beep(UI_BEEP_MESSAGE);
++}
++#endif
++
+ #if CONFIG_P25 || CONFIG_NXDN
+ static void recent_air_update(const radio_view_t *v)
+ {
+@@ -4123,6 +4169,9 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
+ 	dstar_notices(v);
+ 	ui_dstar_log_update(v, now);
+ #endif
++#if CONFIG_NXDN_STATUS
++	nxdn_events(v);
++#endif
+ #if CONFIG_DMR
+ 	recent_update(v);
+ 	// "DMR modem off" only once it's been off a while: a channel or mode change (APRS on FM and back, a retune)
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index ea2c52e8..e6bb7cd1 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -10436,7 +10436,8 @@ typedef enum { ST_TOGGLE, ST_LIST, ST_NUMBER, ST_ACTION } set_type_t;
+ enum { SA_DIAG, SA_FIRMWARE, SA_CODEPLUG, SA_RESET, SA_MY_RADIO, SA_CRASH, SA_LANGUAGE, SA_HARDWARE, SA_FIXED_POS, SA_DATA_SERVICES,
+        SA_BL_TEST, SA_PIN_CHANGE, SA_PIN_REMOVE, SA_PIN_CPS_SETUP, SA_PIN_CPS_ACCESS, SA_READ_PIN_SET, SA_READ_PIN_REMOVE, SA_SAVE_GPS_POS, SA_DSTAR_MESSAGE,
+        SA_CHANNEL_KEY, SA_MODE_FM, SA_MODE_DMR, SA_MODE_YSF, SA_MODE_DSTAR, SA_MODE_NXDN, SA_MODE_APRS, SA_YSF_GM, SA_YSF_WX,
+-       SA_MODE_P25, SA_MODE_M17, SA_MODE_DPMR, SA_MODE_TETRA, SA_DPMR_NEW, SA_ID_DPMR, SA_ID_DPMR_DST, SA_ID_MYCALL, SA_ID_DMR, SA_ID_NXDN, SA_ID_P25, SA_ID_DSTAR, SA_ID_YSF, SA_ID_M17 };
++       SA_MODE_P25, SA_MODE_M17, SA_MODE_DPMR, SA_MODE_TETRA, SA_DPMR_NEW, SA_ID_DPMR, SA_ID_DPMR_DST, SA_ID_MYCALL, SA_ID_DMR, SA_ID_NXDN, SA_ID_P25, SA_ID_DSTAR, SA_ID_YSF, SA_ID_M17,
++       SA_NXDN_CHECK, SA_NXDN_STATUS };
+ 
+ typedef struct {
+ 	tr_id_t name;			// TRN; TR_NONE for a key's row (set_name)
+@@ -11232,6 +11233,14 @@ static const set_item_t s_mode_nxdn[] = {
+ #if CONFIG_POSITION
+ 	TOGGLE(TRN(YSF_SET_POSITION, "Send my position"), "NXDN GPS position data after PTT calls", UI_SET_NXDN_GPS),
+ #endif
++#if CONFIG_NXDN_STATUS
++	// Status calls (TS 1-B 4.3): a radio check of the unit below, our status sent to it, and the answer to others'
++	NUMBER(TRN(NXDN_SET_UNIT, "Unit to check"), "NXDN radio check status unit", UI_SET_NXDN_UNIT, 1, 65519, 1, NULL),
++	ACTION(TRN(NXDN_SET_CHECK, "Radio check"), "NXDN radio check status inquiry", SA_NXDN_CHECK),
++	NUMBER(TRN(NXDN_SET_MY_STATUS, "My status"), "NXDN status value", UI_SET_NXDN_MY_STATUS, 0, 255, 1, NULL),
++	ACTION(TRN(NXDN_SET_SEND_STATUS, "Send status"), "NXDN status message", SA_NXDN_STATUS),
++	TOGGLE(TRN(NXDN_SET_ANSWER, "Answer radio check"), "NXDN status inquiry answer auto", UI_SET_NXDN_ANSWER),
++#endif
+ };
+ #endif
+ #if CONFIG_NXDN
+@@ -12093,6 +12102,18 @@ static void group_select(uint16_t i, bool hold)
+ #if MODE_NXDN
+ 		case SA_MODE_NXDN: ui_push(SCR_GROUP, G_MODE(G_PAGE_NXDN)); break;
+ #endif
++#if CONFIG_NXDN_STATUS
++		case SA_NXDN_CHECK:
++		case SA_NXDN_STATUS:
++			if (ui_view()->ch.mode != RADIO_MODE_NXDN || ui_view()->nxdn.dpmr) {
++				ui_toast(TR(NXDN_TOAST_NOT_NXDN, "On an NXDN channel only"));
++				break;
++			}
++			radio_req_nxdn_status(s->id == SA_NXDN_CHECK);
++			ui_toast(s->id == SA_NXDN_CHECK ? TR(NXDN_TOAST_CHECKING, "Radio check sent") :
++				TR(NXDN_TOAST_STATUS_SENT, "Status sent"));
++			break;
++#endif
+ #if CONFIG_YSF
+ 		case SA_MODE_YSF: ui_push(SCR_GROUP, G_MODE(G_PAGE_YSF)); break;
+ 		case SA_YSF_GM: ui_push(SCR_YSF_GM, 0); break;
+diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
+index cdb9fc60..24322dea 100644
+--- a/core/ui/ui_svc.h
++++ b/core/ui/ui_svc.h
+@@ -560,6 +560,9 @@ typedef enum {
+ 	UI_SET_DSTAR_CSQL_CODE,	// D-STAR: the CSQL code, 0-99
+ 	UI_SET_DSTAR_POCKET,	// D-STAR: pocket beep, 0 / 1 (DSTAR_OPT_POCKET)
+ 	UI_SET_UTC_OFFSET,	// local time's offset east of UTC in minutes, -720..840 by 15 (settings_t.utc_quarters; CONFIG_RTC)
++	UI_SET_NXDN_ANSWER,	// NXDN: answer a radio check or a confirmed status to us, 0 / 1 (CONFIG_NXDN_STATUS)
++	UI_SET_NXDN_MY_STATUS,	// NXDN: our status value, 0-255
++	UI_SET_NXDN_UNIT,	// NXDN: the unit a radio check and our status go to, 1-65519
+ 	UI_SET_COUNT
+ } ui_setting_t;
+ 
+diff --git a/core/ui/ui_svc_storage.c b/core/ui/ui_svc_storage.c
+index f098f0d3..5caf2454 100644
+--- a/core/ui/ui_svc_storage.c
++++ b/core/ui/ui_svc_storage.c
+@@ -167,6 +167,10 @@ static bool data_id_post(uint16_t key, uint32_t id);	// a job too: the key's wri
+ static dpmr_wide_t *dpmr_wide_get(void);
+ static bool dpmr_wide_post(void);
+ #endif
++static bool job_busy(void);
++#if CONFIG_NXDN_STATUS
++static bool nxdn_status_post(uint8_t opts, uint8_t status, uint16_t unit);
++#endif
+ #if CONFIG_DSTAR
+ static bool dstar_options_post(uint8_t opts);	// D-STAR's options (below, with its message memories)
+ static bool job_busy(void);
+@@ -190,6 +194,14 @@ static __attribute__((noinline)) int32_t setting_get(uint8_t id);
+ 
+ int32_t ui_svc_setting_get(uint8_t id)
+ {
++#if CONFIG_NXDN_STATUS
++	if (id == UI_SET_NXDN_ANSWER)
++		return (radio_nxdn_status_opts() & RADIO_NXDN_OPT_ANSWER) != 0;
++	if (id == UI_SET_NXDN_MY_STATUS)
++		return radio_nxdn_my_status();
++	if (id == UI_SET_NXDN_UNIT)
++		return radio_nxdn_check_unit();
++#endif
+ #if CONFIG_DSTAR
+ 	if (id == UI_SET_DSTAR_FM_DETECT)
+ 		return (radio_dstar_options() & DSTAR_OPT_FM_DETECT) != 0;
+@@ -607,6 +619,23 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
+ 	}
+ #endif
+ 	switch (id) {
++#if CONFIG_NXDN_STATUS
++	case UI_SET_NXDN_ANSWER:
++	case UI_SET_NXDN_MY_STATUS:
++	case UI_SET_NXDN_UNIT: {
++		uint8_t o = radio_nxdn_status_opts(), mine = radio_nxdn_my_status();
++		uint16_t unit = radio_nxdn_check_unit();
++		if (id == UI_SET_NXDN_ANSWER)
++			o = value ? (uint8_t)(o | RADIO_NXDN_OPT_ANSWER) : (uint8_t)(o & ~RADIO_NXDN_OPT_ANSWER);
++		else if (id == UI_SET_NXDN_MY_STATUS && value >= 0 && value <= 255)
++			mine = (uint8_t)value;
++		else if (id == UI_SET_NXDN_UNIT && value >= 1 && value <= (int32_t)RADIO_NXDN_UNIT_MAX)
++			unit = (uint16_t)value;
++		else if (id != UI_SET_NXDN_ANSWER)
++			return false;
++		return nxdn_status_post(o, mine, unit);
++	}
++#endif
+ #if CONFIG_DSTAR
+ 	case UI_SET_DSTAR_DSQ: {
+ 		uint8_t o = (uint8_t)(radio_dstar_options() & ~(DSTAR_OPT_DSQL | DSTAR_OPT_CSQL));
+@@ -1429,6 +1458,29 @@ bool ui_svc_traffic_key(uint8_t alg, uint16_t id, const uint8_t *key, uint8_t le
+ }
+ #endif
+ 
++#if CONFIG_NXDN_STATUS
++// NXDN status calls' options: in force at once, and kept in the codeplug by a storage job
++static uint8_t pending_nxdn_status[4];
++
++static void nxdn_status_job(void *ctx)
++{
++	(void)ctx;
++	if (!codeplug_kv_set(CODEPLUG_KEY_NXDN_STATUS, pending_nxdn_status, sizeof pending_nxdn_status))
++		save_failed(TRN(STORE_ERR_CODEPLUG_WRITE, "Couldn't write the codeplug: not saved"));
++}
++
++static bool nxdn_status_post(uint8_t opts, uint8_t status, uint16_t unit)
++{
++	if (job_busy())
++		return false;
++	radio_nxdn_set_status_opts(opts, status, unit);
++	pending_nxdn_status[0] = opts;
++	pending_nxdn_status[1] = status;
++	pending_nxdn_status[2] = (uint8_t)(unit >> 8);
++	pending_nxdn_status[3] = (uint8_t)unit;
++	return storage_job_post(nxdn_status_job, NULL);
++}
++#endif
+ #if CONFIG_DSTAR
+ static char pending_dstar_message[DSTAR_MESSAGE_CHARS + 1];
+ 
+@@ -1445,6 +1497,7 @@ static void dstar_message_job(void *ctx)
+ // D-STAR options (Modes > D-STAR: FM detect, Auto reply): in force at once, kept in the codeplug by a job
+ static uint8_t pending_dstar_opts;
+ 
++
+ static void dstar_opts_job(void *ctx)
+ {
+ 	(void)ctx;
+diff --git a/tests/host/Makefile b/tests/host/Makefile
+index 154bb2d4..9eded827 100644
+--- a/tests/host/Makefile
++++ b/tests/host/Makefile
+@@ -138,7 +138,7 @@ dpmrAirTest: dpmrAirTest.c $(CORE)/nxdn/dpmr_air.c $(CORE)/nxdn/dpmr_codeplug.c
+ nxdnTrunkTest: nxdnTrunkTest.c $(CORE)/nxdn/nxdn_trunk.c $(wildcard $(CORE)/nxdn/*.h)
+ 	$(CC) $(CFLAGS) -I$(ROOT)/hal -Wshadow -o $@ nxdnTrunkTest.c $(CORE)/nxdn/nxdn_trunk.c
+ nxdnTest: nxdnTest.c $(NXDN) $(wildcard $(CORE)/nxdn/*.h) $(CORE)/air/air_framer.c $(FEC) $(CORE)/dmr/ambe/ambeFec.c
+-	$(CC) $(CFLAGS) -I$(ROOT)/hal -Wshadow -o $@ nxdnTest.c $(NXDN) $(CORE)/air/air_framer.c $(FEC) $(CORE)/dmr/ambe/ambeFec.c
++	$(CC) $(CFLAGS) -I$(ROOT)/hal -Wshadow -DCONFIG_NXDN=1 -DCONFIG_NXDN_STATUS=1 -o $@ nxdnTest.c $(NXDN) $(CORE)/air/air_framer.c $(FEC) $(CORE)/dmr/ambe/ambeFec.c
+ nxdnEngineTest: nxdnEngineTest.c $(CORE)/nxdn/nxdn_engine.c $(NXDN) $(wildcard $(CORE)/nxdn/*.h) $(CORE)/air/air_session.c $(CORE)/air/air_framer.c $(CORE)/air/air_softmodem.c $(FEC)
+ 	$(CC) $(CFLAGS) -I$(ROOT)/hal -Wshadow -o $@ nxdnEngineTest.c $(CORE)/nxdn/nxdn_engine.c $(NXDN) $(CORE)/air/air_session.c $(CORE)/air/air_framer.c $(CORE)/air/air_softmodem.c $(FEC) -lm
+ # The same with the AES-256 voice encryption on (CONFIG_AIR_AES)
+@@ -482,7 +482,7 @@ RCNXDN  := $(RCORE) $(CORE)/radio/radio_nxdn.c $(CORE)/nxdn/nxdn_engine.c $(NXDN
+ radioCoreTestNxdn: $(RCNXDN) $(wildcard $(CORE)/radio/*.h) $(wildcard $(CORE)/dmr/call/*.h) $(CORE)/dmr/dmrDataService.h \
+                    $(CORE)/ui/ui_svc.h $(wildcard $(CORE)/nxdn/*.h) $(wildcard $(CORE)/air/*.h) $(wildcard $(CORE)/dmr/ambe/*.h)
+ 	$(CC) $(CFLAGS) $(CORE_HAL) -I. -DDMR_RX_TRACE=0 -DCONFIG_DMR_IP_GATEWAY=0 -DCONFIG_SFR=1 -DCONFIG_APRS=0 \
+-		-DCONFIG_NXDN=1 -DCONFIG_AIR_RAW=1 -o $@ $(RCNXDN) -lm
++		-DCONFIG_NXDN=1 -DCONFIG_NXDN_STATUS=1 -DCONFIG_AIR_RAW=1 -o $@ $(RCNXDN) -lm
+ 
+ RCNXSC  := $(sort $(RCNXDN) $(SCRAMBLE))
+ radioCoreTestNxdnScrambler: $(RCNXSC) $(wildcard $(CORE)/radio/*.h $(CORE)/nxdn/*.h)
+@@ -909,7 +909,7 @@ $(shell python3 $(ROOT)/tools/gen_about.py $(ROOT)/AUTHORS $(ROOT)/platform/stm3
+ UIFLAGS := -std=gnu99 -Wall -Wextra -Wno-unused-parameter -Wshadow -g $(COVFLAGS) $(SANFLAGS) -I$(CORE) -I$(ROOT)/hal -I. -Iout/gen \
+            '-DGFX_FB_BYTES=(320u*320u*2u)' -DGFX_MAX_ROWS=320 -DCONFIG_FONT_XL=1 -DFONT_BOTH -DGFX_INDEXED=1 -DGFX_FIT_TRACE
+ UIDEPS  := $(UIAPP) $(ABOUT_H) $(LANG_H) $(wildcard $(CORE)/ui/*.h $(CORE)/ui/fonts/*.inc sim/ui_sim.h)
+-uiFlowTest: UIFLAGS += -DCONFIG_M17=1 -DCONFIG_SMART_NAV=1
++uiFlowTest: UIFLAGS += -DCONFIG_M17=1 -DCONFIG_SMART_NAV=1 -DCONFIG_NXDN_STATUS=1
+ TESTS   += uiFlowTest uiFlowTestNoColor uiFlowTestNxdnScrambler uiSim
+ 
+ # The integer UTM projection and the iMet coordinates against the same in double
+diff --git a/tests/host/nxdnEngineTest.c b/tests/host/nxdnEngineTest.c
+index aafced74..508d4128 100644
+--- a/tests/host/nxdnEngineTest.c
++++ b/tests/host/nxdnEngineTest.c
+@@ -707,7 +707,7 @@ static void sm_voice(const uint8_t ehr[NXDN_EHR_BYTES], void *ctx)
+ 	sm.voice++;
+ 	sm.voice_bits_bad += best;
+ }
+-static const nxdn_call_sink_t sm_sink = { sm_start, sm_update, sm_voice, sm_end, NULL };
++static const nxdn_call_sink_t sm_sink = { sm_start, sm_update, sm_voice, sm_end, NULL, NULL };
+ 
+ static void out_chunk(const air_chunk_t *c, void *ctx)
+ {
+diff --git a/tests/host/nxdnTest.c b/tests/host/nxdnTest.c
+index 7b40ce4b..b3b6ed71 100644
+--- a/tests/host/nxdnTest.c
++++ b/tests/host/nxdnTest.c
+@@ -228,7 +228,8 @@ static struct {
+ 	uint32_t starts, updates, ends, voice;
+ 	uint8_t frames[64][NXDN_EHR_BYTES];
+ 	nxdn_call_t call;
+-	uint32_t datas;
++	uint32_t datas, statuses;
++	nxdn_status_t status[4];
+ 	nxdn_data_t data;
+ 	uint8_t data_buf[NXDN_DCALL_RX_BLOCKS * NXDN_DCALL_BLOCK_BYTES];
+ } got;
+@@ -251,7 +252,14 @@ static void s_data(const nxdn_data_t *d, void *ctx)
+ 	memcpy(got.data_buf, d->data, d->len);
+ 	got.data.data = got.data_buf;
+ }
+-static const nxdn_call_sink_t sink = { s_start, s_update, s_voice, s_end, s_data };
++static void s_status(const nxdn_status_t *st, void *ctx)
++{
++	(void)ctx;
++	if (got.statuses < 4)
++		got.status[got.statuses] = *st;
++	got.statuses++;
++}
++static const nxdn_call_sink_t sink = { s_start, s_update, s_voice, s_end, s_data, s_status };
+ 
+ static uint8_t voice[64][NXDN_EHR_BYTES];
+ 
+@@ -770,7 +778,7 @@ static void testDataCall(void)
+ 
+ 		for (uint16_t i = 0; i < NXDN_FRAME_SYMS; i++)
+ 			air_sym_put(frame, i, tx_air[at + i]);
+-		in[0] = NXDN_SR(3, 7);
++		in[0] = NXDN_SR(0, 7);
+ 		if (k == 0) {
+ 			// DCALL_HDR: group call, unit 34086 to 440, clear, blocks less one, the pad octets, the first fragment
+ 			const uint8_t hdr[10] = { NXDN_MSG_DCALL_HDR, 0, NXDN_CALL_GROUP << 5, 34086 >> 8, 34086 & 0xFF, 0, 440 & 0xFF, 0,
+@@ -786,7 +794,9 @@ static void testDataCall(void)
+ 						 440 & 0xFF };
+ 			memcpy(&in[1], rel, sizeof rel);
+ 		}
+-		CHECK(nxdn_lich_get(frame, NULL) == NXDN_LICH(NXDN_RF_RDCH, NXDN_USC_UDCH, 0, NXDN_DIR_INBOUND),
++		// The DCALLs in UDCH (steal flags 11), the TX_REL in FACCH2 (00): TS 1-B figure 4.2-1
++		CHECK(nxdn_lich_get(frame, NULL) == NXDN_LICH(NXDN_RF_RDCH, NXDN_USC_UDCH,
++							     k <= blocks ? NXDN_STEAL_NONE : NXDN_STEAL_BOTH, NXDN_DIR_INBOUND),
+ 		      "data frame %u LICH", k);
+ 		CHECK(udch_is(frame, in), "data frame %u", k);
+ 	}
+@@ -805,6 +815,47 @@ static void testDataCall(void)
+ 	CHECK(!nxdn_call_tx_data(&t, data, len), "a burst takes no data");
+ }
+ 
++// Status calls alone (TS 1-B figure 4.3-1): the preamble, the message in a FACCH2, TX_REL in a FACCH2. A radio check
++// (STAT_INQ_REQ), its answer with a status and a confirmed status, each taken by the receiver with its fields
++static void testStatusCall(void)
++{
++	static const nxdn_status_t calls[3] = {
++		{ .msg = NXDN_MSG_STAT_INQ_REQ, .src = 2001, .dst = 3001, .confirmed = true },
++		{ .msg = NXDN_MSG_STAT_INQ_RESP, .src = 3001, .dst = 2001, .cause = NXDN_CAUSE_ACK, .status = 5 },
++		{ .msg = NXDN_MSG_STAT_REQ, .src = 2001, .dst = 20, .group = true, .status = 42 },
++	};
++	tx_n = 0;
++	noise_syms(300);
++	for (unsigned k = 0; k < 3; k++) {
++		nxdn_call_tx_t t;
++		uint32_t at = tx_n;
++
++		nxdn_call_tx_status(&t, &calls[k], 7, NXDN_DIR_INBOUND);
++		while (!nxdn_call_tx_done(&t)) {
++			uint16_t first, n = nxdn_call_tx_ready(&t, &first);
++
++			for (uint16_t i = 0; i < n; i++)
++				tx_air[tx_n++] = air_sym_get(nxdn_call_tx_syms(&t), (uint16_t)(first + i));
++			nxdn_call_tx_sent(&t, n);
++		}
++		CHECK(tx_n - at == NXDN_PREAMBLE_SYMS + 2u * NXDN_FRAME_SYMS, "status call %u: the preamble and two frames", k);
++		uint8_t frame[NXDN_FRAME_BYTES] = { 0 };
++		for (uint16_t i = 0; i < NXDN_FRAME_SYMS; i++)
++			air_sym_put(frame, i, tx_air[at + NXDN_PREAMBLE_SYMS + i]);
++		CHECK(nxdn_lich_get(frame, NULL) == NXDN_LICH(NXDN_RF_RDCH, NXDN_USC_UDCH, NXDN_STEAL_BOTH, NXDN_DIR_INBOUND),
++		      "status call %u: FACCH2", k);
++		noise_syms(300);
++	}
++	receive(&nxdn_air_mode, 7, 0, true);
++	CHECK(got.statuses == 3 && got.starts == 0 && got.datas == 0, "three status calls, no voice call: %u", got.statuses);
++	for (unsigned k = 0; k < 3 && k < got.statuses; k++) {
++		const nxdn_status_t *a = &got.status[k], *b = &calls[k];
++		CHECK(a->msg == b->msg && a->src == b->src && a->dst == b->dst && a->group == b->group &&
++		      a->status == b->status && a->cause == b->cause, "status call %u fields", k);
++	}
++	CHECK(got.status[0].confirmed && !got.status[2].confirmed, "the inquiry asks for an answer, the status does not");
++}
++
+ int main(void)
+ {
+ 	testScrambler();
+@@ -820,6 +871,7 @@ int main(void)
+ 	testUdch();
+ 	testGps();
+ 	testDataCall();
++	testStatusCall();
+ 	printf("nxdnTest: %d checks, %d failed\n", checks, failures);
+ 	return failures ? 1 : 0;
+ }
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index 03bafcd5..f73b43f3 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -9851,8 +9851,21 @@ static uint16_t nfar_scramble_key(uint8_t id, void *ctx)
+ 	return id == 4 ? 0x1234 : id == 7 ? 0x3210 : id == 8 ? 0x1A2B : 0;
+ }
+ #endif
++#if CONFIG_NXDN_STATUS
++static nxdn_status_t nfar_status;	// the last status call message the far radio heard, and how many
++static unsigned nfar_statuses;
++static void nf_status(const nxdn_status_t *st, void *ctx)
++{
++	(void)ctx;
++	nfar_status = *st;
++	nfar_statuses++;
++}
++#endif
+ static const nxdn_engine_hooks_t nfar_hooks = { .rx_start = nf_start, .rx_update = nf_update, .rx_voice = nf_voice,
+ 						.rx_end = nf_end, .tx_voice = nf_tx,
++#if CONFIG_NXDN_STATUS
++						.rx_status = nf_status,
++#endif
+ #if CONFIG_AIR_AES
+ 						.tx_iv = nfar_iv,
+ #endif
+@@ -10088,6 +10101,81 @@ static void test_nxdn_data(void)
+ 	nxdn_defaults();
+ }
+ 
++#if CONFIG_NXDN_STATUS
++// The far radio sends one status call (two frames) and runs until it is out
++static void nfar_status_call(uint8_t msg, uint16_t dst, uint8_t status)
++{
++	const nxdn_status_t st = { .msg = msg, .src = 2001, .dst = dst, .cause = NXDN_CAUSE_ACK, .status = status,
++				   .confirmed = msg == NXDN_MSG_STAT_INQ_REQ };
++	CHECK(nxdn_engine_tx_status(&nfar, &st) && nxdn_engine_tx_go(&nfar));
++	nfar_tx = true;
++	for (int i = 0; i < 100 && nfar_tx; i++)
++		run(10);
++	CHECK(!nfar_tx);
++}
++
++// NXDN status calls (TS 1-B 4.3): a radio check of us answered on its own when the setting is on (never when off), a
++// status heard, our radio check answered and one that goes unanswered; each an event on the view
++static void test_nxdn_status(void)
++{
++	const radio_nxdn_view_t *v = &sm.view.nxdn;
++	radio_nxdn_settings_t s = nxdn_default_set;
++	radio_nxdn_stats_t st;
++
++	setup_codeplug_nxdn();
++	start();
++	s.rate9600 = false;
++	radio_req_nxdn_settings(&s);
++	aud.feed = true;
++	req(RREQ_ZONE_POS, 2);
++	CHECK(sm.view.ch.mode == RADIO_MODE_NXDN && radio_nxdn_running());
++	nfar_begin(false, 1, 2001, true, 1);
++	nfar_statuses = 0;
++	radio_nxdn_set_status_opts(RADIO_NXDN_OPT_ANSWER, 7, 2001);
++	uint8_t seq = v->ev_seq;
++	// A radio check of our unit (1): shown, and answered with our status
++	nfar_status_call(NXDN_MSG_STAT_INQ_REQ, 1, 0);
++	run(1500);
++	radio_nxdn_stats(&st);
++	CHECK(v->ev_seq != seq && st.stat_tx == 1);
++	CHECK(nfar_statuses == 1 && nfar_status.msg == NXDN_MSG_STAT_INQ_RESP && nfar_status.src == 1 &&
++	      nfar_status.dst == 2001 && nfar_status.status == 7 && nfar_status.cause == NXDN_CAUSE_ACK);
++	CHECK(!hw.keyed && sm.view.state == RS_IDLE);
++	// ... and another unit's: not ours, nothing
++	seq = v->ev_seq;
++	nfar_status_call(NXDN_MSG_STAT_INQ_REQ, 5, 0);
++	run(1500);
++	CHECK(v->ev_seq == seq && nfar_statuses == 1);
++	// A status sent to a group: shown with its value
++	nfar_status_call(NXDN_MSG_STAT_REQ, 1, 42);
++	run(300);
++	CHECK(v->ev_kind == RADIO_NXDN_EV_STATUS && v->ev_value == 42 && v->ev_unit == 2001);
++	// Our radio check of unit 2001: sent; its answer arrives
++	nfar_statuses = 0;
++	req(RREQ_NXDN_STATUS, 1);
++	run(1000);
++	CHECK(nfar_statuses == 1 && nfar_status.msg == NXDN_MSG_STAT_INQ_REQ && nfar_status.src == 1 &&
++	      nfar_status.dst == 2001 && nfar_status.confirmed);
++	nfar_status_call(NXDN_MSG_STAT_INQ_RESP, 1, 9);
++	run(300);
++	CHECK(v->ev_kind == RADIO_NXDN_EV_CHECK_OK && v->ev_value == 9 && v->ev_unit == 2001);
++	// ... one never answered
++	req(RREQ_NXDN_STATUS, 1);
++	run(6000);
++	CHECK(v->ev_kind == RADIO_NXDN_EV_CHECK_NONE && v->ev_unit == 2001);
++	// The answer off: a radio check is shown, not answered
++	radio_nxdn_set_status_opts(0, 7, 2001);
++	radio_nxdn_stats(&st);
++	uint32_t sent = st.stat_tx;
++	nfar_status_call(NXDN_MSG_STAT_INQ_REQ, 1, 0);
++	run(1500);
++	radio_nxdn_stats(&st);
++	CHECK(v->ev_kind == RADIO_NXDN_EV_CHECK && v->ev_value == 0 && st.stat_tx == sent);
++	nfar_stop();
++	nxdn_defaults();
++}
++#endif
++
+ // Digital monitor on NXDN: the monitor key's release latches it; every RAN and every call (another group, a call to
+ // another unit) is then heard
+ static void test_nxdn_monitor(void)
+@@ -11554,6 +11642,9 @@ static void test_nxdn(void)
+ {
+ 	test_nxdn_rx();
+ 	test_nxdn_data();
++#if CONFIG_NXDN_STATUS
++	test_nxdn_status();
++#endif
+ 	test_nxdn_scrambler();
+ 	test_nxdn_trunk_rx_only();
+ 	test_nxdn_monitor();
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index 2b8aa273..a693ec21 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -1626,6 +1626,15 @@ static void changed(void)
+ 	serial++;
+ }
+ 
++#if CONFIG_NXDN_STATUS
++unsigned sim_nxdn_status_reqs;	// radio checks and statuses asked for
++void radio_req_nxdn_status(bool check)
++{
++	(void)check;
++	sim_nxdn_status_reqs++;
++}
++#endif
++
+ #if CONFIG_SMART_NAV
+ static ui_backtrack_t sim_backtrack;
+ bool ui_svc_backtrack(ui_backtrack_t *b, bool save)	// in RAM, as the radio's would read back

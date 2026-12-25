@@ -1,0 +1,70 @@
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index e6bb7cd1..813669f3 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -10752,7 +10752,10 @@ static const tr_id_t n_ptype[] = { TRN(VALUE_OFF, "Off"), TRX(VALUE_MOTOROLA, "M
+ 	TRX(SET_VALUE_KEY_TYPE_ANYTONE, "Anytone") };
+ 
+ #define TOGGLE(nm, syn_, sid) { nm, syn_, ST_TOGGLE, sid, 0, { { 0, 1, 1, NULL } } }
+-#define NUMBER(nm, syn_, sid, lo, hi, st, u) { nm, syn_, ST_NUMBER, sid, 0, { { lo, hi, st, u } } }
++// The bounds are int16_t: one that doesn't fit fails the build (65519 became -17 and the row could not be edited); a
++// wider range goes in set_range
++#define NUM16(x)	((int16_t)((x) + 0 * (int)sizeof(char[(x) >= INT16_MIN && (x) <= INT16_MAX ? 1 : -1])))
++#define NUMBER(nm, syn_, sid, lo, hi, st, u) { nm, syn_, ST_NUMBER, sid, 0, { { NUM16(lo), NUM16(hi), NUM16(st), u } } }
+ #define LIST(nm, syn_, sid, v, nms) { nm, syn_, ST_LIST, sid, sizeof v / sizeof v[0], { .values = v, .names = nms } }
+ #define ACTION(nm, syn_, a) { nm, syn_, ST_ACTION, a, 0, { { 0, 0, 0, NULL } } }
+ 
+@@ -11235,7 +11238,7 @@ static const set_item_t s_mode_nxdn[] = {
+ #endif
+ #if CONFIG_NXDN_STATUS
+ 	// Status calls (TS 1-B 4.3): a radio check of the unit below, our status sent to it, and the answer to others'
+-	NUMBER(TRN(NXDN_SET_UNIT, "Unit to check"), "NXDN radio check status unit", UI_SET_NXDN_UNIT, 1, 65519, 1, NULL),
++	NUMBER(TRN(NXDN_SET_UNIT, "Unit to check"), "NXDN radio check status unit", UI_SET_NXDN_UNIT, 1, INT16_MAX, 1, NULL),
+ 	ACTION(TRN(NXDN_SET_CHECK, "Radio check"), "NXDN radio check status inquiry", SA_NXDN_CHECK),
+ 	NUMBER(TRN(NXDN_SET_MY_STATUS, "My status"), "NXDN status value", UI_SET_NXDN_MY_STATUS, 0, 255, 1, NULL),
+ 	ACTION(TRN(NXDN_SET_SEND_STATUS, "Send status"), "NXDN status message", SA_NXDN_STATUS),
+@@ -11906,6 +11909,10 @@ static void set_range(const set_item_t *s, int32_t *lo, int32_t *hi)
+ 	if (s->id == UI_SET_FM_ROGER_MDC_ID)
+ 		*hi = UINT16_MAX;
+ #endif
++#if CONFIG_NXDN_STATUS
++	if (s->id == UI_SET_NXDN_UNIT)
++		*hi = RADIO_NXDN_UNIT_MAX;	// 65519: past a row's int16_t
++#endif
+ }
+ 
+ // A mode page's identity row: its row on My radio's screen (dmr-id)
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index 4200127e..7877b44d 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -106,6 +106,12 @@ typedef struct {
+ #define MODES_DSTAR "ok 7 up up ok" MODES_APRS_STEP " ok"
+ #define MODES_DMR "ok 7 up up ok" MODES_APRS_STEP MY_RADIO_DSTAR_STEP " ok"
+ #define MODES_FM "ok 7 up up ok" MODES_APRS_STEP MY_RADIO_DSTAR_STEP " down" MODES_DPMR_STEP " ok"
++#if CONFIG_M17
++#define MODES_M17_STEP " down"
++#else
++#define MODES_M17_STEP ""
++#endif
++#define MODES_NXDN "ok 7 up up ok" MODES_APRS_STEP MY_RADIO_DSTAR_STEP " down" MODES_DPMR_STEP " down" MODES_M17_STEP " ok"
+ #if CONFIG_MDC1200
+ #define FM_SQUELCH_STEP "down down "	// below MDC PTT ID and MDC unit ID (Roger beep, first, is dimmed here)
+ #else
+@@ -1551,6 +1557,16 @@ static const flow_t flows[] = {
+ 	{ "N Backtrack saves a point", "ok 6 2 ok", "long:ok", "screen=backtrack toast=Saved", 1, false },
+ 	{ "N Backtrack compass on an empty point", "ok 6 2 ok down", "ok", "screen=compass shows=No_position_for_it_yet", 1, false },
+ 	{ "N Backtrack compass back", "ok 6 2 ok ok", "back", "screen=backtrack", 1, false },
++#endif
++#if CONFIG_NXDN_STATUS
++	// Unit to check, up from the last row (Answer radio check): typed past 32767, the row's int16_t bound (it read 65519
++	// as -17 and kept every value out); BACK leaves it as it was
++	{ "X NXDN unit to check typed", MODES_NXDN " up up up up up", "ok 2 0 0 1 ok",
++	  "focus=Unit_to_check shows=2001", 6, false },
++	{ "X NXDN unit to check over int16", MODES_NXDN " up up up up up", "ok 6 5 5 1 9 ok",
++	  "focus=Unit_to_check shows=65519", 7, false },
++	{ "X NXDN unit to check stepped up", MODES_NXDN " up up up up up", "ok 2 0 0 1 ok ok up ok",
++	  "focus=Unit_to_check shows=2002", 9, false },
+ #endif
+ 	{ "A KISS on USB", "ok 6 " SIM_TOOLS_APRS, "up up up ok", "aprs_kiss=1", 4, false },
+ #if CONFIG_APRS_RX
