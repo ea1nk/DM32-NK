@@ -1012,6 +1012,10 @@ def main():
 	# RadioFoundry #2276: a DMR voice call that stopped without its terminator leaves state in the HR_C7000; the receiver's
 	# restart after it resets the chip's protocol layer, so the next call doesn't join late and lose its start
 	run('git', 'apply', '--binary', PATCH_DIR / 'rf-backport-2276.patch', cwd=tree)
+	# P25 C4FM transmit with the standard's pulse (raised cosine 0.2 and the inverse sinc shaper) through the FM sample
+	# path dPMR uses, 4800 symbols/s at 8 kHz; the chip's 4FSK path sent it with the DMR pulse (tools/fork/gen_tx2400.py
+	# --p25 makes hrc7000_tx4800.inc)
+	run('git', 'apply', '--binary', PATCH_DIR / 'p25-tx-filter.patch', cwd=tree)
 	version = out('git', 'rev-parse', '--short=8', 'HEAD', cwd=ROOT)
 	git_time = out('git', 'log', '-1', '--format=%ct', 'HEAD', cwd=ROOT)
 	p25_phase2_options = ()

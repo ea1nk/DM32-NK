@@ -1,0 +1,228 @@
+diff --git a/drivers/modem/hrc7000/hrc7000_air.c b/drivers/modem/hrc7000/hrc7000_air.c
+index 788505b95..6122e561f 100644
+--- a/drivers/modem/hrc7000/hrc7000_air.c
++++ b/drivers/modem/hrc7000/hrc7000_air.c
+@@ -78,9 +78,25 @@ static bool fsk2400_profile(const air_profile_t *p)
+ }
+ #endif
+ 
++#if CONFIG_DSTAR_TX_GMSK && CONFIG_DPMR_TX && CONFIG_P25
++// P25 C4FM (TIA-102.BAAA 9.3, 9.4): its raised cosine and inverse sinc shaper at 4800 symbols/s, through the same sample
++// path as dPMR. The chip's 4FSK path sends it with the DMR pulse: 6.4 % rms symbol error against 2.7 % for dPMR on this
++// path, the same meter (HackRF, 2026-12-25)
++static bool p25_profile(const air_profile_t *p)
++{
++	return p->sym_rate == 4800u && p->levels == 4 && p->shape == AIR_SHAPE_C4FM && p->shape_param == 20u &&
++	       p->dev_outer_hz == 1800u;
++}
++#endif
++
+ #if CONFIG_DSTAR_TX_GMSK
++// The 4FSK profiles played from the FM sample RAM (fsk4_fill)
+ static bool raw_2400(const air_profile_t *p)
+ {
++#if CONFIG_DPMR_TX && CONFIG_P25
++	if (p25_profile(p))
++		return true;
++#endif
+ #if CONFIG_DPMR_TX
+ 	return fsk2400_profile(p);
+ #else
+@@ -104,6 +120,11 @@ uint32_t hrc7000_air_tx_fit(const air_profile_t *p)
+ 	if (fsk2400_profile(p)) {
+ 		return AIR_FIT_TX | (p->sinc ? AIR_FIT_SHAPE_APPROX : 0u);	// no sinc shaper on this path
+ 	}
++#endif
++#if CONFIG_DSTAR_TX_GMSK && CONFIG_DPMR_TX && CONFIG_P25
++	if (p25_profile(p)) {
++		return AIR_FIT_TX;	// the standard's own pulse (hrc7000_tx4800.inc)
++	}
+ #endif
+ 	uint32_t f = AIR_FIT_TX;
+ 	if (p->sym_rate == 2400u) {
+@@ -409,6 +430,13 @@ static int8_t gmsk_level(const hrc7000_air_t *a, unsigned dibit)
+ // Center symbols after the last: the pulse's own length, and two for the chip's delay through the RAM
+ enum { FSK4_TAIL = TX2400_TAPS + 2u, FSK4_LIMIT = 8u };
+ #endif
++#if CONFIG_DPMR_TX && CONFIG_P25
++#include "hrc7000_tx4800.inc"
++// C4FM's peaks: 1 % of samples past 3 kHz, the worst run about 4.1 kHz (the outer symbol 1800 Hz and the shaper's
++// overshoot, from the table). 15 lets them through on the scale above (5 about 1.4 kHz, 8 about 2.2 kHz). The level is
++// RF-A's measured scale; RF-B takes dPMR's unmeasured 17/21
++enum { P25_LIMIT = 15u };
++#endif
+ 
+ static unsigned gmsk_tail(const hrc7000_air_t *a)
+ {
+@@ -457,13 +485,21 @@ static int8_t gmsk_next_symbol(hrc7000_air_t *a, uint32_t t)
+ #if CONFIG_DPMR_TX
+ // 2400 symbols/s at 8 kHz: each sample is 3/10 of a symbol on, phase in tenths of a symbol since the newest. The table
+ // is in counts for 1050 Hz on RF-A, measured on the air (gen_tx2400.py); RF-B takes 17/21 of it, the ratio D-STAR's
+-// two tables have (not measured on an RF-B radio)
++// two tables have (not measured on an RF-B radio). P25 at 4800: 6/10 of a symbol a sample, its own table (1800 Hz)
+ static void fsk4_fill(hrc7000_air_t *a, uint8_t half, uint32_t t)
+ {
+ 	const int32_t num = a->dev->gmsk_rfb_raw ? 17 : 1, den = a->dev->gmsk_rfb_raw ? 21 : 1;
++	const int32_t (*pulse)[TX2400_TAPS] = tx2400_dpmr;
++	unsigned step = 3u;
++#if CONFIG_P25
++	if (a->gmsk.p25) {
++		pulse = tx4800_p25;
++		step = 6u;
++	}
++#endif
+ 	volatile uint8_t *ram = gmsk_ram(a, half);
+ 	for (unsigned i = 0; i < HALF; i++) {
+-		unsigned phase = a->gmsk.phase + 3u;
++		unsigned phase = a->gmsk.phase + step;
+ 		if (phase >= TX2400_PHASES) {
+ 			phase -= TX2400_PHASES;
+ 			for (unsigned k = TX2400_TAPS - 1u; k > 0; k--) {
+@@ -474,7 +510,7 @@ static void fsk4_fill(hrc7000_air_t *a, uint8_t half, uint32_t t)
+ 		a->gmsk.phase = (uint8_t)phase;
+ 		int32_t sample = 0;
+ 		for (unsigned k = 0; k < TX2400_TAPS; k++) {
+-			sample += a->gmsk.history[k] * tx2400_dpmr[phase][k];
++			sample += a->gmsk.history[k] * pulse[phase][k];
+ 		}
+ 		sample = sample < 0 ? -((32768 - sample) / 65536) : (sample + 32768) / 65536;
+ 		sample = sample * num / den;
+@@ -584,7 +620,10 @@ static void gmsk_begin(hrc7000_air_t *a)
+ 	memset(&a->gmsk, 0, sizeof(a->gmsk));
+ 	a->gmsk.on = true;
+ #if CONFIG_DPMR_TX
+-	a->gmsk.fsk4 = fsk2400_profile(a->p);
++	a->gmsk.fsk4 = raw_2400(a->p);
++#if CONFIG_P25
++	a->gmsk.p25 = p25_profile(a->p);
++#endif
+ #endif
+ 	a->gmsk.mask = r(a, C7_SYS_INTERP_MASK);
+ 	a->gmsk.bandwidth = r(a, C7_FM_BANDWIDTH);
+@@ -602,8 +641,13 @@ static void gmsk_begin(hrc7000_air_t *a)
+ #if CONFIG_DPMR_TX
+ 	// The board's 12.5 kHz limiter (5 on a DM-32UV) clipped the root raised cosine's overshoots near 1.4 kHz: dPMR's
+ 	// peaks reach about 1.9 kHz. 8 lets them through (about 2.2 kHz); the gain is the TX coefficient's, unchanged
+-	if (a->gmsk.fsk4 && (coef >> 16) < FSK4_LIMIT) {
+-		coef = (coef & 0xFFFFu) | ((uint32_t)FSK4_LIMIT << 16);
++	uint32_t limit = FSK4_LIMIT;
++#if CONFIG_P25
++	if (a->gmsk.p25)
++		limit = P25_LIMIT;
++#endif
++	if (a->gmsk.fsk4 && (coef >> 16) < limit) {
++		coef = (coef & 0xFFFFu) | (limit << 16);
+ 	}
+ #endif
+ 	w(a, C7_FM_DEV_COEF, coef);
+@@ -1005,8 +1049,8 @@ bool hrc7000_air_tx_begin(hrc7000_air_t *a)
+ 			mod.dev_outer_hz = (uint16_t)(d > 0xFFFFu ? 0xFFFFu : d);
+ 		}
+ #if CONFIG_DSTAR_TX_GMSK && CONFIG_DPMR_TX
+-		if (fsk2400_profile(a->p)) {
+-			mod.dev_outer_hz = 1200u;	// the 2400 table's counts are for D-STAR's setting
++		if (raw_2400(a->p)) {
++			mod.dev_outer_hz = 1200u;	// the 2400 and 4800 tables' counts are for D-STAR's setting
+ 		}
+ #endif
+ #if CONFIG_DSTAR_TX_GMSK
+diff --git a/drivers/modem/hrc7000/hrc7000_air.h b/drivers/modem/hrc7000/hrc7000_air.h
+index 884b88984..f2d09f7d8 100644
+--- a/drivers/modem/hrc7000/hrc7000_air.h
++++ b/drivers/modem/hrc7000/hrc7000_air.h
+@@ -133,6 +133,7 @@ typedef struct hrc7000_air {
+ 		bool on;
+ #if CONFIG_DPMR_TX
+ 		bool fsk4;	// dPMR's 4 levels at 2400 symbols/s (hrc7000_tx2400.inc), else D-STAR's 2
++		bool p25;	// ... P25 C4FM at 4800 (hrc7000_tx4800.inc)
+ #endif
+ 	} gmsk;
+ #endif
+diff --git a/drivers/modem/hrc7000/hrc7000_tx4800.inc b/drivers/modem/hrc7000/hrc7000_tx4800.inc
+new file mode 100644
+index 000000000..771a11271
+--- /dev/null
++++ b/drivers/modem/hrc7000/hrc7000_tx4800.inc
+@@ -0,0 +1,15 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++// Copyright (c) 2026 EA1NK
++// From tools/fork/gen_tx2400.py --p25: P25 C4FM at 4800 symbols/s, 8 kHz, Q16 counts for a symbol of 1 on RF-A
++static const int32_t tx4800_p25[TX2400_PHASES][TX2400_TAPS] = {
++	{ 87648, -263096, 626402, -1366880, 3156017, -9968528, 107145412, -9968528, 3156017, -1366880, 626402, -263096 },
++	{ 406, 109794, -437479, 1106523, -2067595, 1295308, 105136428, -18469364, 7357097, -3348758, 1447809, -529281 },
++	{ -121012, 565840, -1662544, 3874005, -7927098, 14887983, 99089556, -23975790, 10282664, -4713684, 1982082, -681114 },
++	{ -268079, 1063435, -2929772, 6667426, -13900418, 30131369, 89424091, -26497925, 11829059, -5414716, 2221987, -725571 },
++	{ -425452, 1545875, -4093484, 9174373, -19378109, 46176725, 76801077, -26269904, 12036434, -5479048, 2193177, -680776 },
++	{ -571636, 1946008, -4994847, 11067039, -23711723, 62065603, 62065603, -23711723, 11067039, -4994847, 1946008, -571636 },
++	{ -680776, 2193177, -5479048, 12036434, -26269904, 76801077, 46176725, -19378109, 9174373, -4093484, 1545875, -425452 },
++	{ -725571, 2221987, -5414716, 11829059, -26497925, 89424091, 30131369, -13900418, 6667426, -2929772, 1063435, -268079 },
++	{ -681114, 1982082, -4713684, 10282664, -23975790, 99089556, 14887983, -7927098, 3874005, -1662544, 565840, -121012 },
++	{ -529281, 1447809, -3348758, 7357097, -18469364, 105136428, 1295308, -2067595, 1106523, -437479, 109794, 406 },
++};
+diff --git a/tests/host/hrc7000AirTest.c b/tests/host/hrc7000AirTest.c
+index 5b4e73422..b984d5adb 100644
+--- a/tests/host/hrc7000AirTest.c
++++ b/tests/host/hrc7000AirTest.c
+@@ -1082,6 +1082,53 @@ static void test_gmsk_raw(bool rf_a)
+ }
+ 
+ #if CONFIG_DPMR_TX
++// P25 C4FM through the FM sample RAM: its raised cosine and inverse sinc shaper at 4800 symbols/s, 6/10 of a symbol a
++// sample, not the chip's DMR pulse
++static void test_p25_raw(bool rf_a)
++{
++	setup();
++	dev.gmsk_rfb_raw = !rf_a;
++	dev.gmsk_rfa_raw = rf_a;
++	prof.sym_rate = 4800;
++	prof.levels = 4;
++	prof.shape = AIR_SHAPE_C4FM;
++	prof.shape_param = 20;
++	prof.sinc = false;
++	prof.dev_outer_hz = 1800;
++	CHECK(hrc7000_air_tx_fit(&prof) == AIR_FIT_TX);	// no shape approximation on this path
++	CHECK(hrc7000_air_open(A, &prof, AIR_FIT_RX | AIR_FIT_TX, on_event, NULL));
++	air_tx_chunk_t c = { .nsyms = 144 };		// +3 (dibit 01) for 60 ms, two chunks
++	memset(c.syms, 0x55, 36);
++	CHECK(hrc7000_air_tx_queue(A, &c));
++	CHECK(hrc7000_air_tx_queue(A, &c));
++	air_tx_chunk_t d = { .nsyms = 48, .flags = AIR_TX_LAST };	// then -3 (11)
++	memset(d.syms, 0xFF, 12);
++	CHECK(hrc7000_air_tx_queue(A, &d));
++	CHECK(hrc7000_air_tx_begin(A));
++	CHECK(dev.gmsk_raw_active && REG(C7_WORK_MODE) == C7_WORK_MODE_FM && REG(C7_FM_PTT) == 1);
++	CHECK((REG(C7_FM_DEV_COEF) >> 16) == 15u);	// the limiter above C4FM's peaks
++	fm_tx_half(2);
++	fm_tx_half(1);
++	const uint8_t *ram = &buf[C7_TX_RAM + 0x30u];
++	const int outer = rf_a ? 4193 : 3394;	// 1800 Hz on RF-A's measured scale (gen_tx2400.py --p25), RF-B 17/21
++	int max = 0;
++	for (unsigned i = 0; i < HALF; i++) {
++		int16_t v = (int16_t)((uint16_t)ram[2u * i] << 8 | ram[2u * i + 1u]);
++		if (v > max) max = v;
++		if (i >= 40u && i < 200u) {
++			CHECK(abs(v - outer) <= 4);	// settled at the outer symbol: each phase's taps add up to one
++		}
++	}
++	CHECK(max > outer && max < outer + outer / 3);
++	unsigned halves = 0;
++	while (rf_state && halves < 12u) {
++		fm_tx_half(halves % 2u ? 1 : 2);
++		halves++;
++	}
++	CHECK(!rf_state && count_ev(AIR_EV_TX_DONE) == 1 && count_ev(AIR_EV_TX_UNDERRUN) == 0);
++	hrc7000_air_close(A, true);
++}
++
+ // dPMR through the FM sample RAM: its own pulse at 2400 symbols/s, not each symbol twice through the 4800 filter
+ static void test_fsk2400_raw(bool rf_a)
+ {
+@@ -1165,6 +1212,8 @@ int main(void)
+ #if CONFIG_DPMR_TX
+ 	test_fsk2400_raw(true);
+ 	test_fsk2400_raw(false);
++	test_p25_raw(true);
++	test_p25_raw(false);
+ #endif
+ #endif
+ 	printf("hrc7000AirTest: %d checks, %d failures\n", checks, failures);
