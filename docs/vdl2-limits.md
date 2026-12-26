@@ -17,6 +17,40 @@ does not yet decode real frames reliably. This page says why, with what was meas
   RF chip's **FM discriminator**. VDL2 is D8PSK, and a quarter or more of its symbols come out wrong through it.
 - With no other path on this hardware, it can't be fixed in firmware for now.
 
+## Definitive finding (26 December 2026)
+
+A campaign of controlled bursts sent with the HackRF, 8 without any 180 degree step and 8 with isolated ones, each
+step compared with the one sent, settles the cause (tools in `tools/fork/vdl2_forense/`):
+
+![Sample-by-sample traces around 135 and 180 degree transitions, capture against the ideal](vdl2-trazas-180-135.png)
+
+| Steps | Symbol error |
+|---|---|
+| 180 degrees | **93 %** |
+| The others, in bursts without 180 degree steps | 8.6 %; **0.3 % with a linear equalizer** |
+| 180 degrees with that equalizer | 97 % |
+
+- In an ideal FM discriminator a 180 degree transition is a narrow frequency peak, about 7.5 steps per symbol (some
+  9.8 kHz), while the envelope passes near zero. The radio's output tops out near 4 steps per symbol (some 5.6 kHz),
+  the height of a 135 degree transition, with either sign.
+- Integrated, a 180 degree step reads like a 135 degree one (median 3.31 for both): **the half turn reaches the audio
+  as a +-135 degree step of random sign**. The RF chip's demodulator compresses or truncates the peak, or loses phase
+  where the envelope crosses near zero; no sample reaches the ADC's full scale.
+- Against the ideal through the radio's fitted linear response, 98 % of 180 degree transitions keep a residual a linear
+  path cannot explain (19 % in a linear simulation, with either sign), against the step's sign 98 % of the time, about two samples wide.
+  Not an additive FM click. In that batch it leaves no dominant tail in the neighbors' error rate (13-14 % next to a 180
+  degree step, 15 % elsewhere), at that signal level.
+- The bandwidth and phase share is real but linear: a 21-tap equalizer takes the other steps from 8.6 % to 0.3 % wrong,
+  and in the linear simulation it brings 180 degree steps from 27.5 % to 0.4 %. On the radio they stay 97 % wrong: the
+  collapse is not linear and nothing brings it back.
+- Clipping, median filters and a central window don't bring it back either, and Reed-Solomon erasures can't: a 180
+  degree step can't be told from a 135 degree one.
+- On real VDL2 the 180 degree steps alone give about 11.5 % symbol errors and the rest about 6 %: the 20 to 30 %
+  measured on 25 December.
+
+**The audio / FM discriminator path is closed for VDL2 on this radio.** Only a real IF or I/Q point, or an external SDR,
+would reopen it.
+
 ## Known limits
 
 | Limit | What happens |

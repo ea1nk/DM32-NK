@@ -18,6 +18,40 @@ todavía no decodifica tramas reales de forma fiable. Aquí se explica por qué,
   esa vía.
 - Como esta radio no tiene otra vía, de momento no se puede arreglar en el firmware.
 
+## Hallazgo definitivo (26 de diciembre de 2026)
+
+Una campaña de ráfagas controladas enviadas con el HackRF, 8 sin ningún salto de 180° y 8 con saltos de 180° aislados,
+comparando cada salto con el enviado, zanja la causa (herramientas en `tools/fork/vdl2_forense/`):
+
+![Trazas muestra a muestra alrededor de transiciones de 135° y 180°, captura frente a la ideal](vdl2-trazas-180-135.png)
+
+| Saltos | Error de símbolo |
+|---|---|
+| 180° | **93 %** |
+| Los demás, en ráfagas sin saltos de 180° | 8,6 %; **0,3 % con un ecualizador lineal** |
+| 180° con ese ecualizador | 97 % |
+
+- En un discriminador FM ideal, una transición de 180° es un pico estrecho de frecuencia, de unos 7,5 pasos por símbolo
+  (unos 9,8 kHz), mientras la envolvente pasa cerca de cero. La salida de la radio no pasa de unos 4 pasos por símbolo
+  (unos 5,6 kHz), la altura de una transición de 135°, y con cualquier signo.
+- Integrado, un salto de 180° se lee como uno de 135° (mediana 3,31 en los dos): **el medio giro llega al audio como un
+  ±135° de signo al azar**. El demodulador del chip de RF comprime o trunca el pico, o pierde fase donde la envolvente
+  cruza cerca de cero; ninguna muestra llega al fondo de escala del ADC.
+- Frente a la ideal pasada por la respuesta lineal ajustada de la radio, el 98 % de las transiciones de 180° conserva un
+  residuo que un camino lineal no explica (el 19 % en una simulación lineal, con cualquier signo), en contra del signo del salto el 98 % de las
+  veces y de unas dos muestras. No es un clic aditivo de FM. En ese lote no deja una cola dominante en la tasa de error de
+  los vecinos (13-14 % junto a un salto de 180°, 15 % en el resto), a ese nivel de señal.
+- La parte de ancho de banda y fase existe pero es lineal: un ecualizador de 21 coeficientes baja los demás saltos del
+  8,6 % al 0,3 % de error, y en la simulación lineal baja los de 180° del 27,5 % al 0,4 %. En la radio siguen al 97 %: el
+  colapso no es lineal y nada lo recupera.
+- Tampoco lo recuperan el recorte, los filtros de mediana ni una ventana central, y los borrados de Reed-Solomon no
+  pueden: un salto de 180° no se distingue de uno de 135°.
+- En VDL2 real, los saltos de 180° dan por sí solos un 11,5 % de error de símbolo y el resto un 6 %: el 20-30 % medido
+  el 25 de diciembre.
+
+**La vía de audio y discriminador FM queda cerrada para VDL2 en esta radio.** Solo la reabriría un punto de FI o I/Q real,
+o un SDR externo.
+
 ## Limitaciones conocidas
 
 | Limitación | Qué pasa |
