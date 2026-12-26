@@ -1,0 +1,72 @@
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index 821b65c1..98d4de31 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -12512,7 +12512,7 @@ static void tetra_tick(radio_sm_t *sm, uint32_t now_ms)
+ 		sm->tetra_tuned = 0;
+ 	}
+ 	uint32_t hz = radio_tetra_hz();
+-	if (hz != sm->tetra_tuned && board_in_band(hz, false) && board.radio->rx(hz, RADIO_BW_12K5, &none))
++	if (hz != sm->tetra_tuned && radio_tetra_band_ok(hz) && board.radio->rx(hz, RADIO_BW_12K5, &none))
+ 		sm->tetra_tuned = hz;
+ }
+ #endif
+diff --git a/core/radio/radio_tetra.c b/core/radio/radio_tetra.c
+index a2803b20..d48ba236 100644
+--- a/core/radio/radio_tetra.c
++++ b/core/radio/radio_tetra.c
+@@ -290,9 +290,14 @@ bool radio_tetra_streaming(void) { return streaming; }
+ 
+ static bool fixed;			// tuned before it opened: it starts there, with no search
+ 
++bool radio_tetra_band_ok(uint32_t hz)
++{
++	return board_in_band(hz, false) || (hz >= 380000000u && hz <= 400000000u);
++}
++
+ static bool band_ok(uint8_t i)
+ {
+-	return i < TETRA_BANDS && board_in_band(tetra_bands[i].lo_hz, false) && board_in_band(tetra_bands[i].hi_hz, false);
++	return i < TETRA_BANDS && radio_tetra_band_ok(tetra_bands[i].lo_hz) && radio_tetra_band_ok(tetra_bands[i].hi_hz);
+ }
+ 
+ static void set_band(tetra_scan_t *s)
+@@ -402,10 +407,10 @@ static void defaults(void)
+ 				break;
+ 			}
+ 	for (unsigned i = 0; i < 2; i++)
+-		if (!board_in_band(keep.hz[i], false))
++		if (!radio_tetra_band_ok(keep.hz[i]))
+ 			keep.hz[i] = band_ok(keep.band) ? tetra_bands[keep.band].lo_hz : HZ_START;
+ 	for (unsigned i = 0; i < sizeof keep.known / sizeof keep.known[0]; i++)
+-		if (!board_in_band(keep.known[i], false))
++		if (!radio_tetra_band_ok(keep.known[i]))
+ 			keep.known[i] = 0;
+ }
+ 
+diff --git a/core/radio/radio_tetra.h b/core/radio/radio_tetra.h
+index 472fa6a4..fac118ec 100644
+--- a/core/radio/radio_tetra.h
++++ b/core/radio/radio_tetra.h
+@@ -21,6 +21,9 @@ bool radio_tetra_running(void);
+ bool radio_tetra_streaming(void);	// its audio stream is open: beeps are mixed into it
+ // The frequency to listen on as the receiver asked last (RREQ_TETRA), and the level there for it
+ uint32_t radio_tetra_hz(void);
++// Where the TETRA receiver may tune: what the radio receives, and 380-400 MHz (TETRA's emergency services band, which
++// the RF chip receives) also with RX past bands off. Receive only
++bool radio_tetra_band_ok(uint32_t hz);
+ void radio_tetra_level(int16_t rssi_dbm);
+ 
+ // radio_task.c: from any task. on: open the receiver or give the channel back; retune: the frequency above
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index d19701ef..4beffe14 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -1772,6 +1772,7 @@ bool radio_tetra_unavailable(void) { return false; }
+ bool radio_tetra_running(void) { return tetra_live; }
+ bool radio_tetra_streaming(void) { return false; }
+ uint32_t radio_tetra_hz(void) { return tetra_hz; }
++bool radio_tetra_band_ok(uint32_t hz) { return board_in_band(hz, false) || (hz >= 380000000u && hz <= 400000000u); }
+ void radio_tetra_level(int16_t dbm) { (void)dbm; }
+ void radio_tetra_select(uint32_t hz, bool direct) { tetra_hz = hz; tetra_direct = direct; }
+ 

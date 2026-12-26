@@ -869,6 +869,9 @@ def main():
 		run('git', 'apply', '--binary', PATCH_DIR / 'tetra-bands-440.patch', cwd=tree)
 		# A new TMO carrier gets fresh timing and frequency acquisition, also after another TMO cell (lyra's #625)
 		run('git', 'apply', '--binary', PATCH_DIR / 'tetra-reacquire.patch', cwd=tree)
+		# The search's 380-400 MHz bands also with RX past bands off: TETRA's emergency band, receive only, which the RF
+		# chip tunes (channels there already worked; the search hid its bands and refused to tune them)
+		run('git', 'apply', '--binary', PATCH_DIR / 'tetra-search-380-rx.patch', cwd=tree)
 		run('python3', tree / 'tools/i18n.py', '--sync', cwd=tree)
 	# Apply after the optional mode overlays. Default follows M17/D-STAR in config/features.mk
 	# so direct make, release manifests and the mode presets all see the same audio path.
