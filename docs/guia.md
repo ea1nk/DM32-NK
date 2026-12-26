@@ -1,5 +1,7 @@
 # Guía de uso
 
+[English](usage-guide.md) · **Español**
+
 Instrucciones de las funciones del firmware. Las novedades de esta línea, la instalación y la compilación están en el
 [LEEME](../LEEME.md).
 

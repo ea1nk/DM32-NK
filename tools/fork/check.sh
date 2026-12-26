@@ -40,6 +40,37 @@ for t in acars ais pocsag vdl2 flex ermes; do
 		fail=1
 	fi
 done
+# The same decoder tests built as GitHub's Ubuntu runner builds them: GCC on glibc, where -Werror catches what clang on
+# macOS doesn't (an unchecked fwrite, a value that may be printed unset; both failed the check there). Ubuntu's GCC adds
+# _FORTIFY_SOURCE and -Wformat-security by default (glibc's fwrite warning needs the first); Debian's gcc image doesn't,
+# so they are passed here. Only with Docker running and the amd64 gcc:13 image already pulled
+# (docker pull --platform linux/amd64 gcc:13): --pull never, nothing is downloaded here
+if command -v docker > /dev/null 2>&1 && docker info > /dev/null 2>&1 &&
+   docker image inspect gcc:13 > /dev/null 2>&1; then
+	docker run --rm --pull never --platform linux/amd64 -v "$ROOT/experimental":/src:ro gcc:13 sh -c '
+		r=0 n=0
+		for t in acars ais pocsag vdl2 flex ermes; do
+			[ -f /src/$t/test_${t}_rx.c ] || continue
+			n=$((n + 1))
+			gcc -O2 -D_FORTIFY_SOURCE=2 -Wformat -Wformat-security -Wall -Wextra -Werror -I/src/data-rx \
+				/src/$t/test_${t}_rx.c -lm -o /tmp/t 2>&1 && /tmp/t > /dev/null 2>&1 || { echo "linux gcc: $t failed"; r=1; }
+		done
+		[ $n -gt 0 ] || { echo "linux gcc: no decoder test in the mount"; r=1; }
+		echo "linux gcc: $n built"
+		exit $r' > "$LOGS/check-linux-gcc.log" 2>&1
+	rc=$?
+	if [ $rc = 0 ]; then
+		echo "decoder tests with Linux GCC: ok ($(grep -o '[0-9]* built' "$LOGS/check-linux-gcc.log"))"
+	elif grep -q "pull access\|No such image\|not found" "$LOGS/check-linux-gcc.log"; then
+		echo "decoder tests with Linux GCC: skipped (no amd64 gcc:13 image)"
+	else
+		echo "FAIL decoder tests with Linux GCC (see $LOGS/check-linux-gcc.log)"
+		tail -8 "$LOGS/check-linux-gcc.log"
+		fail=1
+	fi
+else
+	echo "decoder tests with Linux GCC: skipped (needs Docker running and the gcc:13 image)"
+fi
 
 cd build/current/tests/host || exit 1
 UI="uiFlowTest uiFlowTestClassic uiFlowTestDstar uiFlowTestNoColor settingsTest gfxTest gfxTestZh st7789Test debuglinkTest"
