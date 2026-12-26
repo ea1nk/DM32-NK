@@ -174,7 +174,8 @@ Also:
 - **Hotspot with Pi-Star:** with `RFLevel` at 100 % the radio uses its own power setting, not full power (from RadioFoundry).
 - **RadioFoundry's fixes** to DMR, busy channel lockout and APRS, and after the base, adapted to this line: a settings change
   made while the radio is busy is kept and in force before the next PTT; a PTT held through a DMR data message keys at once;
-  each DMR over starts with three superframes of the voice LC, so a radio that joins late shows the right caller.
+  each DMR over starts with three superframes of the voice LC, so a radio that joins late shows the right caller; a DMR call
+  that comes right after one cut off (a fade) no longer joins late and loses its first two seconds.
 - **DM32-NK's own start-up screen**, with the credits to RadioFoundry and lyra; **About** says DM32-NK.
 - **10 KB of flash saved in calculations**, without removing features.
 

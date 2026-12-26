@@ -176,7 +176,8 @@ También:
 - **Arreglos de RadioFoundry** en DMR, canal ocupado y APRS, y posteriores a la base, adaptados a esta línea: un cambio de
   ajuste hecho con la radio ocupada se conserva y está en vigor antes del siguiente PTT; un PTT mantenido durante un mensaje de
   datos DMR transmite enseguida; cada pasada DMR empieza con tres supertramas del LC de voz, para que una radio que entra tarde
-  muestre bien quién llama.
+  muestre bien quién llama; una llamada DMR que llega justo después de otra cortada (un desvanecimiento) ya no entra tarde
+  ni pierde sus dos primeros segundos.
 - **Pantalla de arranque propia de DM32-NK**, con el crédito a RadioFoundry y a lyra; **Acerca de** dice DM32-NK.
 - **10 KB de flash ahorrados en cálculos**, sin quitar funciones.
 
