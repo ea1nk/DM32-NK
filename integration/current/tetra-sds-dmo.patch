@@ -1,0 +1,775 @@
+diff --git a/core/tetra/tetra_dl.c b/core/tetra/tetra_dl.c
+index c5f52385..4f163e82 100644
+--- a/core/tetra/tetra_dl.c
++++ b/core/tetra/tetra_dl.c
+@@ -5,6 +5,7 @@
+ #include <string.h>
+ #include "tetra_dl.h"
+ #include "tetra_code.h"
++#include "tetra_sds.h"
+ 
+ #define BURST_BITS	510u
+ #define N_TRAIN		0x343A74u		// normal training sequence 1 (9.4.4.3.2)
+@@ -151,17 +152,6 @@ static uint32_t party(const uint8_t *b, unsigned q, unsigned end)
+ 	return tetra_val(b, q + 3, 24);
+ }
+ 
+-// The LLC's frame check sequence (annex C) over bits q to end: the first 32 complemented, then the remainder by G(x),
+-// complemented, against the 32 bits at end
+-static bool fcs_ok(const uint8_t *b, unsigned q, unsigned end)
+-{
+-	uint32_t r = 0;
+-
+-	for (unsigned i = q; i < end; i++)
+-		r = (r << 1) ^ ((((r >> 31) ^ tetra_get(b, i) ^ (i - q < 32u)) & 1u) ? 0x04C11DB7u : 0u);
+-	return ~r == tetra_val(b, end, 32);
+-}
+-
+ // A clear TM-SDU: LLC basic link (21.2) -> MLE (18.5) -> CMCE (14.7)
+ static void sdu(tetra_dl_t *m, tetra_res_t *r, const uint8_t *b, unsigned q, unsigned end)
+ {
+@@ -179,7 +169,7 @@ static void sdu(tetra_dl_t *m, tetra_res_t *r, const uint8_t *b, unsigned q, uns
+ 		if (end < q + 32)
+ 			return;
+ 		end -= 32;
+-		fcs = fcs_ok(b, q, end);		// call signalling is taken as before; a text only when it is right
++		fcs = tetra_sds_fcs_ok(b, q, end);		// call signalling is taken as before; a text only when it is right
+ 	}
+ 	if (q + 6 > end)
+ 		return;
+diff --git a/core/tetra/tetra_dmo.c b/core/tetra/tetra_dmo.c
+index 11a8235a..bbc5adcd 100644
+--- a/core/tetra/tetra_dmo.c
++++ b/core/tetra/tetra_dmo.c
+@@ -13,7 +13,8 @@
+ 
+ enum { COMM_DIRECT, COMM_REPEATER, COMM_GATEWAY, COMM_BOTH };
+ enum { DM_RESERVED = 0, DM_SETUP = 8, DM_SETUP_PRES = 9, DM_CONNECT_ACK = 12, DM_OCCUPIED = 13, DM_RELEASE = 14,
+-       DM_TX_CEASED = 15, DM_INFO = 21 };
++       DM_TX_CEASED = 15, DM_INFO = 21, DM_SDS_UDATA = 22, DM_SDS_DATA = 23 };
++#define FRAG_SLOTS	(72u * 3u)	// a fragmented message not ended in this long is given up
+ 
+ typedef struct {
+ 	const uint8_t *b;
+@@ -45,7 +46,7 @@ static void clear_call(tetra_dmo_t *m)
+ void tetra_dmo_quiet(tetra_dmo_t *m)
+ {
+ 	clear_call(m);
+-	m->coded = m->timed = false;
++	m->coded = m->timed = m->frag_on = false;
+ 	m->repeater = 0xFFFF;
+ }
+ 
+@@ -127,9 +128,27 @@ static void circuit(tetra_dmo_t *m, const head_t *h, rd_t *r)
+ 	m->mnc = (uint16_t)(h->mni & 0x3FFFu);
+ }
+ 
++// DM-SDS UDATA, DM-SDS DATA (9.5.15, 9.5.16) from the message dependent elements on. A message is sent several times:
++// the Messages list keeps it once
++static void short_data(tetra_dmo_t *m, uint32_t dst, uint32_t src, const uint8_t *b, unsigned at, unsigned end)
++{
++	tetra_sds_t sds;
++
++	if (m->on_sds && tetra_sds_decode_dm(b, at, end, src, dst, &sds)) {
++		m->sds++;
++		m->on_sds(m->ctx, &sds);
++	}
++}
++
+ static void message(tetra_dmo_t *m, const head_t *h, rd_t *r)
+ {
+ 	switch (h->msg) {
++	case DM_SDS_UDATA:
++	case DM_SDS_DATA:
++		m->master = h->src;		// who sends short data is the master (8.4.5.1.13)
++		if (h->aie == 0)		// else the DM-SDU is encrypted, the addresses alone in clear (9.3.2)
++			short_data(m, h->dst, h->src, r->b, r->at, r->end);
++		break;
+ 	case DM_SETUP:
+ 	case DM_CONNECT_ACK:
+ 	case DM_OCCUPIED:
+@@ -198,7 +217,7 @@ static void sync(tetra_dmo_t *m, const tetra_burst_t *b)
+ 	uint8_t c[27], s[10];
+ 	rd_t r = { s, 4, 60 };
+ 	head_t h;
+-	unsigned type, slot, frame, frag;
++	unsigned type, slot, frame, frag, slots;
+ 	bool link, relayed, fill;
+ 
+ 	bits(b, SCH_S, 120, m->seq0, 0, c, 0);
+@@ -250,15 +269,79 @@ static void sync(tetra_dmo_t *m, const tetra_burst_t *b)
+ 		m->relay = 0;
+ 	fill = rd(&r, 1) != 0;
+ 	frag = rd(&r, 1);
++	slots = frag ? rd(&r, 4) : 0;		// SCH/F slots after it
+ 	r.at += 2;				// frames left of it
+ 	if (h.aie == 1) {
+ 		m->hidden++;
+ 		return;
+ 	}
+-	if (frag || !addresses(&r, &h, 0))	// only messages are longer than a burst
++	if (!addresses(&r, &h, 0))
+ 		return;
+ 	r.end = tetra_no_fill(m->pdu, r.at, 124, fill);
+-	message(m, &h, &r);
++	// A message being put together: this is its start sent again (frame countdown), or the message is over
++	if (m->frag_on) {
++		bool again = frag && !m->frag_got && m->frag_src == h.src && m->frag_dst == h.dst &&
++			     m->frag_len == r.end - r.at;
++
++		for (unsigned i = 0; again && i < m->frag_len; i++)
++			again = tetra_get(m->frag, i) == tetra_get(m->pdu, r.at + i);
++		if (again) {
++			m->frag_age = 0;	// (a retry after fragments never seen: waited for from this one)
++			return;
++		}
++		m->frag_on = false;
++	}
++	if (!frag) {
++		message(m, &h, &r);
++		return;
++	}
++	// The start of a message (only short data is longer than a burst). In clear and direct: through a repeater the
++	// fragments come in its timeslots, which are not followed here
++	if ((h.msg != DM_SDS_UDATA && h.msg != DM_SDS_DATA) || h.aie != 0 || h.comm != COMM_DIRECT || !slots || slots > 9)
++		return;
++	m->talking = false;			// its sender is the master now: what was said before is over
++	m->talker = 0;
++	m->master = h.src;
++	m->frag_on = true;
++	m->frag_left = (uint8_t)slots;
++	m->frag_got = 0;
++	m->frag_age = 0;
++	m->frag_dst = h.dst;
++	m->frag_src = h.src;
++	m->frag_len = 0;
++	for (unsigned i = r.at; i < r.end; i++)
++		tetra_put(m->frag, m->frag_len++, tetra_get(m->pdu, i));
++	code(m, &h);				// the fragments are scrambled for who sent it (8.2.4)
++}
++
++static bool data(tetra_dmo_t *m, unsigned n);
++
++// A fragment in timeslot 1 (9.2.2, 9.2.3). An SCH/F that isn't one, or is lost, ends the message
++static void fragment(tetra_dmo_t *m, const tetra_burst_t *b)
++{
++	uint8_t c[54];
++	unsigned end;
++	uint32_t bad = m->crc_bad;
++	bool last;
++
++	bits(b, BLOCK1, 216, m->seq, 0, c, 0);
++	bits(b, BLOCK2, 216, m->seq, 216, c, 216);
++	if (!decode(m, c, 432) || tetra_val(m->pdu, 0, 2) != 1u) {
++		m->frag_on = false;
++		if (m->crc_bad == bad && tetra_val(m->pdu, 0, 2) == 0)
++			data(m, 268);		// a DMAC-DATA that cut it short: taken for itself (8.5.4.2)
++		return;
++	}
++	last = tetra_get(m->pdu, 2);
++	end = tetra_no_fill(m->pdu, 4, 268, tetra_get(m->pdu, 3));
++	for (unsigned i = 4; i < end && m->frag_len < sizeof m->frag * 8u; i++)
++		tetra_put(m->frag, m->frag_len++, tetra_get(m->pdu, i));
++	m->frag_got++;
++	if (!last && m->frag_got < m->frag_left)
++		return;
++	m->frag_on = false;
++	if (last && m->frag_got == m->frag_left)	// all its slots came: none missed unseen
++		short_data(m, m->frag_dst, m->frag_src, m->frag, 0, m->frag_len);
+ }
+ 
+ // DMAC-DATA (9.2) in m->pdu, n bits. Returns whether the second half timeslot is signaling too
+@@ -342,10 +425,26 @@ void tetra_dmo_rx(tetra_dmo_t *m, const tetra_burst_t *b, int32_t slots)
+ 		if (m->repeater < 0xFF00u)
+ 			m->repeater = (uint16_t)(m->repeater + slots);
+ 	}
++	if (m->frag_on) {
++		uint32_t age = m->frag_age + (uint32_t)(slots > 0 ? slots : 0);
++
++		m->frag_age = (uint16_t)(age < 0xFFFFu ? age : 0xFFFFu);
++	}
+ 	if (b->type == TETRA_BURST_SYNC) {
+ 		sync(m, b);
+ 		return;
+ 	}
++	if (m->frag_on) {
++		if (m->frag_age > FRAG_SLOTS || !m->timed) {
++			m->frag_on = false;
++		} else if (tn(m) == 1 && fn(m) != 18) {	// timeslot 1 of frames 1 to 17
++			if (b->type == TETRA_BURST_FULL) {
++				fragment(m, b);
++				return;
++			}
++			m->frag_on = false;	// signaling in a stolen slot: the message is over, the burst read as usual
++		}
++	}
+ 	// Normal bursts come in timeslot 1, and from a repeater in 4 (its own 1)
+ 	repeated = m->repeater < REP_HOLD;
+ 	if (m->timed && m->coded && (tn(m) == 1 || (tn(m) == 4 && repeated)))
+diff --git a/core/tetra/tetra_dmo.h b/core/tetra/tetra_dmo.h
+index 0df1309f..54572511 100644
+--- a/core/tetra/tetra_dmo.h
++++ b/core/tetra/tetra_dmo.h
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ // TETRA direct mode (DMO, EN 300 396-3 to -5): who talks to whom on a channel without a network, directly or through a
+-// repeater or gateway, and its traffic timeslots. Receive only. Nothing is decrypted, and messages (SDS) are not read.
++// repeater or gateway, and its traffic timeslots, and the short data sent in clear (DM-SDS). Receive only. Nothing is
++// decrypted.
+ // Ported from portapack-tetra (pyopower), checked there against libtetra
+ #ifndef TETRA_DMO_H
+ #define TETRA_DMO_H
+@@ -8,10 +9,12 @@
+ #include "tetra_burst.h"
+ #include "tetra_code.h"
+ #include "tetra_dl.h"
++#include "tetra_sds.h"
+ 
+ typedef struct {
+ 	tetra_slot_fn on_slot;		// with ctx; the usage marker is always 1. NULL: none
+ 	void *ctx;
++	tetra_sds_fn on_sds;		// with ctx, set after tetra_dmo_init. NULL: none
+ 	// The call on the channel
+ 	bool in_call;			// set up, or the channel kept for it
+ 	bool talking;			// traffic now
+@@ -23,7 +26,7 @@ typedef struct {
+ 	uint32_t overs;			// counts: someone starts to talk
+ 	uint32_t hidden;		// counts: signaling that is encrypted whole, addresses too
+ 	uint32_t networks;		// counts: a network's synchronization bursts, so this is no direct mode channel
+-	uint32_t syncs, crc_good, crc_bad, traffic;
++	uint32_t syncs, crc_good, crc_bad, traffic, sds;
+ 
+ 	// Private from here on
+ 	bool timed, coded;
+@@ -33,6 +36,12 @@ typedef struct {
+ 	uint8_t ceased;			// timeslots since the last one talking stopped
+ 	uint32_t master;		// whose synchronization the channel has
+ 	uint8_t pdu[36];
++	// A fragmented DM-SDU (8.5.4): its start in a DMAC-SYNC, the rest in timeslot 1 of the frames after it
++	bool frag_on;
++	uint8_t frag_left, frag_got;	// SCH/F slots still to come, and come
++	uint16_t frag_len, frag_age;	// bits so far; timeslots since the DMAC-SYNC (its last copy)
++	uint32_t frag_dst, frag_src;
++	uint8_t frag[304];		// a whole one: 29 bits in the DMAC-SYNC and nine slots of 264
+ 	uint8_t seq0[27], seq[54];	// scrambling: synchronization bursts', and the call's
+ 	uint16_t surv[TETRA_CODE_SURV];	// free while on_slot runs
+ } tetra_dmo_t;
+diff --git a/core/tetra/tetra_rx.c b/core/tetra/tetra_rx.c
+index 04bee80f..57834f6d 100644
+--- a/core/tetra/tetra_rx.c
++++ b/core/tetra/tetra_rx.c
+@@ -103,6 +103,15 @@ static void on_direct_slot(void *ctx, uint8_t um, const uint8_t slot[54], bool s
+ 		speak(m, um, slot, stolen, m->d.dmo.surv);
+ }
+ 
++// Short data in direct mode, through the same filter as calls
++static void on_direct_sds(void *ctx, const tetra_sds_t *sds)
++{
++	tetra_rx_t *m = ctx;
++
++	if (m->on_sds && !m->d.network && tetra_follow_wants_sds(&m->follow, sds->to, sds->from))
++		m->on_sds(m->sds_ctx, sds);
++}
++
+ static void on_burst(void *ctx, const tetra_burst_t *b)
+ {
+ 	tetra_rx_t *m = ctx;
+@@ -197,6 +206,7 @@ bool tetra_rx_start_direct(tetra_rx_t *m, uint32_t hz, uint32_t now_ms)
+ 	memset(&m->d, 0, sizeof m->d);
+ 	tetra_burst_open(&m->d.burst, m->rate_hz, m->counts_per_khz, m->eq, m->eq_n, on_burst, m);
+ 	tetra_dmo_init(&m->d.dmo, on_direct_slot, m);
++	m->d.dmo.on_sds = on_direct_sds;
+ 	m->d.hz = hz;
+ 	m->follow.tune(m->follow.ctx, hz);
+ 	return true;
+diff --git a/core/tetra/tetra_rx.h b/core/tetra/tetra_rx.h
+index 9e68addc..edb85209 100644
+--- a/core/tetra/tetra_rx.h
++++ b/core/tetra/tetra_rx.h
+@@ -64,8 +64,6 @@ typedef struct {
+ 
+ // Speech of the call being heard: 240 samples at 8 kHz, two of these every 57 ms or so
+ typedef void (*tetra_pcm_fn)(void *ctx, const int16_t pcm[TETRA_PCM_SAMPLES]);
+-// A status or text message heard on the network, in clear (tetra_sds.h)
+-typedef void (*tetra_sds_fn)(void *ctx, const tetra_sds_t *sds);
+ 
+ typedef struct {
+ 	bool direct;
+diff --git a/core/tetra/tetra_sds.c b/core/tetra/tetra_sds.c
+index dec39622..cf538895 100644
+--- a/core/tetra/tetra_sds.c
++++ b/core/tetra/tetra_sds.c
+@@ -113,28 +113,33 @@ static bool text(tetra_sds_t *o, unsigned tcs, const uint8_t *b, unsigned q, uns
+ 	return t.n != 0;
+ }
+ 
+-bool tetra_sds_decode(const tetra_res_t *r, tetra_sds_t *o)
++bool tetra_sds_fcs_ok(const uint8_t *b, unsigned q, unsigned end)
+ {
+-	const uint8_t *b = r->sds;
+-	unsigned q = r->sds_at, end = r->sds_end, pid, li;
++	uint32_t r = 0;
+ 
+-	memset(o, 0, sizeof *o);
+-	o->from = r->party;
+-	o->to = r->ssi;
+-	if (!b)
++	for (unsigned i = q; i < end; i++)
++		r = (r << 1) ^ ((((r >> 31) ^ tetra_get(b, i) ^ (i - q < 32u)) & 1u) ? 0x04C11DB7u : 0u);
++	return ~r == tetra_val(b, end, 32);
++}
++
++static bool status(tetra_sds_t *o, const uint8_t *b, unsigned q, unsigned end)
++{
++	if (q + 16u > end)
+ 		return false;
+-	if (r->pdu == TETRA_D_STATUS) {
+-		if (q + 16u > end)
+-			return false;
+-		o->status = (uint16_t)tetra_val(b, q, 16);
+-		o->kind = TETRA_SDS_STATUS;
+-		return o->status < STATUS_TL_FIRST || o->status > STATUS_TL_LAST;
+-	}
+-	// D-SDS-DATA with user defined data 4: length indicator, protocol identifier (table 14.13, 14.8.52)
+-	if (r->pdu != TETRA_D_SDS_DATA || q + 13u > end || tetra_val(b, q, 2) != 3u)
++	o->status = (uint16_t)tetra_val(b, q, 16);
++	o->kind = TETRA_SDS_STATUS;
++	return o->status < STATUS_TL_FIRST || o->status > STATUS_TL_LAST;	// not an SDS-TL short report
++}
++
++// User defined data 4 from its length indicator on (14.8.24, 14.8.52): the protocol identifier, then a text
++static bool type4(tetra_sds_t *o, const uint8_t *b, unsigned q, unsigned end)
++{
++	unsigned pid, li;
++
++	if (q + 11u > end)
+ 		return false;
+-	li = tetra_val(b, q + 2, 11);
+-	q += 13;
++	li = tetra_val(b, q, 11);
++	q += 11;
+ 	if (q + li < end)
+ 		end = q + li;
+ 	if (q + 8u > end)
+@@ -185,3 +190,55 @@ bool tetra_sds_decode(const tetra_res_t *r, tetra_sds_t *o)
+ 	o->kind = TETRA_SDS_MESSAGE;
+ 	return text(o, tetra_val(b, q + 1, 7), b, q + 8, end);
+ }
++
++bool tetra_sds_decode(const tetra_res_t *r, tetra_sds_t *o)
++{
++	const uint8_t *b = r->sds;
++	unsigned q = r->sds_at, end = r->sds_end;
++
++	memset(o, 0, sizeof *o);
++	o->from = r->party;
++	o->to = r->ssi;
++	if (!b)
++		return false;
++	if (r->pdu == TETRA_D_STATUS)
++		return status(o, b, q, end);
++	// D-SDS-DATA with user defined data 4 (table 14.13)
++	return r->pdu == TETRA_D_SDS_DATA && q + 2u <= end && tetra_val(b, q, 2) == 3u && type4(o, b, q + 2, end);
++}
++
++bool tetra_sds_decode_dm(const uint8_t *b, unsigned q, unsigned end, uint32_t from, uint32_t to, tetra_sds_t *o)
++{
++	unsigned sdti;
++	bool fcs;
++
++	memset(o, 0, sizeof *o);
++	o->from = from;
++	o->to = to;
++	// Message dependent elements (EN 300 396-3 tables 45, 46): time remaining, transaction type, priority, FCS flag
++	if (q + 8u > end)
++		return false;
++	fcs = tetra_get(b, q + 7);
++	q += 8;
++	if (fcs) {				// over the DM-SDU elements before it (9.7.10, annex B)
++		if (end < q + 32u)
++			return false;
++		end -= 32;
++		if (!tetra_sds_fcs_ok(b, q, end))
++			return false;
++	}
++	// Additional addressing: the calling party's TSI where layer 2 gave a pseudo address (9.7.2 to 9.7.4)
++	if (q + 1u > end)
++		return false;
++	if (tetra_get(b, q++)) {
++		if (q + 4u > end || tetra_val(b, q, 4) != 1u || q + 52u > end)
++			return false;		// the other types are a gateway's (EN 300 396-5)
++		o->from = tetra_val(b, q + 28, 24);
++		q += 52;
++	}
++	if (q + 4u > end)
++		return false;
++	sdti = tetra_val(b, q, 4);		// 9.7.16
++	q += 4;
++	return sdti == 4u ? status(o, b, q, end) : sdti == 3u && type4(o, b, q, end);
++}
+diff --git a/core/tetra/tetra_sds.h b/core/tetra/tetra_sds.h
+index 9855b56d..ed7bf106 100644
+--- a/core/tetra/tetra_sds.h
++++ b/core/tetra/tetra_sds.h
+@@ -1,8 +1,8 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ // Copyright (c) 2026 EA1NK
+-// TETRA short data heard on a network (EN 300 392-2): a pre-coded status (14.7.1.11) and a text message
+-// (14.7.1.10 type 4 with simple text, 29.5.2, or text over SDS-TL, 29.5.3), as words to show. Receive only: nothing is
+-// acknowledged, and an encrypted message never gets here
++// TETRA short data heard on a network (EN 300 392-2) or in direct mode (EN 300 396-3): a pre-coded status (14.7.1.11,
++// 9.5.15) and a text message (type 4 with simple text, 29.5.2, or text over SDS-TL, 29.5.3), as words to show. Receive
++// only: nothing is acknowledged, and an encrypted message never gets here
+ #ifndef TETRA_SDS_H
+ #define TETRA_SDS_H
+ 
+@@ -21,8 +21,16 @@ typedef struct {
+ 	char text[TETRA_SDS_TEXT + 1];	// with TETRA_SDS_MESSAGE: Latin-1, a line break as a space
+ } tetra_sds_t;
+ 
++// A status or text message heard, for whoever shows it
++typedef void (*tetra_sds_fn)(void *ctx, const tetra_sds_t *sds);
++
+ // A resource with a D-STATUS or D-SDS-DATA (r->pdu) read as one of the two kinds; false for anything else (data
+ // for an application, a delivery report, a coding we can't show)
+ bool tetra_sds_decode(const tetra_res_t *r, tetra_sds_t *out);
++// A DM-SDS UDATA or DM-SDS DATA (EN 300 396-3 9.5.15, 9.5.16) from its message dependent elements at bit q to end,
++// from and to the layer 2 addresses; its FCS, when it has one, checked
++bool tetra_sds_decode_dm(const uint8_t *b, unsigned q, unsigned end, uint32_t from, uint32_t to, tetra_sds_t *out);
++// The frame check sequence (EN 300 392-2 annex C, EN 300 396-3 annex B) over bits q to end, against the 32 at end
++bool tetra_sds_fcs_ok(const uint8_t *b, unsigned q, unsigned end);
+ 
+ #endif
+diff --git a/tests/host/Makefile b/tests/host/Makefile
+index c9c6c59e..08079dda 100644
+--- a/tests/host/Makefile
++++ b/tests/host/Makefile
+@@ -2270,11 +2270,11 @@ run-hrc-fm-rx: hrc7000FmRxTest
+ 	./hrc7000FmRxTest
+ .PHONY: run-hrc-fm-rx
+ 
+-TETRA_RX = $(CORE)/tetra/tetra_rx.c $(CORE)/tetra/tetra_scan.c $(CORE)/tetra/tetra_mem.c $(CORE)/tetra/tetra_speech.c $(CORE)/tetra/tetra_acelp.c $(CORE)/tetra/tetra_tables.c $(CORE)/tetra/tetra_sds.c
+-TETRA = $(CORE)/tetra/tetra_fm.c $(CORE)/tetra/tetra_code.c $(CORE)/tetra/tetra_dl.c \
++TETRA_RX = $(CORE)/tetra/tetra_rx.c $(CORE)/tetra/tetra_scan.c $(CORE)/tetra/tetra_mem.c $(CORE)/tetra/tetra_speech.c $(CORE)/tetra/tetra_acelp.c $(CORE)/tetra/tetra_tables.c
++TETRA = $(CORE)/tetra/tetra_fm.c $(CORE)/tetra/tetra_code.c $(CORE)/tetra/tetra_dl.c $(CORE)/tetra/tetra_sds.c \
+ 	$(CORE)/tetra/tetra_burst.c $(CORE)/tetra/tetra_dmo.c
+-tetraTest: tetraTest.c tetraSignal.h $(TETRA) $(CORE)/tetra/tetra_sds.c $(CORE)/tetra/tetra_fm.h $(CORE)/tetra/tetra_dl.h $(CORE)/tetra/tetra_sds.h
+-	$(CC) $(CFLAGS) -Wshadow -o $@ tetraTest.c $(TETRA) $(CORE)/tetra/tetra_sds.c -lm
++tetraTest: tetraTest.c tetraSignal.h $(TETRA) $(CORE)/tetra/tetra_fm.h $(CORE)/tetra/tetra_dl.h $(CORE)/tetra/tetra_sds.h
++	$(CC) $(CFLAGS) -Wshadow -o $@ tetraTest.c $(TETRA) -lm
+ 
+ tetraVoiceTest: tetraVoiceTest.c $(TETRA) $(CORE)/tetra/tetra_follow.c $(TETRA_RX) $(wildcard $(CORE)/tetra/*.h)
+ 	$(CC) $(CFLAGS) -Wshadow -o $@ tetraVoiceTest.c $(TETRA) $(CORE)/tetra/tetra_follow.c $(TETRA_RX) -lm
+diff --git a/tests/host/tetraDmoTest.c b/tests/host/tetraDmoTest.c
+index 7d6a817a..e21855c0 100644
+--- a/tests/host/tetraDmoTest.c
++++ b/tests/host/tetraDmoTest.c
+@@ -173,8 +173,18 @@ static struct {
+ 	unsigned slots, wrong, talkers, worst_hz;
+ 	uint32_t from[8];
+ 	uint32_t overs;
++	unsigned sds_n;
++	tetra_sds_t sds[6];
+ } got;
+ 
++static void on_sds(void *ctx, const tetra_sds_t *sds)
++{
++	(void)ctx;
++	if (got.sds_n < 6)
++		got.sds[got.sds_n] = *sds;
++	got.sds_n++;
++}
++
+ static void on_slot(void *ctx, uint8_t um, const uint8_t slot[54], bool half)
+ {
+ 	unsigned errs = 0;
+@@ -211,6 +221,7 @@ static void receive(double off, double hiss)
+ 	memset(&got, 0, sizeof got);
+ 	CHECK(tetra_burst_open(&rx, 32000, 500, NULL, 0, on_burst, NULL), "open");
+ 	tetra_dmo_init(&dmo, on_slot, NULL);
++	dmo.on_sds = on_sds;
+ 	for (unsigned i = 0; i < n; i += 100)
+ 		tetra_burst_rx(&rx, pcm + i, (uint16_t)(n - i < 100 ? n - i : 100));
+ }
+@@ -438,12 +449,200 @@ static void testReceiver(void)
+ 	CHECK(v.filter == false && v.marks == 2 && v.private_calls, "the marks stay");
+ }
+ 
++// ---- Short data (DM-SDS UDATA, EN 300 396-3 9.5.15, 8.5.4) ----
++
++static uint8_t dsdu[800];		// the message dependent elements and the DM-SDU, one bit a byte
++
++// The CRC-32/MPEG-2 of bits from..to, complemented: the FCS (annex B)
++static uint32_t dm_fcs(unsigned from, unsigned to)
++{
++	uint32_t c = 0xFFFFFFFFu;
++
++	for (unsigned i = from; i < to; i++)
++		c = (c << 1) ^ (((c >> 31) ^ dsdu[i]) & 1u ? 0x04C11DB7u : 0u);
++	return ~c;
++}
++
++// A DMAC-SYNC in timeslot k with the start of the message: n bits of dsdu, the rest in `slots` SCH/F slots after it
++static void sds_sync(unsigned k, const who_t *w, unsigned n, unsigned slots, unsigned countdown)
++{
++	uint8_t s[60] = { 0 }, h[124] = { 0 }, *b = key(k, w->hz);
++	unsigned p = 10;
++
++	bits_put(s, 0, 13, 4);
++	bits_put(s, 12, k % 4, 2);
++	bits_put(s, 14, k / 4 % 18 + 1, 5);
++	bits_put(s, 19, w->aie, 2);
++	p = bits_put(h, p, 0, 1);		// no fill bits: the slot is full, or the message goes on
++	p = bits_put(h, p, slots != 0, 1);
++	if (slots)
++		p = bits_put(h, p, slots, 4);
++	p = bits_put(h, p, countdown, 2);
++	p = bits_put(h, p, 0, 2);
++	p = bits_put(h, p, w->dst, 24);
++	p = bits_put(h, p, 0, 2);
++	p = bits_put(h, p, w->src, 24);
++	p = bits_put(h, p, MNI, 24);
++	p = bits_put(h, p, 22, 5);		// DM-SDS UDATA
++	for (unsigned i = 0; i < n && p < 124; i++)
++		h[p++] = dsdu[i];
++	for (unsigned i = 0; i < 80; i++)
++		b[14 + i] = i < 8 || i >= 72;
++	encode(s, 120, 11, 3, b + 94);
++	train(b + 214, 0x30673A7067ull, 38);
++	encode(h, 216, 101, 3, b + 252);
++}
++
++// DMAC-FRAG or DMAC-END in timeslot k with bits from..to of dsdu, scrambled for who sent it
++static void sds_frag(unsigned k, const who_t *w, unsigned from, unsigned to, bool end)
++{
++	uint8_t d[268] = { 0 }, c[432], *b = key(k, w->hz);
++	unsigned p = bits_put(d, 0, 1, 2);
++
++	p = bits_put(d, p, end, 1);
++	p = bits_put(d, p, 0, 1);
++	for (unsigned i = from; i < to; i++)
++		d[p++] = dsdu[i];
++	if (p < 268) {				// fill bits
++		d[3] = 1;
++		d[p] = 1;
++	}
++	encode(d, 432, 103, call_code(w), c);
++	memcpy(b + 14, c, 216);
++	train(b + 230, 0x343A74u, 22);
++	memcpy(b + 252, c + 216, 216);
++}
++
++// A DMAC-DATA on SCH/F in timeslot k with the whole of dsdu's n bits, scrambled for who sent it
++static void sds_data(unsigned k, const who_t *w, unsigned n)
++{
++	uint8_t d[268] = { 0 }, c[432], *b = key(k, w->hz);
++	unsigned p = 8;
++
++	p = bits_put(d, p, 0, 2);
++	p = bits_put(d, p, 0, 2);
++	p = bits_put(d, p, w->dst, 24);
++	p = bits_put(d, p, 0, 2);
++	p = bits_put(d, p, w->src, 24);
++	p = bits_put(d, p, MNI, 24);
++	p = bits_put(d, p, 22, 5);
++	for (unsigned i = 0; i < n; i++)
++		d[p++] = dsdu[i];
++	d[2] = 1;
++	d[p] = 1;
++	encode(d, 432, 103, call_code(w), c);
++	memcpy(b + 14, c, 216);
++	train(b + 230, 0x343A74u, 22);
++	memcpy(b + 252, c + 216, 216);
++}
++
++static unsigned dsdu_status(unsigned st)
++{
++	unsigned n = bits_put(dsdu, 0, 0, 8);
++
++	n = bits_put(dsdu, n, 0, 1);
++	n = bits_put(dsdu, n, 4, 4);
++	return bits_put(dsdu, n, st, 16);
++}
++
++static unsigned dsdu_text(const char *t)
++{
++	unsigned p = 0, start, n = (unsigned)strlen(t);
++
++	p = bits_put(dsdu, p, 0, 7);		// time remaining, transaction type, priority
++	p = bits_put(dsdu, p, 1, 1);		// with an FCS
++	start = p;
++	p = bits_put(dsdu, p, 0, 1);
++	p = bits_put(dsdu, p, 3, 4);
++	p = bits_put(dsdu, p, 16 + 8 * n, 11);
++	p = bits_put(dsdu, p, 2, 8);
++	p = bits_put(dsdu, p, 1, 8);
++	for (unsigned i = 0; i < n; i++)
++		p = bits_put(dsdu, p, (uint8_t)t[i], 8);
++	return bits_put(dsdu, p, dm_fcs(start, p), 32);
++}
++
++static void testSds(void)
++{
++	static const char text[] = "Mensaje directo EA1NK por DMO";
++	const who_t al = { .dst = GROUP, .src = ALICE, .hz = 500 }, bo = { .dst = 9001, .src = BOB, .hz = -700 };
++	unsigned n, k;
++
++	clear();
++	at = 8;
++	// A status in one synchronization burst, sent twice
++	n = bits_put(dsdu, 0, 0, 8);
++	n = bits_put(dsdu, n, 0, 1);
++	n = bits_put(dsdu, n, 4, 4);
++	n = bits_put(dsdu, n, 32772, 16);
++	sds_sync(at, &al, n, 0, 1);
++	sds_sync(at + 4, &al, n, 0, 0);
++	at += 16;
++	// A text: the synchronization burst twice (frame countdown), then a DMAC-FRAG and a DMAC-END in timeslot 1
++	n = dsdu_text(text);
++	CHECK(n > 25 + 264 && n <= 25 + 2 * 264, "two SCH/F slots: %u bits", n);	// 25 fit with the slots' count
++	k = at;
++	sds_sync(k, &bo, 25, 2, 1);
++	sds_sync(k + 4, &bo, 25, 2, 0);
++	sds_frag(k + 8, &bo, 25, 25 + 264, false);
++	sds_frag(k + 12, &bo, 25 + 264, n, true);
++	at = k + 24;
++	// The same with its DMAC-FRAG never heard: not shown
++	k = at;
++	sds_sync(k, &bo, 25, 2, 0);
++	sds_frag(k + 8, &bo, 25 + 264, n, true);
++	at = k + 16;
++	// A status encrypted (DM-2-A): its addresses in clear, the rest not to be read
++	const who_t enc = { .dst = GROUP, .src = ALICE, .hz = 500, .aie = 2 };
++	n = dsdu_status(32773);
++	sds_sync(at, &enc, n, 0, 0);
++	at += 8;
++	// A text begun, then cut short by a DMAC-DATA with a status: the status is taken
++	k = at;
++	n = dsdu_text(text);
++	sds_sync(k, &bo, 25, 2, 0);
++	n = dsdu_status(32774);
++	sds_data(k + 4, &bo, n);
++	at = k + 12;
++	// The same sender begins a text whose fragments never come, then another: the second one whole, nothing mixed
++	static const char other[] = "Otro mensaje diferente, tambien DMO";
++	k = at;
++	n = dsdu_text(text);
++	sds_sync(k, &bo, 25, 2, 0);
++	k += 4;					// (its timeslot 1 bursts not even seen)
++	n = dsdu_text(other);
++	sds_sync(k + 4, &bo, 25, 2, 0);
++	sds_frag(k + 8, &bo, 25, 25 + 264, false);
++	sds_frag(k + 12, &bo, 25 + 264, n, true);
++	at = k + 20;
++	receive(0, 0.1);
++	CHECK(dmo.crc_bad == 0, "%u bad blocks", dmo.crc_bad);
++	CHECK(got.sds_n >= 2 && got.sds[0].kind == TETRA_SDS_STATUS && got.sds[0].status == 32772 &&
++	      got.sds[0].from == ALICE && got.sds[0].to == GROUP, "status: %u heard, %u", got.sds_n, got.sds[0].status);
++	unsigned texts = 0, wrong = 0;
++	for (unsigned i = 0; i < got.sds_n && i < 6; i++)
++		if (got.sds[i].kind == TETRA_SDS_MESSAGE) {
++			texts += strcmp(got.sds[i].text, text) == 0;
++			wrong += (strcmp(got.sds[i].text, text) != 0 && strcmp(got.sds[i].text, "Otro mensaje diferente, tambien DMO") != 0) || got.sds[i].from != BOB || got.sds[i].to != 9001;
++		}
++	CHECK(texts == 1 && !wrong, "text: %u heard, %u wrong", texts, wrong);
++	bool cut = false, hidden = false;
++	for (unsigned i = 0; i < got.sds_n && i < 6; i++) {
++		cut |= got.sds[i].kind == TETRA_SDS_STATUS && got.sds[i].status == 32774 && got.sds[i].from == BOB;
++		hidden |= got.sds[i].kind == TETRA_SDS_STATUS && got.sds[i].status == 32773;
++	}
++	CHECK(cut && !hidden && got.sds_n == 5, "the DMAC-DATA taken, the encrypted one not: %u heard", got.sds_n);
++	CHECK(got.sds_n == 5 && got.sds[4].kind == TETRA_SDS_MESSAGE && strcmp(got.sds[4].text, "Otro mensaje diferente, tambien DMO") == 0,
++	      "the second text: '%s'", got.sds[4].text);
++}
++
+ int main(void)
+ {
+ 	testCalls();
+ 	testRepeater();
+ 	testLateAndLost();
+ 	testNothing();
++	testSds();
+ 	testReceiver();
+ 	printf("tetraDmoTest: %d checks, %d failed\n", checks, failures);
+ 	return failures ? 1 : 0;
+diff --git a/tests/host/tetraSdsTest.c b/tests/host/tetraSdsTest.c
+index 9334a0af..d1571b8a 100644
+--- a/tests/host/tetraSdsTest.c
++++ b/tests/host/tetraSdsTest.c
+@@ -296,8 +296,76 @@ static void testRandom(void)
+ 	CHECK(shown > 1000, "random: %u shown", shown);
+ }
+ 
++// The frame check sequence as CRC-32/MPEG-2 computes it, complemented (annex B)
++static uint32_t fcs(unsigned from, unsigned to)
++{
++	uint32_t c = 0xFFFFFFFFu;
++
++	for (unsigned i = from; i < to; i++)
++		c = (c << 1) ^ ((((c >> 31) ^ (b[i / 8] >> (7 - i % 8))) & 1u) ? 0x04C11DB7u : 0u);
++	return ~c;
++}
++
++// DM-SDS UDATA from its message dependent elements (EN 300 396-3 table 45)
++static void testDirect(void)
++{
++	tetra_sds_t o;
++	unsigned dmsdu;
++	const char *t = "Directo";
++
++	// A status, no FCS, no additional address
++	memset(b, 0, sizeof b);
++	at = 0;
++	put(0, 4);
++	put(0, 1);
++	put(0, 2);
++	put(0, 1);
++	put(0, 1);
++	put(4, 4);
++	put(32771, 16);
++	CHECK(tetra_sds_decode_dm(b, 0, at, FROM, TO, &o) && o.kind == TETRA_SDS_STATUS && o.status == 32771 &&
++	      o.from == FROM && o.to == TO, "DM status %u", o.status);
++
++	// A simple text with an FCS and the calling party's TSI (a pseudo address at layer 2)
++	memset(b, 0, sizeof b);
++	at = 0;
++	put(3, 4);
++	put(0, 1);
++	put(0, 2);
++	put(1, 1);
++	dmsdu = at;
++	put(1, 1);
++	put(1, 4);
++	put(0x901ABCu, 24);
++	put(4242424, 24);
++	put(3, 4);
++	put(16 + 8 * (unsigned)strlen(t), 11);
++	put(2, 8);
++	put(0, 1);
++	put(1, 7);
++	bytes(t, strlen(t));
++	put(fcs(dmsdu, at), 32);
++	CHECK(tetra_sds_decode_dm(b, 0, at, 0xABCDEu, TO, &o) && o.kind == TETRA_SDS_MESSAGE && strcmp(o.text, t) == 0 &&
++	      o.from == 4242424, "DM text '%s' from %u", o.text, o.from);
++	b[(at - 1) / 8] ^= (uint8_t)(0x80u >> ((at - 1) % 8));
++	CHECK(!tetra_sds_decode_dm(b, 0, at, 0xABCDEu, TO, &o), "DM text with a wrong FCS");
++
++	// A gateway's additional address type (EN 300 396-5) is not read
++	memset(b, 0, sizeof b);
++	at = 0;
++	put(0, 8);
++	put(1, 1);
++	put(2, 4);
++	put(0, 24);
++	put(0, 24);
++	put(4, 4);
++	put(5, 16);
++	CHECK(!tetra_sds_decode_dm(b, 0, at, FROM, TO, &o), "DM gateway addressing");
++}
++
+ int main(void)
+ {
++	testDirect();
+ 	testStatus();
+ 	testSimpleText();
+ 	testSdsTl();

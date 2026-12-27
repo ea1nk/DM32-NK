@@ -1,0 +1,1732 @@
+diff --git a/core/aprs/aprs.h b/core/aprs/aprs.h
+index 4339c0e6..0467bc1c 100644
+--- a/core/aprs/aprs.h
++++ b/core/aprs/aprs.h
+@@ -147,6 +147,7 @@ typedef struct {
+ 	bool read;
+ 	bool ysf;		// heard over YSF: it is kept here, and answered there
+ 	bool nxdn;		// ... over NXDN (msgno: its unit)
++	uint8_t tetra;		// ... on a TETRA network, not answered (receive only): 1 a text, 2 a status (text: its number)
+ } aprs_msg_t;
+ 
+ // --- The radio task ---
+@@ -342,5 +343,7 @@ static inline void aprs_set_test_call(const char *call) { (void)call; }
+ void aprs_msg_add_ysf(const char *from, const char *from_id, const char *to, const char *text, uint32_t now_ms);
+ // ... one an NXDN radio sent as a data call (from "NX2001", from_id its unit), answered over NXDN
+ void aprs_msg_add_nxdn(const char *from, const char *from_id, const char *to, const char *text, uint32_t now_ms);
++// ... a text or a pre-coded status heard on a TETRA network (from and to: the addresses as numbers)
++void aprs_msg_add_tetra(const char *from, const char *to, const char *text, bool status, uint32_t now_ms);
+ 
+ #endif
+diff --git a/core/aprs/aprs_ax25.c b/core/aprs/aprs_ax25.c
+index 5a406225..36a38fd1 100644
+--- a/core/aprs/aprs_ax25.c
++++ b/core/aprs/aprs_ax25.c
+@@ -774,6 +774,55 @@ void aprs_dmr_heard(uint32_t id, const char *alias, int32_t lat, int32_t lon, ui
+ 	aprs_digital_heard(id, alias, lat, lon, "DMR", now_ms);
+ }
+ 
++// A TETRA emergency (status 0) not read yet: kept as a text is
++static bool msg_emergency(const aprs_msg_t *m) { return m->tetra == 2 && !m->read && strcmp(m->text, "0") == 0; }
++
++// The oldest message in the inbox with tetra kind t (3 any TETRA one, 0xFF any) and, with read set, already read; -1 none
++static int8_t msg_oldest(uint8_t t, bool read)
++{
++	for (int8_t i = (int8_t)(aprs_s.nmsg - 1u); i >= 0; i--)
++		if ((t == 0xFFu || aprs_s.msgs[i].tetra == t || (t == 3u && aprs_s.msgs[i].tetra)) &&
++		    (!read || aprs_s.msgs[i].read) && !(t == 2u && msg_emergency(&aprs_s.msgs[i])))
++			return i;
++	return -1;
++}
++
++// Arrival times tell the inbox's messages apart (the message screens find theirs by it): one in the same millisecond as
++// the newest (a text and a status in one block) is a millisecond later. Never 0, which means none
++static uint32_t msg_time(uint32_t now_ms)
++{
++	if (aprs_s.nmsg && (int32_t)(now_ms - aprs_s.msgs[0].ms) <= 0)
++		now_ms = aprs_s.msgs[0].ms + 1u;
++	return now_ms ? now_ms : 1u;
++}
++
++// Room at the front of the inbox for a message of tetra kind `kind` (0 the user's own modes, 1 a TETRA text, 2 a TETRA
++// status). Full, what goes is the oldest of: a TETRA message read, a TETRA status, any message read; then for a TETRA text
++// the oldest TETRA text, for one of the user's own modes the oldest of all. False: none may go (a status never pushes out
++// an unread text, a TETRA message never one of the user's), and it is not kept
++static bool msg_room(uint8_t kind)
++{
++	int8_t out;
++
++	if (aprs_s.nmsg < APRS_MESSAGES) {
++		aprs_s.nmsg++;
++		return true;
++	}
++	out = msg_oldest(3, true);
++	if (out < 0)
++		out = msg_oldest(2, false);
++	if (out < 0)
++		out = msg_oldest(0xFF, true);
++	if (out < 0 && kind == 1)
++		out = msg_oldest(1, false);
++	if (out < 0 && kind == 0)
++		out = APRS_MESSAGES - 1;
++	if (out < 0)
++		return false;
++	memmove(&aprs_s.msgs[out], &aprs_s.msgs[out + 1], (size_t)(APRS_MESSAGES - 1 - out) * sizeof(aprs_msg_t));
++	return true;
++}
++
+ static void message_in(const ax25_frame_t *f, const aprs_parsed_t *p)
+ {
+ 	char from[AX25_CALL_LEN + 4], me[AX25_CALL_LEN + 4];
+@@ -801,9 +850,8 @@ static void message_in(const ax25_frame_t *f, const aprs_parsed_t *p)
+ 		}
+ 	}
+ 	if (!dup) {
+-		if (aprs_s.nmsg < APRS_MESSAGES) {
+-			aprs_s.nmsg++;
+-		}
++		uint32_t ms = msg_time(aprs_s.now);
++		(void)msg_room(0);
+ 		memmove(&aprs_s.msgs[1], &aprs_s.msgs[0], (size_t)(aprs_s.nmsg - 1u) * sizeof(aprs_msg_t));
+ 		aprs_msg_t *m = &aprs_s.msgs[0];
+ 		memset(m, 0, sizeof(*m));
+@@ -811,7 +859,7 @@ static void message_in(const ax25_frame_t *f, const aprs_parsed_t *p)
+ 		size_t k = p->text_len < sizeof(m->text) - 1u ? p->text_len : sizeof(m->text) - 1u;
+ 		memcpy(m->text, p->text, k);
+ 		memcpy(m->msgno, p->msgno, sizeof(m->msgno));
+-		m->ms = aprs_s.now;
++		m->ms = ms;
+ 		aprs_changed();
+ 	}
+ 	if (p->msgno[0] != '\0' && aprs_s.block == APRS_OK) {
+@@ -1432,18 +1480,29 @@ static void msg_copy(char *out, const char *in, size_t size)
+ 	out[n] = '\0';
+ }
+ 
++// how: 0 YSF, 1 NXDN, 2 a TETRA text, 3 a TETRA status
+ static void msg_add_digital(const char *from, const char *from_id, const char *to, const char *text, uint32_t now_ms,
+-			    bool nxdn)
++			    uint8_t how)
+ {
+ 	LOCK();
++	// The same again within a minute is kept once: from a Yaesu or NXDN radio the newest only, as it was; from a TETRA
++	// network (each message sent more than once, several in turn) any of its messages, to the same address
++	for (uint8_t i = 0; i < aprs_s.nmsg && (how >= 2 || i == 0); i++) {
++		const aprs_msg_t *k = &aprs_s.msgs[i];
++		if ((how >= 2 ? k->tetra == how - 1u : k->ysf || k->nxdn) && (int32_t)(now_ms - k->ms) < 60000 &&
++		    strcmp(k->text, text) == 0 &&
++		    strcmp(k->from, from) == 0 && (how < 2 || strcmp(k->to, to) == 0)) {
++			UNLOCK();
++			return;
++		}
++	}
+ 	aprs_msg_t *m = &aprs_s.msgs[0];
+-	if (aprs_s.nmsg != 0 && (m->ysf || m->nxdn) && now_ms - m->ms < 60000u && strcmp(m->text, text) == 0 &&
+-	    strcmp(m->from, from) == 0) {
++	now_ms = msg_time(now_ms);
++	// (an emergency status makes room as a text does)
++	if (!msg_room(how == 3 && strcmp(text, "0") == 0 ? 1 : how >= 2 ? (uint8_t)(how - 1u) : 0)) {
+ 		UNLOCK();
+ 		return;
+ 	}
+-	if (aprs_s.nmsg < APRS_MESSAGES)
+-		aprs_s.nmsg++;
+ 	memmove(&aprs_s.msgs[1], &aprs_s.msgs[0], (size_t)(aprs_s.nmsg - 1u) * sizeof(aprs_msg_t));
+ 	memset(m, 0, sizeof(*m));
+ 	msg_copy(m->from, from, sizeof(m->from));
+@@ -1451,20 +1510,26 @@ static void msg_add_digital(const char *from, const char *from_id, const char *t
+ 	msg_copy(m->to, to, sizeof(m->to));
+ 	msg_copy(m->text, text, sizeof(m->text));
+ 	m->ms = now_ms;
+-	m->ysf = !nxdn;
+-	m->nxdn = nxdn;
++	m->ysf = how == 0;
++	m->nxdn = how == 1;
++	m->tetra = how >= 2 ? (uint8_t)(how - 1u) : 0;
+ 	aprs_changed();
+ 	UNLOCK();
+ }
+ 
+ void aprs_msg_add_ysf(const char *from, const char *from_id, const char *to, const char *text, uint32_t now_ms)
+ {
+-	msg_add_digital(from, from_id, to, text, now_ms, false);
++	msg_add_digital(from, from_id, to, text, now_ms, 0);
+ }
+ 
+ void aprs_msg_add_nxdn(const char *from, const char *from_id, const char *to, const char *text, uint32_t now_ms)
+ {
+-	msg_add_digital(from, from_id, to, text, now_ms, true);
++	msg_add_digital(from, from_id, to, text, now_ms, 1);
++}
++
++void aprs_msg_add_tetra(const char *from, const char *to, const char *text, bool status, uint32_t now_ms)
++{
++	msg_add_digital(from, "", to, text, now_ms, status ? 3 : 2);
+ }
+ 
+ bool aprs_msg_delete(uint8_t i)
+diff --git a/core/radio/radio_tetra.c b/core/radio/radio_tetra.c
+index d48ba236..b48ad3cd 100644
+--- a/core/radio/radio_tetra.c
++++ b/core/radio/radio_tetra.c
+@@ -19,6 +19,9 @@
+ #include "ui/ui_svc.h"
+ #include "settings/settings.h"
+ #include "storage/storage.h"
++#if RADIO_TETRA_SDS
++#include "aprs/aprs.h"
++#endif
+ 
+ #define RING		2048u	// samples, a power of two: 64 ms at 32 kHz
+ #define BLOCK		128u	// samples a turn
+@@ -244,6 +247,36 @@ static void on_pcm(void *ctx, const int16_t pcm[TETRA_PCM_SAMPLES])
+ 	pcm_head = h + TETRA_PCM_SAMPLES;
+ }
+ 
++#if RADIO_TETRA_SDS
++static char *digits(char *p, uint32_t v)
++{
++	char t[10];
++	unsigned n = 0;
++
++	do
++		t[n++] = (char)('0' + v % 10u);
++	while ((v /= 10u) != 0);
++	while (n)
++		*p++ = t[--n];
++	*p = 0;
++	return p;
++}
++
++// A status or a text message heard in clear: into the Messages list, the sender and the address it went to as numbers
++static void on_sds(void *ctx, const tetra_sds_t *sds)
++{
++	char from[12], to[12], status[8];
++	bool is_status = sds->kind == TETRA_SDS_STATUS;
++
++	(void)ctx;
++	digits(from, sds->from);
++	digits(to, sds->to);
++	if (is_status)
++		digits(status, sds->status);
++	aprs_msg_add_tetra(sds->from ? from : "?", to, is_status ? status : sds->text, is_status, hal_millis());
++}
++#endif
++
+ // A block at 8 kHz: speech when there is enough of it, beeps over it
+ static void next_block(void)
+ {
+@@ -449,7 +482,10 @@ bool radio_tetra_begin(void)
+ 		tetra_rx_remember(&m->rx, SSI(keep.heard[i]), (keep.heard[i] & HEARD_ENC) != 0);
+ 	tetra_rx_filter(&m->rx, keep.filter);
+ 	tetra_rx_private(&m->rx, keep.individual);
+-	(void)tetra_rx_voice(&m->rx, tetra_tables_room(), on_pcm, m);	// false without ETSI's tables: calls are only shown
++	(void)tetra_rx_voice(&m->rx, tetra_tables_room(), on_pcm, m);
++#if RADIO_TETRA_SDS
++	tetra_rx_sds(&m->rx, on_sds, NULL);
++#endif	// false without ETSI's tables: calls are only shown
+ 	pcm_head = pcm_tail = 0;
+ 	primed = routed = stream_want = false;
+ 	st.voice_frames = st.voice_full = st.voice_dry = st.audio_blocks = 0;
+diff --git a/core/radio/radio_tetra.h b/core/radio/radio_tetra.h
+index fac118ec..d7570ac4 100644
+--- a/core/radio/radio_tetra.h
++++ b/core/radio/radio_tetra.h
+@@ -24,6 +24,9 @@ uint32_t radio_tetra_hz(void);
+ // Where the TETRA receiver may tune: what the radio receives, and 380-400 MHz (TETRA's emergency services band, which
+ // the RF chip receives) also with RX past bands off. Receive only
+ bool radio_tetra_band_ok(uint32_t hz);
++
++// Statuses and text messages heard on a network go to the Messages list
++#define RADIO_TETRA_SDS	(CONFIG_TETRA && CONFIG_APRS_RX)
+ void radio_tetra_level(int16_t rssi_dbm);
+ 
+ // radio_task.c: from any task. on: open the receiver or give the channel back; retune: the frequency above
+diff --git a/core/tetra/tetra_dl.c b/core/tetra/tetra_dl.c
+index f50954bf..c5f52385 100644
+--- a/core/tetra/tetra_dl.c
++++ b/core/tetra/tetra_dl.c
+@@ -151,10 +151,22 @@ static uint32_t party(const uint8_t *b, unsigned q, unsigned end)
+ 	return tetra_val(b, q + 3, 24);
+ }
+ 
++// The LLC's frame check sequence (annex C) over bits q to end: the first 32 complemented, then the remainder by G(x),
++// complemented, against the 32 bits at end
++static bool fcs_ok(const uint8_t *b, unsigned q, unsigned end)
++{
++	uint32_t r = 0;
++
++	for (unsigned i = q; i < end; i++)
++		r = (r << 1) ^ ((((r >> 31) ^ tetra_get(b, i) ^ (i - q < 32u)) & 1u) ? 0x04C11DB7u : 0u);
++	return ~r == tetra_val(b, end, 32);
++}
++
+ // A clear TM-SDU: LLC basic link (21.2) -> MLE (18.5) -> CMCE (14.7)
+ static void sdu(tetra_dl_t *m, tetra_res_t *r, const uint8_t *b, unsigned q, unsigned end)
+ {
+ 	unsigned llc, pd;
++	bool fcs = true;
+ 
+ 	if (q + 4 > end)
+ 		return;
+@@ -167,6 +179,7 @@ static void sdu(tetra_dl_t *m, tetra_res_t *r, const uint8_t *b, unsigned q, uns
+ 		if (end < q + 32)
+ 			return;
+ 		end -= 32;
++		fcs = fcs_ok(b, q, end);		// call signalling is taken as before; a text only when it is right
+ 	}
+ 	if (q + 6 > end)
+ 		return;
+@@ -197,21 +210,32 @@ static void sdu(tetra_dl_t *m, tetra_res_t *r, const uint8_t *b, unsigned q, uns
+ 			return;
+ 		q += q < end && tetra_get(b, q) ? 7 : 1;
+ 		r->party = party(b, q, end);
++	} else if (r->pdu == TETRA_D_STATUS || r->pdu == TETRA_D_SDS_DATA) {
++		// The calling party (tables 14.13, 14.14, 14.43): its SSI, with the extension for a TSI
++		unsigned cpti = q + 2 <= end ? tetra_val(b, q, 2) : 0;
++
++		if (cpti != 1 && cpti != 2)
++			return;
++		q += 2;
++		if (!fcs || q + (cpti == 2 ? 48 : 24) > end)
++			return;
++		r->party = tetra_val(b, q, 24);
++		q += cpti == 2 ? 48 : 24;
++		r->sds = b;
++		r->sds_at = (uint16_t)q;
++		r->sds_end = (uint16_t)end;
+ 	} else if (r->pdu == TETRA_D_CONNECT || r->pdu == TETRA_D_TX_CEASED || r->pdu == TETRA_D_RELEASE) {
+ 		if (q + 14 <= end)
+ 			r->call_id = (uint16_t)tetra_val(b, q, 14);
+ 	}
+ }
+ 
++// A TM-SDU longer than the buffer keeps its start: a long text is shown cut (Messages keeps 80 characters anyway). Its
++// frame check sequence, if it has one, is lost with the end, and then it is not shown
+ static void frag_add(tetra_dl_t *m, unsigned from, unsigned to)
+ {
+-	for (; from < to; from++) {
+-		if (m->frag_len >= sizeof m->frag * 8) {
+-			m->frag_on = false;
+-			return;
+-		}
++	for (; from < to && m->frag_len < sizeof m->frag * 8; from++)
+ 		tetra_put(m->frag, m->frag_len++, tetra_get(m->bits, from));
+-	}
+ }
+ 
+ static void tell(tetra_dl_t *m, const tetra_res_t *r)
+@@ -359,6 +383,8 @@ static void block(tetra_dl_t *m, uint32_t a, uint32_t b, unsigned n)
+ 		tetra_put(c, i, hist(m, i < 216 ? a + i : b + i - 216) ^ tetra_get(m->seq, i));
+ 	if (!tetra_decode(c, n, m->surv, m->bits)) {
+ 		m->crc_bad++;
++		if (m->frag_tn == m->pend_tn)
++			m->frag_on = false;		// a fragment of it may have been lost: the rest won't join the start
+ 		return;
+ 	}
+ 	m->crc_good++;
+@@ -509,6 +535,8 @@ static void rx_bit(tetra_dl_t *m, unsigned bit)
+ 	} else if (m->synced && m->since > BURST_BITS + N_END + 2) {
+ 		m->since -= BURST_BITS;		// not seen: the cadence holds for a few
+ 		next_slot(m);
++		if (!m->time_ok || m->tn == m->frag_tn)
++			m->frag_on = false;		// a fragment may have been in it
+ 		if (++m->missed > 2) {
+ 			m->synced = false;
+ 			m->time_ok = false;
+diff --git a/core/tetra/tetra_dl.h b/core/tetra/tetra_dl.h
+index 5f855085..3ff66fbe 100644
+--- a/core/tetra/tetra_dl.h
++++ b/core/tetra/tetra_dl.h
+@@ -1,7 +1,7 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ // TETRA trunked downlink (TMO, EN 300 392-2): bursts, the cell's identity and time, and the clear signalling that says
+ // which group talks on which timeslot. Receive only. Nothing is decrypted: an encrypted PDU gives only the address
+-// the standard leaves in clear. Message contents (SDS) are not read.
++// the standard leaves in clear. Short data (SDS) is handed on as bits: tetra_sds.h reads it.
+ //
+ // Ported from portapack-tetra (pyopower), checked there against tetra-kit; the (30,14) Reed-Muller decoder follows
+ // tetra-kit's (GPL-3.0).
+@@ -15,13 +15,15 @@
+ #define TETRA_HIST_BITS	1024u		// a power of two, more than a burst and the next one's training
+ 
+ // CMCE PDUs (14.7.1) a resource may carry
+-enum { TETRA_D_CONNECT = 2, TETRA_D_RELEASE = 6, TETRA_D_SETUP = 7, TETRA_D_TX_CEASED = 9, TETRA_D_TX_GRANTED = 11,
+-       TETRA_PDU_NONE = 0xFF };
++enum { TETRA_D_CONNECT = 2, TETRA_D_RELEASE = 6, TETRA_D_SETUP = 7, TETRA_D_STATUS = 8, TETRA_D_TX_CEASED = 9,
++       TETRA_D_TX_GRANTED = 11, TETRA_D_SDS_DATA = 15, TETRA_PDU_NONE = 0xFF };
+ 
+ // A MAC-RESOURCE (21.4.3.1) with what could be read of its call control PDU
+ typedef struct {
+ 	uint32_t ssi;			// the address: a group's for a group call; 0 with an event label alone
+-	uint32_t party;			// who talks (D-SETUP, D-TX-GRANTED), 0 not sent
++	uint32_t party;			// who talks (D-SETUP, D-TX-GRANTED) or sent it (D-STATUS, D-SDS-DATA), 0 not sent
++	const uint8_t *sds;		// D-STATUS, D-SDS-DATA: their bits after the sender (tetra_sds.h), valid in the
++	uint16_t sds_at, sds_end;	// callback only; NULL otherwise
+ 	uint16_t carrier;		// allocated carrier number, with alloc
+ 	uint16_t call_id;		// with pdu
+ 	uint8_t addr_type;		// 6: ssi comes with usage_marker
+diff --git a/core/tetra/tetra_follow.c b/core/tetra/tetra_follow.c
+index 598f5b5e..9f574d18 100644
+--- a/core/tetra/tetra_follow.c
++++ b/core/tetra/tetra_follow.c
+@@ -116,6 +116,11 @@ bool tetra_follow_wants(const tetra_follow_t *f, const tetra_call_t *c)
+ 	return wanted(f, c->ssi);
+ }
+ 
++bool tetra_follow_wants_sds(const tetra_follow_t *f, uint32_t ssi, uint32_t party)
++{
++	return wanted(f, ssi) || (f->private_calls && (member(f, ssi) || member(f, party)));
++}
++
+ bool tetra_follow_shows(const tetra_follow_t *f, const tetra_call_t *c)
+ {
+ 	return c->um && c->live && f->now - c->ms <= SHOWN_MS;
+@@ -163,16 +168,16 @@ void tetra_follow_res(void *follow, const tetra_res_t *r)
+ {
+ 	tetra_follow_t *f = follow;
+ 	tetra_call_t *c;
+-	uint32_t hz;
++	uint32_t hz, party = r->sds ? 0 : r->party;	// the sender of short data is not who talks
+ 	bool fresh;
+ 
+ 	if (f->state != TETRA_CAMPED && f->state != TETRA_FOLLOWING)
+ 		return;
+ 	if (r->addr_type != 6 || r->usage_marker < 4) {
+ 		// A later PDU of a call names the group without its marker: who talks now
+-		for (unsigned i = 0; i < TETRA_CALLS_MAX && r->party && r->ssi; i++)
++		for (unsigned i = 0; i < TETRA_CALLS_MAX && party && r->ssi; i++)
+ 			if (f->call[i].um && f->call[i].ssi == r->ssi && !f->call[i].individual) {
+-				f->call[i].party = r->party;
++				f->call[i].party = party;
+ 				tetra_follow_learn(f, &f->call[i]);
+ 			}
+ 		if (r->pdu == TETRA_D_SETUP && r->ssi) {
+@@ -210,8 +215,8 @@ void tetra_follow_res(void *follow, const tetra_res_t *r)
+ 			service(c, f->setup[i].service);	// what the announcement said of it
+ 			c->party = f->setup[i].party;
+ 		}
+-	if (r->party)
+-		c->party = r->party;
++	if (party)
++		c->party = party;
+ 	if (r->enc)
+ 		c->enc = true;
+ 	if (r->pdu == TETRA_D_SETUP) {
+diff --git a/core/tetra/tetra_follow.h b/core/tetra/tetra_follow.h
+index f03eaf48..943926f6 100644
+--- a/core/tetra/tetra_follow.h
++++ b/core/tetra/tetra_follow.h
+@@ -76,6 +76,9 @@ void tetra_follow_tick(tetra_follow_t *f, uint32_t now_ms, int16_t rssi_dbm);
+ void tetra_follow_stop(tetra_follow_t *f);
+ // Whether the groups and the private calls setting let a call through; and who talks in one, for the private calls
+ bool tetra_follow_shows(const tetra_follow_t *f, const tetra_call_t *c);	// its bursts are on this carrier now
++// Short data to ssi from party passes the filter: with groups, those to a marked group, and with private calls those to or
++// from their members. The address alone doesn't say whether it is a group's or a radio's: without groups, all pass
++bool tetra_follow_wants_sds(const tetra_follow_t *f, uint32_t ssi, uint32_t party);
+ bool tetra_follow_wants(const tetra_follow_t *f, const tetra_call_t *c);
+ void tetra_follow_learn(tetra_follow_t *f, const tetra_call_t *c);
+ // The call being heard, NULL none
+diff --git a/core/tetra/tetra_rx.c b/core/tetra/tetra_rx.c
+index e634972d..04bee80f 100644
+--- a/core/tetra/tetra_rx.c
++++ b/core/tetra/tetra_rx.c
+@@ -33,6 +33,14 @@ static void on_res(void *ctx, const tetra_res_t *r)
+ {
+ 	tetra_rx_t *m = ctx;
+ 
++	if (r->sds) {
++		tetra_sds_t sds;
++
++		// Only from the cell taken (or the carrier followed), and through the same filter as calls
++		if (m->on_sds && (m->follow.state == TETRA_CAMPED || m->follow.state == TETRA_FOLLOWING) &&
++		    tetra_follow_wants_sds(&m->follow, r->ssi, r->party) && tetra_sds_decode(r, &sds))
++			m->on_sds(m->sds_ctx, &sds);
++	}
+ 	tetra_follow_res(&m->follow, r);
+ 	for (unsigned i = 0; i < TETRA_CALLS_MAX; i++) {	// as the follower read it
+ 		const tetra_call_t *c = &m->follow.call[i];
+@@ -150,6 +158,12 @@ bool tetra_rx_open(tetra_rx_t *m, uint32_t rate_hz, uint16_t counts_per_khz, con
+ 	return true;
+ }
+ 
++void tetra_rx_sds(tetra_rx_t *m, tetra_sds_fn on_sds, void *ctx)
++{
++	m->on_sds = on_sds;
++	m->sds_ctx = ctx;
++}
++
+ static void start(tetra_rx_t *m, uint32_t now_ms)
+ {
+ 	m->now = m->win_ms = now_ms;
+diff --git a/core/tetra/tetra_rx.h b/core/tetra/tetra_rx.h
+index 2b0c72a1..9e68addc 100644
+--- a/core/tetra/tetra_rx.h
++++ b/core/tetra/tetra_rx.h
+@@ -8,6 +8,7 @@
+ #include "tetra_dl.h"
+ #include "tetra_dmo.h"
+ #include "tetra_follow.h"
++#include "tetra_sds.h"
+ #include "tetra_acelp.h"
+ 
+ #define TETRA_HEARD_MAX	32
+@@ -63,6 +64,8 @@ typedef struct {
+ 
+ // Speech of the call being heard: 240 samples at 8 kHz, two of these every 57 ms or so
+ typedef void (*tetra_pcm_fn)(void *ctx, const int16_t pcm[TETRA_PCM_SAMPLES]);
++// A status or text message heard on the network, in clear (tetra_sds.h)
++typedef void (*tetra_sds_fn)(void *ctx, const tetra_sds_t *sds);
+ 
+ typedef struct {
+ 	bool direct;
+@@ -98,6 +101,8 @@ typedef struct {
+ 	uint32_t voice_ms;
+ 	tetra_acelp_t acelp;
+ 	int16_t pcm[TETRA_PCM_SAMPLES];
++	tetra_sds_fn on_sds;
++	void *sds_ctx;
+ } tetra_rx_t;
+ 
+ // The tap (tetra_fm_open) and the board's tuning; then tetra_rx_start on a frequency
+@@ -106,6 +111,8 @@ bool tetra_rx_open(tetra_rx_t *m, uint32_t rate_hz, uint16_t counts_per_khz, con
+ // The voice, after tetra_rx_open: false without good codebooks, then calls are only shown. on_pcm is called from
+ // tetra_rx_samples
+ bool tetra_rx_voice(tetra_rx_t *m, const tetra_tables_t *t, tetra_pcm_fn on_pcm, void *ctx);
++// Short data, after tetra_rx_open: on_sds is called from tetra_rx_samples
++void tetra_rx_sds(tetra_rx_t *m, tetra_sds_fn on_sds, void *ctx);
+ void tetra_rx_start(tetra_rx_t *m, uint32_t hz, uint32_t now_ms);
+ // Direct mode on a channel: radios that talk to each other without a network. tetra_rx_start goes back to the network.
+ // The marks, the filter and private calls are the same in both. False: the tap's rate is too high (tetra_burst_open)
+diff --git a/core/tetra/tetra_sds.c b/core/tetra/tetra_sds.c
+new file mode 100644
+index 00000000..dec39622
+--- /dev/null
++++ b/core/tetra/tetra_sds.c
+@@ -0,0 +1,187 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright (c) 2026 EA1NK
++// TETRA short data (tetra_sds.h). Clauses and tables are EN 300 392-2 V3.8.1's
++#include <string.h>
++#include "tetra_sds.h"
++#include "tetra_code.h"
++
++#define PID_SIMPLE_TEXT		2u	// table 29.21
++#define PID_SIMPLE_NOW		9u	// ... simple immediate text
++#define PID_TEXT		130u	// ... text over SDS-TL
++#define PID_TEXT_NOW		137u	// ... immediate text over SDS-TL
++#define STATUS_TL_FIRST		31744u	// pre-coded status values that are SDS-TL short reports (table 14.72)
++#define STATUS_TL_LAST		32767u
++#define TCS_GSM7		0u	// text coding scheme (table 29.29)
++#define TCS_LATIN1		1u
++#define TCS_UCS2		26u
++#define TCS_LAST_8BIT		27u
++
++// The 7-bit alphabet (table 29.39) as Latin-1; '?' for the Greek capitals and the escape, which have none
++static const uint8_t gsm7[128] = {
++	'@', 0xA3, '$', 0xA5, 0xE8, 0xE9, 0xF9, 0xEC, 0xF2, 0xC7, '\n', 0xD8, 0xF8, '\r', 0xC5, 0xE5,
++	'?', '_', '?', '?', '?', '?', '?', '?', '?', '?', '?', '?', 0xC6, 0xE6, 0xDF, 0xC9,
++	' ', '!', '"', '#', 0xA4, '%', '&', '\'', '(', ')', '*', '+', ',', '-', '.', '/',
++	'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', ':', ';', '<', '=', '>', '?',
++	0xA1, 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O',
++	'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', 0xC4, 0xD6, 0xD1, 0xDC, 0xA7,
++	0xBF, 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o',
++	'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', 0xE4, 0xF6, 0xF1, 0xFC, 0xE0,
++};
++
++typedef struct {
++	tetra_sds_t *o;
++	unsigned n;
++} text_t;
++
++// Octet k of the 7-bit text's n bits from q. The length counts bits, so the last octet may come short (29.3.2.10: 70 bits
++// are 10 characters): its padding is the octet's top (table 29.34), and what came are its low bits
++static unsigned octet7(const uint8_t *b, unsigned q, unsigned n, unsigned k)
++{
++	return k * 8u + 8u <= n ? tetra_val(b, q + k * 8u, 8) : tetra_val(b, q + k * 8u, n - k * 8u);
++}
++
++// One character as Latin-1: a line break is a space; a control character, and the range the font keeps for its own
++// glyphs, show as '?'
++static void put(text_t *t, unsigned c)
++{
++	if (c == '\r' || c == '\n')
++		c = ' ';
++	else if (c < 0x20u || (c >= 0x7Fu && c < 0xA0u) || c > 0xFFu)
++		c = '?';
++	if (t->n < TETRA_SDS_TEXT)
++		t->o->text[t->n++] = (char)c;
++}
++
++// The text from bit q to end in the coding given (29.5.4); false for a coding we can't show
++static bool text(tetra_sds_t *o, unsigned tcs, const uint8_t *b, unsigned q, unsigned end)
++{
++	unsigned octets = (end - q) / 8u, i;
++	text_t t = { o, 0 };
++
++	if (tcs == TCS_GSM7) {
++		// Packed as in GSM, the first character in the low bits of the first octet (29.5.4.2)
++		unsigned n = end - q, chars = n / 7u;
++		bool esc = false;
++
++		for (i = 0; i < chars; i++) {
++			unsigned bit = i * 7u, k = bit / 8u, s = bit % 8u, c = octet7(b, q, n, k) >> s;
++
++			if (s > 1u)
++				c |= octet7(b, q, n, k + 1u) << (8u - s);
++			c &= 0x7Fu;
++			if (i + 1u == chars && c == 0 && n % 8u == 0 && octets % 7u == 0)
++				break;			// seven padding zeros, not an '@'
++			if (esc) {
++				static const char ext[] = "\x14^\x28{\x29}\x2F\\\x3C[\x3D~\x3E]\x40|";
++
++				unsigned x = c == 0x65u ? 0xA4u : '?';	// the euro sign has no Latin-1 one: the currency sign
++
++				esc = false;
++				for (unsigned e = 0; ext[e]; e += 2)
++					if ((unsigned char)ext[e] == c)
++						x = (unsigned char)ext[e + 1];
++				put(&t, x);
++				continue;
++			}
++			if (c == 0x1Bu) {
++				esc = true;
++				continue;
++			}
++			put(&t, gsm7[c]);
++		}
++	} else if (tcs == TCS_UCS2) {
++		for (i = 0; i + 1u < octets; i += 2) {
++			unsigned c = tetra_val(b, q + i * 8u, 16);
++
++			if (c >= 0xDC00u && c <= 0xDFFFu)
++				continue;		// the second half of a pair: the first was shown as '?'
++			put(&t, c);
++		}
++	} else if (tcs <= TCS_LAST_8BIT) {
++		// Latin-1 as it is; of the other 8-bit alphabets, the ASCII they share
++		for (i = 0; i < octets; i++) {
++			unsigned c = tetra_val(b, q + i * 8u, 8);
++
++			put(&t, tcs == TCS_LATIN1 || c < 0x80u ? c : '?');
++		}
++	} else {
++		return false;
++	}
++	while (t.n && o->text[t.n - 1u] == ' ')
++		t.n--;
++	o->text[t.n] = 0;
++	return t.n != 0;
++}
++
++bool tetra_sds_decode(const tetra_res_t *r, tetra_sds_t *o)
++{
++	const uint8_t *b = r->sds;
++	unsigned q = r->sds_at, end = r->sds_end, pid, li;
++
++	memset(o, 0, sizeof *o);
++	o->from = r->party;
++	o->to = r->ssi;
++	if (!b)
++		return false;
++	if (r->pdu == TETRA_D_STATUS) {
++		if (q + 16u > end)
++			return false;
++		o->status = (uint16_t)tetra_val(b, q, 16);
++		o->kind = TETRA_SDS_STATUS;
++		return o->status < STATUS_TL_FIRST || o->status > STATUS_TL_LAST;
++	}
++	// D-SDS-DATA with user defined data 4: length indicator, protocol identifier (table 14.13, 14.8.52)
++	if (r->pdu != TETRA_D_SDS_DATA || q + 13u > end || tetra_val(b, q, 2) != 3u)
++		return false;
++	li = tetra_val(b, q + 2, 11);
++	q += 13;
++	if (q + li < end)
++		end = q + li;
++	if (q + 8u > end)
++		return false;
++	pid = tetra_val(b, q, 8);
++	q += 8;
++	if (pid == PID_TEXT || pid == PID_TEXT_NOW) {
++		// SDS-TRANSFER (table 29.14); a report or an acknowledgement has no text
++		if (q + 16u > end || tetra_val(b, q, 4) != 0)
++			return false;
++		bool stored = tetra_get(b, q + 7);
++
++		q += 16;				// type, report request, service, storage, message reference
++		if (stored) {				// validity period, then the forward address (29.4.3.5)
++			if (q + 8u > end)
++				return false;
++			unsigned type = tetra_val(b, q + 5, 3);
++
++			q += 8;
++			if (type == 0)
++				q += 8;
++			else if (type == 1)
++				q += 24;
++			else if (type == 2)
++				q += 48;
++			else if (type == 3) {
++				if (q + 8u > end)
++					return false;
++				unsigned digits = tetra_val(b, q, 8);
++
++				q += 8u + 4u * (digits + (digits & 1u));
++			} else if (type != 7)
++				return false;
++		}
++		// Text message transfer SDU (table 29.28): time stamp used, text coding scheme, the time stamp
++		if (q + 8u > end)
++			return false;
++		bool stamp = tetra_get(b, q);
++		unsigned tcs = tetra_val(b, q + 1, 7);
++
++		q += stamp ? 32u : 8u;
++		o->kind = TETRA_SDS_MESSAGE;
++		return q <= end && text(o, tcs, b, q, end);
++	}
++	if ((pid != PID_SIMPLE_TEXT && pid != PID_SIMPLE_NOW) || q + 8u > end)
++		return false;
++	// Simple text messaging (table 29.27): a reserved bit, the text coding scheme
++	o->kind = TETRA_SDS_MESSAGE;
++	return text(o, tetra_val(b, q + 1, 7), b, q + 8, end);
++}
+diff --git a/core/tetra/tetra_sds.h b/core/tetra/tetra_sds.h
+new file mode 100644
+index 00000000..9855b56d
+--- /dev/null
++++ b/core/tetra/tetra_sds.h
+@@ -0,0 +1,28 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright (c) 2026 EA1NK
++// TETRA short data heard on a network (EN 300 392-2): a pre-coded status (14.7.1.11) and a text message
++// (14.7.1.10 type 4 with simple text, 29.5.2, or text over SDS-TL, 29.5.3), as words to show. Receive only: nothing is
++// acknowledged, and an encrypted message never gets here
++#ifndef TETRA_SDS_H
++#define TETRA_SDS_H
++
++#include <stdbool.h>
++#include <stdint.h>
++#include "tetra_dl.h"
++
++#define TETRA_SDS_TEXT	80		// characters kept; the Messages list holds 81
++
++enum { TETRA_SDS_STATUS = 1, TETRA_SDS_MESSAGE };
++
++typedef struct {
++	uint32_t from, to;		// the sender's SSI (0 not sent) and the address it went to
++	uint16_t status;		// with TETRA_SDS_STATUS: 0 is an emergency
++	uint8_t kind;
++	char text[TETRA_SDS_TEXT + 1];	// with TETRA_SDS_MESSAGE: Latin-1, a line break as a space
++} tetra_sds_t;
++
++// A resource with a D-STATUS or D-SDS-DATA (r->pdu) read as one of the two kinds; false for anything else (data
++// for an application, a delivery report, a coding we can't show)
++bool tetra_sds_decode(const tetra_res_t *r, tetra_sds_t *out);
++
++#endif
+diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
+index 127b5b0b..af0638e2 100644
+--- a/core/ui/ui_app.c
++++ b/core/ui/ui_app.c
+@@ -204,6 +204,7 @@ void ui_push(uint8_t scr, uint16_t arg)
+ 	stack[sp].arg = arg;
+ 	stack[sp].focus = 0;
+ 	stack[sp].top = 0;
++	stack[sp].key = 0;
+ 	ui_st.toast = NULL;
+ 	if (ui_scr[scr]->flags & SF_FILTER) {
+ 		ui_filter_reset();
+@@ -1165,16 +1166,28 @@ static void handle_event(const ui_event_t *ev)
+ 	dirty = true;
+ }
+ 
+-// A message from a Yaesu radio has come in: said as a DMR message is
++// A message from a Yaesu radio, or a text or an emergency heard on a TETRA network, has come in: said as a DMR message is.
++// Other TETRA statuses are only listed: a network may send them often
++static uint32_t told_ms;	// when the message announced last came: its banner opens that one, wherever it is by then
++
+ static __attribute__((noinline)) void ysf_message_banner(void)
+ {
+-	static uint32_t told_ms;
+ 	aprs_msg_t m;
+ 	char title[UI_BANNER_TEXT];
+ 	sbuf_t b;
++	bool tetra;
+ 
+-	if (!ui_svc_aprs_msg(0, &m, false) || !m.ysf || m.read || m.ms == told_ms)
+-		return;
++	// The newest unread text from a Yaesu radio or a TETRA network that came after the one announced (a status may be
++	// on top of it; a delete may bring an older one to the top)
++	for (uint8_t i = 0;; i++) {
++		if (!ui_svc_aprs_msg(i, &m, false) || (told_ms && (int32_t)(m.ms - told_ms) <= 0))
++			return;
++		tetra = CONFIG_TETRA && (m.tetra == 1 || (m.tetra == 2 && strcmp(m.text, "0") == 0));	// a text, an emergency
++		if (!m.read && (m.ysf || tetra))
++			break;
++	}
++	if (tetra && m.tetra == 2)
++		str_copy(m.text, sizeof m.text, TR(TITLE_EMERGENCY, "Emergency"));
+ 	told_ms = m.ms;
+ 	sb_init(&b, title, sizeof title);
+ 	sb_str(&b, TR(MSG_BANNER_FROM, "Message from "));
+@@ -1218,6 +1231,14 @@ static void banner_open(void)
+ 	uint8_t kind = b->kind;
+ 	uint16_t msg = b->msg;
+ 	b->kind = UI_BANNER_NONE;
++	if (kind == UI_BANNER_MESSAGE && (msg & UI_MSG_APRS_ARG)) {
++		// Messages that came after it (TETRA statuses, with no banner of their own) moved it down the list
++		aprs_msg_t m;
++		uint8_t i = 0;
++		while (ui_svc_aprs_msg(i, &m, false) && m.ms != told_ms)
++			i++;
++		msg = (uint16_t)(UI_MSG_APRS_ARG | i);	// past the end when it has gone: the screen says so
++	}
+ 	if (kind == UI_BANNER_MESSAGE)
+ 		ui_push(SCR_MESSAGE, msg);
+ #if CONFIG_ZONE_SHARE
+@@ -4277,9 +4298,12 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
+ 	uint16_t unread = ui_svc_msg_unread();
+ 	aprs_view_t aprs_view;
+ 	if (ui_svc_aprs_view(&aprs_view)) {
++		// Also when the count stays: a full inbox takes a new message in place of an unread one
++		static uint32_t aprs_serial;
+ 		unread += aprs_view.unread;
+-		if (unread > ui_st.unread)
++		if (unread > ui_st.unread || aprs_view.serial != aprs_serial)
+ 			ysf_message_banner();
++		aprs_serial = aprs_view.serial;
+ 	}
+ #if CONFIG_YSF
+ 	ysf_text_told(v->ysf.text_state, v->ysf.src);
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index e890ffec..bd95a9c9 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -559,6 +559,20 @@ static void ysf_compose(const char *call)
+ // NXDN: to a unit (its number where a call sign goes), on an NXDN channel that transmits; the unit Modes > NXDN checks
+ // to start with
+ #define MSG_NXDN(m)	(RADIO_NXDN_TEXT && (m).nxdn)	// a message heard over NXDN (never in a build without)
++#define MSG_TETRA(m)	(CONFIG_TETRA && (m).tetra)	// ... on a TETRA network: receive only
++
++// A message's text; a TETRA status as words: its number, or the emergency (status 0, EN 300 392-2 table 14.72)
++static void msg_text(sbuf_t *b, const aprs_msg_t *m)
++{
++	if (MSG_TETRA(*m) && m->tetra == 2) {
++		if (strcmp(m->text, "0") == 0) {
++			sb_str(b, TR(TITLE_EMERGENCY, "Emergency"));
++			return;
++		}
++		sb_str(b, TR(NXDN_EV_STATUS, "Status "));
++	}
++	sb_str(b, m->text);
++}
+ #if RADIO_NXDN_TEXT
+ static bool nxdn_new_available(void)
+ {
+@@ -1231,7 +1245,7 @@ static void msgs_item(uint16_t i, ui_item_t *it)
+ 		sb_init(&b, it->label, sizeof it->label);
+ 		sb_str(&b, m.from);
+ 		sb_str(&b, ": ");
+-		sb_str(&b, m.text);
++		msg_text(&b, &m);
+ 		ui_sb_age(it->value, sizeof it->value, ui_st.now_ms - m.ms);
+ 		it->flags |= UI_ITEM_PREVIEW;
+ 		if (!m.read)
+@@ -1304,7 +1318,7 @@ static void msgs_context(uint16_t i)
+ 		return;
+ 	if (aprs) {
+ 		aprs_msg_t m;
+-		if (ui_svc_aprs_msg((uint8_t)index, &m, false))
++		if (ui_svc_aprs_msg((uint8_t)index, &m, false) && !MSG_TETRA(m))
+ 			MSG_NXDN(m) ? nxdn_compose(m.msgno) : (m.ysf ? ysf_compose : ui_aprs_compose)(m.from);
+ 		return;
+ 	}
+@@ -1327,7 +1341,17 @@ enum { MV_READ, MV_REPLY_OK, MV_REPLY_WAY, MV_CALL, MV_DELETE, MV_COUNT };
+ 
+ static bool message_aprs(void) { return (ui_frame()->arg & MSG_APRS_ARG) != 0; }
+ static uint16_t message_index(void) { return MSG_INDEX(ui_frame()->arg); }
+-static uint8_t message_aprs_index(void) { return (uint8_t)message_index(); }
++// This screen's message from the inbox: messages coming in (a TETRA network sends them often) move it down the list, so
++// it is found by when it came, as msg_enter saw it (the frame's key). 0xFF: it has gone
++static __attribute__((noinline)) uint8_t message_aprs_index(void)
++{
++	aprs_msg_t m;
++	uint32_t key = ui_frame()->key;
++	for (uint8_t i = 0; key && ui_svc_aprs_msg(i, &m, false); i++)
++		if (m.ms == key)
++			return i;
++	return 0xFF;
++}
+ 
+ static const char *msg_title(void);
+ static const char *msg_body(void);
+@@ -1343,7 +1367,8 @@ static void msg_enter(void)
+ {
+ 	if (message_aprs()) {
+ 		aprs_msg_t m;
+-		(void)ui_svc_aprs_msg(message_aprs_index(), &m, true);
++		if (ui_svc_aprs_msg((uint8_t)message_index(), &m, true))
++			ui_frame()->key = m.ms;		// else 0: gone already, the screen says so
+ 	} else {
+ 		ui_svc_msg_read(message_index());
+ 	}
+@@ -1377,7 +1402,9 @@ static void msg_select(uint16_t i, bool hold)
+ 	(void)hold;
+ 	uint8_t a = msg_action(i);
+ 	if (a == MV_READ) {
++		uint32_t key = ui_frame()->key;
+ 		ui_push(SCR_MESSAGE_READ, ui_frame()->arg);
++		ui_frame()->key = key;
+ 		return;
+ 	}
+ 	i = a;
+@@ -1389,6 +1416,10 @@ static void msg_select(uint16_t i, bool hold)
+ 		if (message_aprs()) {
+ 			aprs_msg_t m;
+ 			if (ui_svc_aprs_msg(message_aprs_index(), &m, false)) {
++				if (MSG_TETRA(m)) {
++					ui_toast(TR(WORD_RX_ONLY, "RX only"));
++					break;
++				}
+ 				if (m.ysf && ui_view()->ch.mode != RADIO_MODE_YSF) {
+ 					ui_toast(TR(MSG_TOAST_YSF_ONLY, "Go to a YSF channel"));
+ 					break;
+@@ -1438,7 +1469,7 @@ static void msg_context(uint16_t i)
+ 	(void)i;
+ 	if (message_aprs()) {
+ 		aprs_msg_t m;
+-		if (ui_svc_aprs_msg(message_aprs_index(), &m, false))
++		if (ui_svc_aprs_msg(message_aprs_index(), &m, false) && !MSG_TETRA(m))
+ 			MSG_NXDN(m) ? nxdn_compose(m.msgno) : (m.ysf ? ysf_compose : ui_aprs_compose)(m.from);
+ 	} else {
+ 		ui_target_t t;
+@@ -1454,8 +1485,9 @@ static const char *msg_title(void)
+ 	sb_init(&b, t, sizeof t);
+ 	uint16_t row = 0, index;
+ 	bool aprs;
++	uint16_t open = message_aprs() ? message_aprs_index() : message_index();
+ 	while (msg_row(row, &aprs, &index) &&
+-	       (aprs != message_aprs() || index != message_index()))
++	       (aprs != message_aprs() || index != open))
+ 		row++;
+ 	sb_u32(&b, row + 1u, 1);
+ 	sb_str(&b, TR(PART_OF, " of "));
+@@ -1473,17 +1505,17 @@ static const char *msg_body(void)
+ 		sb_init(&b, message_buffer, sizeof message_buffer);
+ 		sb_str(&b, TR(MSG_BODY_FROM, "From "));
+ 		sb_str(&b, m.from);
+-		if (m.ysf || MSG_NXDN(m)) {
++		if (m.ysf || MSG_NXDN(m) || MSG_TETRA(m)) {
+ 			if (m.to[0]) {
+ 				sb_str(&b, " " GLYPH_ARROW " ");
+ 				sb_str(&b, m.to);
+ 			}
+-			sb_str(&b, MSG_NXDN(m) ? " (NXDN)" : " (YSF)");
++			sb_str(&b, MSG_TETRA(m) ? " (TETRA)" : MSG_NXDN(m) ? " (NXDN)" : " (YSF)");
+ 		}
+ 		sb_str(&b, ", ");
+ 		sb_age_long(&b, ui_st.now_ms - m.ms);
+ 		sb_chr(&b, '\n');
+-		sb_str(&b, m.text);
++		msg_text(&b, &m);
+ 		return message_buffer;
+ 	}
+ 	ui_msg_t m;
+diff --git a/core/ui/ui_nav.h b/core/ui/ui_nav.h
+index fdf018bc..796d42f5 100644
+--- a/core/ui/ui_nav.h
++++ b/core/ui/ui_nav.h
+@@ -117,6 +117,7 @@ typedef struct {
+ 	uint8_t scr;
+ 	uint16_t focus, top;
+ 	uint16_t arg;		// zone index, settings group, message index, info page
++	uint32_t key;		// an inbox message's arrival time: messages coming in move it, so its screens find it by this
+ } ui_frame_t;
+ 
+ // A station or talkgroup that actions apply to
+diff --git a/tests/host/Makefile b/tests/host/Makefile
+index 4f4c69d9..c9c6c59e 100644
+--- a/tests/host/Makefile
++++ b/tests/host/Makefile
+@@ -2270,11 +2270,11 @@ run-hrc-fm-rx: hrc7000FmRxTest
+ 	./hrc7000FmRxTest
+ .PHONY: run-hrc-fm-rx
+ 
+-TETRA_RX = $(CORE)/tetra/tetra_rx.c $(CORE)/tetra/tetra_scan.c $(CORE)/tetra/tetra_mem.c $(CORE)/tetra/tetra_speech.c $(CORE)/tetra/tetra_acelp.c $(CORE)/tetra/tetra_tables.c
++TETRA_RX = $(CORE)/tetra/tetra_rx.c $(CORE)/tetra/tetra_scan.c $(CORE)/tetra/tetra_mem.c $(CORE)/tetra/tetra_speech.c $(CORE)/tetra/tetra_acelp.c $(CORE)/tetra/tetra_tables.c $(CORE)/tetra/tetra_sds.c
+ TETRA = $(CORE)/tetra/tetra_fm.c $(CORE)/tetra/tetra_code.c $(CORE)/tetra/tetra_dl.c \
+ 	$(CORE)/tetra/tetra_burst.c $(CORE)/tetra/tetra_dmo.c
+-tetraTest: tetraTest.c tetraSignal.h $(TETRA) $(CORE)/tetra/tetra_fm.h $(CORE)/tetra/tetra_dl.h
+-	$(CC) $(CFLAGS) -Wshadow -o $@ tetraTest.c $(TETRA) -lm
++tetraTest: tetraTest.c tetraSignal.h $(TETRA) $(CORE)/tetra/tetra_sds.c $(CORE)/tetra/tetra_fm.h $(CORE)/tetra/tetra_dl.h $(CORE)/tetra/tetra_sds.h
++	$(CC) $(CFLAGS) -Wshadow -o $@ tetraTest.c $(TETRA) $(CORE)/tetra/tetra_sds.c -lm
+ 
+ tetraVoiceTest: tetraVoiceTest.c $(TETRA) $(CORE)/tetra/tetra_follow.c $(TETRA_RX) $(wildcard $(CORE)/tetra/*.h)
+ 	$(CC) $(CFLAGS) -Wshadow -o $@ tetraVoiceTest.c $(TETRA) $(CORE)/tetra/tetra_follow.c $(TETRA_RX) -lm
+@@ -2288,11 +2288,14 @@ tetraScanTest: tetraScanTest.c $(TETRA) $(CORE)/tetra/tetra_follow.c $(TETRA_RX)
+ tetraDmoTest: tetraDmoTest.c tetraSignal.h $(TETRA) $(CORE)/tetra/tetra_follow.c $(TETRA_RX) $(wildcard $(CORE)/tetra/*.h)
+ 	$(CC) $(CFLAGS) -Wshadow -o $@ tetraDmoTest.c $(TETRA) $(CORE)/tetra/tetra_follow.c $(TETRA_RX) -lm
+ 
++tetraSdsTest: tetraSdsTest.c $(CORE)/tetra/tetra_sds.c $(CORE)/tetra/tetra_code.c $(wildcard $(CORE)/tetra/*.h)
++	$(CC) $(CFLAGS) -Wshadow -Werror -o $@ tetraSdsTest.c $(CORE)/tetra/tetra_sds.c $(CORE)/tetra/tetra_code.c
++
+ tetraFollowTest: tetraFollowTest.c $(TETRA) $(CORE)/tetra/tetra_follow.c $(wildcard $(CORE)/tetra/*.h)
+ 	$(CC) $(CFLAGS) -Wshadow -o $@ tetraFollowTest.c $(TETRA) $(CORE)/tetra/tetra_follow.c -lm
+ 
+ .PHONY: run-tetra
+-run-tetra: radioCoreTestTetra tetraScanTest tetraTest tetraFollowTest tetraRxTest tetraVoiceTest tetraDmoTest hrc7000AirTest
++run-tetra: radioCoreTestTetra tetraScanTest tetraTest tetraSdsTest tetraFollowTest tetraRxTest tetraVoiceTest tetraDmoTest hrc7000AirTest
+ 	@set -e; for t in $^; do ./$$t; done
+ 	python3 $(ROOT)/tools/tetra_tables.py --self-test
+ 
+@@ -2305,6 +2308,11 @@ tetraSim: uiSim.c $(UIDEPS) $(TETRA_UI) $(wildcard $(CORE)/tetra/*.h) $(CORE)/ui
+ .PHONY: check-tetra-ui
+ check-tetra-ui: tetraSim
+ 	@./tetraSim --geom 240x320i10x5 --script 'vfokey dlmode:ysf quick 4 expect:mode=tmo 4 expect:mode=dmo back expect:screen=home' --out /dev/null
++	@./tetraSim --geom 240x320i10x5 --script 'tetramsg:Hola_EA1NK expect:shows=Message_from_2141144 wait:20000 ok 2 ok expect:screen=message expect:shows=TETRA expect:shows=9001 expect:shows=Hola_EA1NK ok expect:toast=RX_only' --out /dev/null
++	@./tetraSim --geom 240x320i10x5 --script 'tetramsg:Uno wait:20000 tetramsg:Dos expect:shows=Message_from_2141144 expect:shows=Dos' --out /dev/null
++	@./tetraSim --geom 240x320i10x5 --script 'tetrastatus:0 expect:shows=Message_from_2141144 expect:shows=Emergency' --out /dev/null
++	@./tetraSim --geom 240x320i10x5 --script 'tetrastatus:32770 expect:hides=Message_from_2141144' --out /dev/null
++	@./tetraSim --geom 240x320i10x5 --script 'tetrastatus:0 wait:20000 ok 2 ok expect:screen=message expect:shows=Emergency back back back tetrastatus:32770 wait:20000 ok 2 ok expect:shows=Status_32770' --out /dev/null
+ 	@set -e; d=$$(mktemp -d); trap 'rm -rf "$$d"' EXIT; \
+ 	for theme in 0 1 9 12; do \
+ 		for state in call directcall search enc; do \
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index 4beffe14..556b541e 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -10330,6 +10330,71 @@ static void test_nxdn_text(void)
+ 	CHECK(st.text_rx == 1 && v->ev_kind == RADIO_NXDN_EV_TEXT && v->ev_unit == 2001);
+ 	CHECK(aprs_msg_count() == before + 1 && aprs_msg(0, &m) && m.nxdn && !m.ysf);
+ 	CHECK(strcmp(m.from, "NX2001") == 0 && strcmp(m.msgno, "2001") == 0 && strcmp(m.text, hello) == 0);
++	// Heard again within a minute: an NXDN message right after itself is kept once, as it was (not after another one); a
++	// TETRA one also after others, when it went to the same address
++	uint8_t inbox = aprs_msg_count();
++	aprs_msg_add_nxdn("NX9", "9", "", "ONE", hal_millis());
++	aprs_msg_add_nxdn("NX9", "9", "", "ONE", hal_millis());
++	CHECK(aprs_msg_count() == inbox + 1);
++	while (aprs_msg_count() > 0)
++		(void)aprs_msg_delete(0);
++	aprs_msg_add_tetra("2141144", "9001", "ONE", false, hal_millis());
++	aprs_msg_add_tetra("2141144", "9001", "TWO", false, hal_millis());
++	aprs_msg_add_tetra("2141144", "9001", "ONE", false, hal_millis());
++	CHECK(aprs_msg_count() == 2 && aprs_msg_peek(0, &m) && strcmp(m.text, "TWO") == 0);
++	aprs_msg_add_tetra("2141144", "9002", "ONE", false, hal_millis());
++	CHECK(aprs_msg_count() == 3 && aprs_msg_peek(0, &m) && strcmp(m.to, "9002") == 0);
++	while (aprs_msg_count() > 0)
++		(void)aprs_msg_delete(0);
++	aprs_msg_add_tetra("2141144", "9001", "5", true, hal_millis());	// a status and a text that read the same
++	aprs_msg_add_tetra("2141144", "9001", "5", false, hal_millis());
++	aprs_msg_add_tetra("2141144", "9001", "5", true, hal_millis());	// ... and the status again, a millisecond "early"
++	CHECK(aprs_msg_count() == 2 && aprs_msg_peek(0, &m) && m.tetra == 1 && aprs_msg_peek(1, &m) && m.tetra == 2);
++	while (aprs_msg_count() > 0)
++		(void)aprs_msg_delete(0);
++	// A full inbox: a TETRA network's message never pushes out one of these still unread; it takes an older TETRA
++	// one's place, else one already read
++	static const char *const own[] = { "N1", "N2", "N3", "N4" };
++	for (unsigned i = 0; i < 4; i++)
++		aprs_msg_add_nxdn("NX8", "8", "", own[i], hal_millis());
++	CHECK(aprs_msg_count() == 4);
++	aprs_msg_add_tetra("2141144", "9001", "T1", false, hal_millis());
++	CHECK(aprs_msg_count() == 4 && aprs_msg_peek(0, &m) && strcmp(m.text, "N4") == 0);	// all unread: dropped
++	CHECK(aprs_msg(3, &m) && strcmp(m.text, "N1") == 0);
++	aprs_msg_add_tetra("2141144", "9001", "T1", false, hal_millis());
++	CHECK(aprs_msg_peek(0, &m) && strcmp(m.text, "T1") == 0 && m.tetra == 1 && !m.nxdn && strcmp(m.to, "9001") == 0);
++	CHECK(aprs_msg_peek(3, &m) && strcmp(m.text, "N2") == 0);
++	aprs_msg_add_tetra("2141144", "9001", "32770", true, hal_millis());
++	CHECK(aprs_msg_peek(0, &m) && strcmp(m.text, "T1") == 0);	// a status never pushes out an unread text
++	aprs_msg_add_tetra("2141144", "9001", "T2", false, hal_millis());
++	CHECK(aprs_msg_count() == 4 && aprs_msg_peek(0, &m) && strcmp(m.text, "T2") == 0 && aprs_msg_peek(1, &m) &&
++	      strcmp(m.text, "N4") == 0 && aprs_msg_peek(3, &m) && strcmp(m.text, "N2") == 0);	// in the older text's place
++	CHECK(aprs_msg(0, &m));
++	aprs_msg_add_tetra("2141144", "9001", "32770", true, hal_millis());
++	CHECK(aprs_msg_peek(0, &m) && m.tetra == 2 && aprs_msg_peek(1, &m) && strcmp(m.text, "N4") == 0);	// read: it goes
++	aprs_msg_add_tetra("2141144", "9001", "32771", true, hal_millis());
++	CHECK(aprs_msg_peek(0, &m) && strcmp(m.text, "32771") == 0 && aprs_msg_peek(1, &m) && strcmp(m.text, "N4") == 0);
++	aprs_msg_add_nxdn("NX8", "8", "", "N5", hal_millis());		// one of the user's: the status goes first
++	CHECK(aprs_msg_peek(0, &m) && strcmp(m.text, "N5") == 0 && aprs_msg_peek(3, &m) && strcmp(m.text, "N2") == 0);
++	while (aprs_msg_count() > 0)
++		(void)aprs_msg_delete(0);
++	// An unread emergency stays while statuses come; a text and a status in one millisecond keep their own times
++	aprs_msg_add_tetra("2141144", "9001", "0", true, hal_millis());
++	static const char *const sts[] = { "1", "2", "3", "4", "5" };
++	for (unsigned i = 0; i < 5; i++)
++		aprs_msg_add_tetra("2141145", "9001", sts[i], true, hal_millis());
++	CHECK(aprs_msg_count() == 4 && aprs_msg_peek(3, &m) && strcmp(m.text, "0") == 0 && aprs_msg_peek(0, &m) &&
++	      strcmp(m.text, "5") == 0);
++	aprs_msg_t m2;
++	uint32_t now = hal_millis();
++	aprs_msg_add_tetra("2141146", "9001", "Hola", false, now);
++	aprs_msg_add_tetra("2141146", "9001", "7", true, now);
++	CHECK(aprs_msg_peek(0, &m) && aprs_msg_peek(1, &m2) && strcmp(m.text, "7") == 0 && strcmp(m2.text, "Hola") == 0 &&
++	      m.ms != m2.ms && aprs_msg_peek(3, &m) && strcmp(m.text, "0") == 0);
++	while (aprs_msg_count() > 0)
++		(void)aprs_msg_delete(0);
++	for (unsigned i = 0; i < inbox; i++)		// as many as before, for what follows
++		aprs_msg_add_nxdn("NX7", "7", "", sts[i], hal_millis());
+ 	// To unit 5: not ours
+ 	CHECK(nxdn_engine_tx_text(&nfar, 5, false, (const uint8_t *)"NOT YOURS", 9) && nxdn_engine_tx_go(&nfar));
+ 	nfar_tx = true;
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index b12d2277..d42449f6 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -527,6 +527,7 @@ static struct {
+ 	bool no_call;		// "aprs:nocall": no callsign anywhere
+ 	bool message;		// "aprs:message": an unread APRS message
+ 	char ysf[81];		// "ysfmsg:<text with _>": ... it came from a Yaesu instead
++	uint8_t tetra;		// "tetramsg:<text with _>" (1), "tetrastatus:<number>" (2): ... heard on a TETRA network
+ 	bool message_read;
+ 	uint32_t message_ms;
+ 	bool evicted;
+@@ -569,6 +570,7 @@ bool ui_svc_aprs_view(aprs_view_t *v)
+ 	v->stations = 2;
+ 	v->messages = aprs_sim.message ? 1 : 0;
+ 	v->unread = aprs_sim.message && !aprs_sim.message_read ? 1 : 0;
++	v->serial = aprs_sim.message_ms;	// a new message, also in place of an unread one
+ 	return true;
+ }
+ void ui_svc_aprs_cfg(aprs_cfg_t *c) { *c = aprs_sim.cfg; }
+@@ -641,6 +643,13 @@ bool ui_svc_aprs_msg(uint8_t i, aprs_msg_t *out, bool read)
+ 		strcpy(out->text, aprs_sim.ysf);
+ 		strcpy(out->msgno, "E0pxR");
+ 		out->ysf = true;
++		if (aprs_sim.tetra) {
++			strcpy(out->from, "2141144");
++			strcpy(out->to, "9001");
++			strcpy(out->msgno, "");
++			out->ysf = false;
++			out->tetra = aprs_sim.tetra;
++		}
+ 	}
+ 	out->ms = aprs_sim.message_ms;
+ 	out->read = aprs_sim.message_read;
+@@ -4557,7 +4566,8 @@ static bool run_token(char *t, char *err, size_t len)
+ 		return true;
+ 	}
+ #endif
+-	if (strcmp(t, "ysfmsg") == 0 && arg != NULL) {
++	if ((strcmp(t, "ysfmsg") == 0 || strcmp(t, "tetramsg") == 0 || strcmp(t, "tetrastatus") == 0) && arg != NULL) {
++		aprs_sim.tetra = t[0] != 't' ? 0 : t[5] == 'm' ? 1 : 2;
+ 		snprintf(aprs_sim.ysf, sizeof aprs_sim.ysf, "%s", arg);
+ 		for (char *p = aprs_sim.ysf; *p; p++)
+ 			if (*p == '_')
+@@ -5345,6 +5355,17 @@ bool codeplug_kv_remove(uint16_t key)
+ 	return true;
+ }
+ 
++// The memories are saved as one batch (ui_tetra.c's store_job): the same sets and removes, one at a time
++bool codeplug_kv_write(const codeplug_kv_op_t *ops, uint8_t n)
++{
++	for (uint8_t i = 0; i < n; i++)
++		if (ops[i].len == CODEPLUG_KV_REMOVE)
++			codeplug_kv_remove(ops[i].key);
++		else
++			codeplug_kv_set(ops[i].key, ops[i].value, (uint16_t)(ops[i].len & ~CODEPLUG_KV_HEAD));
++	return true;
++}
++
+ bool storage_job_busy(void) { return false; }
+ bool storage_job_post(storage_job_fn fn, void *ctx)
+ {
+diff --git a/tests/host/tetraFollowTest.c b/tests/host/tetraFollowTest.c
+index de471625..9f6c8d88 100644
+--- a/tests/host/tetraFollowTest.c
++++ b/tests/host/tetraFollowTest.c
+@@ -264,8 +264,16 @@ static void testPrivate(void)
+ 	CHECK(hears(5001, 20, TETRA_D_SETUP, 0, 5002), "its member calls");
+ 	CHECK(hears(5002, 20, TETRA_D_SETUP, 0, 5003), "its member is called");
+ 	CHECK(!hears(5001, 20, TETRA_D_SETUP, 0, 5003), "the other one didn't become one");
++	// Short data goes by the same filter: to a marked group, and with private calls to or from its members
++	CHECK(tetra_follow_wants_sds(&f, 100, 9999), "SDS to the group");
++	CHECK(!tetra_follow_wants_sds(&f, 200, 9999), "SDS to another group, from a stranger");
++	CHECK(tetra_follow_wants_sds(&f, 9001, 5002) && tetra_follow_wants_sds(&f, 5002, 9001), "SDS from or to a member");
++	CHECK(!tetra_follow_wants_sds(&f, 9001, 9002), "SDS between strangers");
+ 	tetra_follow_private(&f, false);
+ 	CHECK(!hears(5001, 20, TETRA_D_SETUP, 0, 5002), "off again");
++	CHECK(!tetra_follow_wants_sds(&f, 9001, 5002) && tetra_follow_wants_sds(&f, 100, 9999), "SDS: only the group's");
++	tetra_follow_groups(&f, NULL, 0);
++	CHECK(tetra_follow_wants_sds(&f, 9001, 9002), "SDS: no groups, all");
+ }
+ 
+ int main(void)
+diff --git a/tests/host/tetraSdsTest.c b/tests/host/tetraSdsTest.c
+new file mode 100644
+index 00000000..9334a0af
+--- /dev/null
++++ b/tests/host/tetraSdsTest.c
+@@ -0,0 +1,308 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright (c) 2026 EA1NK
++// TETRA short data (core/tetra/tetra_sds.c): statuses and text messages written field by field from EN 300 392-2's
++// tables (14.13, 14.14, 29.14, 29.27, 29.28, 29.29), then read back; random bits must never be read past their end
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include "tetra/tetra_sds.h"
++
++static int checks, failures;
++#define CHECK(c, ...) do { checks++; if (!(c)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
++
++#define FROM	2141144u
++#define TO	9001u
++
++static uint8_t b[300];
++static unsigned at;
++
++static void put(uint32_t v, unsigned n)
++{
++	for (unsigned i = 0; i < n; i++, at++) {
++		unsigned bit = (v >> (n - 1u - i)) & 1u;
++
++		b[at / 8] = (uint8_t)((b[at / 8] & ~(0x80u >> (at % 8))) | (bit << (7u - at % 8)));
++	}
++}
++
++static void bytes(const char *s, size_t n)
++{
++	for (size_t i = 0; i < n; i++)
++		put((uint8_t)s[i], 8);
++}
++
++static tetra_res_t res(unsigned pdu, unsigned start)
++{
++	tetra_res_t r = { .ssi = TO, .party = FROM, .pdu = (uint8_t)pdu, .sds = b };
++
++	r.sds_at = (uint16_t)start;
++	r.sds_end = (uint16_t)at;
++	return r;
++}
++
++// D-SDS-DATA from the short data type identifier on: type 4 of len bits (the length indicator), its protocol identifier
++static unsigned sds4(unsigned len, unsigned pid)
++{
++	memset(b, 0, sizeof b);
++	at = 0;
++	put(3, 2);
++	put(len, 11);
++	put(pid, 8);
++	return 0;
++}
++
++static void testStatus(void)
++{
++	tetra_sds_t o;
++	tetra_res_t r;
++
++	memset(b, 0, sizeof b);
++	at = 0;
++	put(32770, 16);
++	r = res(TETRA_D_STATUS, 0);
++	CHECK(tetra_sds_decode(&r, &o) && o.kind == TETRA_SDS_STATUS && o.status == 32770 && o.from == FROM && o.to == TO,
++	      "status %u kind %u", o.status, o.kind);
++	at = 0;
++	put(0, 16);
++	r = res(TETRA_D_STATUS, 0);
++	CHECK(tetra_sds_decode(&r, &o) && o.status == 0, "emergency");
++	at = 0;
++	put(31744u | 2u << 8 | 77u, 16);		// SDS-SHORT REPORT (table 29.13): not a status to show
++	r = res(TETRA_D_STATUS, 0);
++	CHECK(!tetra_sds_decode(&r, &o), "a short report is no status");
++	at = 15;
++	r = res(TETRA_D_STATUS, 0);
++	CHECK(!tetra_sds_decode(&r, &o), "cut short");
++}
++
++static void testSimpleText(void)
++{
++	tetra_sds_t o;
++	tetra_res_t r;
++	const char *t = "Hola EA1NK";
++
++	sds4(8 + 8 + 8 * (unsigned)strlen(t), 2);
++	put(0, 1);
++	put(1, 7);				// Latin 1
++	bytes(t, strlen(t));
++	put(0x5A, 8);				// bits past the length indicator: not text
++	r = res(TETRA_D_SDS_DATA, 0);
++	CHECK(tetra_sds_decode(&r, &o) && o.kind == TETRA_SDS_MESSAGE && strcmp(o.text, t) == 0, "simple: '%s'", o.text);
++
++	sds4(8 + 8 + 32, 9);			// immediate; Latin 1 letters and a line break
++	put(0, 1);
++	put(1, 7);
++	bytes("\xF1" "a\r\n", 4);
++	r = res(TETRA_D_SDS_DATA, 0);
++	CHECK(tetra_sds_decode(&r, &o) && strcmp(o.text, "\xF1" "a") == 0, "immediate: '%s'", o.text);
++
++	sds4(8 + 8 + 16, 2);			// another 8-bit alphabet: its ASCII only
++	put(0, 1);
++	put(5, 7);
++	bytes("A\xC0", 2);
++	r = res(TETRA_D_SDS_DATA, 0);
++	CHECK(tetra_sds_decode(&r, &o) && strcmp(o.text, "A?") == 0, "Cyrillic: '%s'", o.text);
++
++	sds4(8 + 8 + 16, 2);			// a coding scheme not defined
++	put(0, 1);
++	put(40, 7);
++	bytes("AB", 2);
++	r = res(TETRA_D_SDS_DATA, 0);
++	CHECK(!tetra_sds_decode(&r, &o), "unknown coding");
++
++	sds4(8 + 8, 2);				// no text at all
++	put(0, 1);
++	put(1, 7);
++	r = res(TETRA_D_SDS_DATA, 0);
++	CHECK(!tetra_sds_decode(&r, &o), "empty");
++}
++
++// The 7-bit alphabet packed as GSM does (29.5.4.2): character i from bit 7 i, low bits first, octets sent MSB first
++static void gsm7(const uint8_t *c, unsigned n)
++{
++	uint8_t o[64] = { 0 };
++	unsigned octets = (n * 7u + 7u) / 8u;
++
++	for (unsigned i = 0; i < n; i++)
++		for (unsigned k = 0; k < 7; k++)
++			if (c[i] >> k & 1u)
++				o[(i * 7u + k) / 8u] |= (uint8_t)(1u << ((i * 7u + k) % 8u));
++	for (unsigned i = 0; i < octets; i++)
++		put(o[i], 8);
++}
++
++// The same with exactly 7 bits a character: the last octet's low bits only (29.3.2.10)
++static void gsm7_bits(const uint8_t *c, unsigned n)
++{
++	uint8_t o[64] = { 0 };
++	unsigned bits = n * 7u;
++
++	for (unsigned i = 0; i < n; i++)
++		for (unsigned k = 0; k < 7; k++)
++			if (c[i] >> k & 1u)
++				o[(i * 7u + k) / 8u] |= (uint8_t)(1u << ((i * 7u + k) % 8u));
++	for (unsigned i = 0; i < bits / 8u; i++)
++		put(o[i], 8);
++	if (bits % 8u)
++		put(o[bits / 8u], bits % 8u);
++}
++
++static void testSdsTl(void)
++{
++	tetra_sds_t o;
++	tetra_res_t r;
++	// "¿Qué?" "ñ" "@" in the 7-bit alphabet (table 29.39), then the escape with '€' (its extension table)
++	static const uint8_t g[] = { 0x60, 'Q', 'u', 0x05, '?', ' ', 0x7D, 0x00, 0x1B, 0x65, 0x1B, 0x3C };
++	static const char want[] = "\xBFQu\xE9? \xF1@\xA4[";
++
++	// SDS-TRANSFER, no storage: message type, report request, service selection, storage control, reference
++	sds4(8 + 16 + 8 + (sizeof g * 7u + 7u) / 8u * 8u, 130);
++	put(0, 4);
++	put(1, 2);
++	put(0, 1);
++	put(0, 1);
++	put(42, 8);
++	put(0, 1);
++	put(0, 7);
++	gsm7(g, sizeof g);
++	r = res(TETRA_D_SDS_DATA, 0);
++	CHECK(tetra_sds_decode(&r, &o) && strcmp(o.text, want) == 0, "7-bit: '%s'", o.text);
++
++	// 29.3.2.10's example: a length of 86 bits, simple text in the 7-bit alphabet, is 70 bits, 10 characters
++	sds4(86, 2);
++	put(0, 1);
++	put(0, 7);
++	gsm7_bits((const uint8_t *)"Diez letra", 10);
++	r = res(TETRA_D_SDS_DATA, 0);
++	CHECK(at == 13 + 86 && tetra_sds_decode(&r, &o) && strcmp(o.text, "Diez letra") == 0, "70 bits: '%s'", o.text);
++
++	// Seven characters in seven octets end with seven zero bits: no '@' after them
++	sds4(8 + 16 + 8 + 56, 130);
++	put(0, 16);
++	put(0, 8);
++	gsm7((const uint8_t *)"ABCDEFG", 7);
++	r = res(TETRA_D_SDS_DATA, 0);
++	CHECK(tetra_sds_decode(&r, &o) && strcmp(o.text, "ABCDEFG") == 0, "padding: '%s'", o.text);
++
++	// Stored and forwarded to an SSI, with a time stamp, UCS-2 (with a pair beyond the BMP)
++	sds4(8 + 16 + 8 + 24 + 8 + 24 + 64, 137);
++	put(0, 4);
++	put(0, 2);
++	put(1, 1);
++	put(1, 1);				// storage: validity period, forward address type
++	put(7, 8);
++	put(3, 5);
++	put(1, 3);
++	put(1234567, 24);
++	put(1, 1);
++	put(26, 7);
++	put(1u << 22 | 12u << 18 | 24u << 13 | 21u << 8 | 30u, 24);
++	put('O', 16);
++	put(0xF1, 16);
++	put(0xD83D, 16);
++	put(0xDE00, 16);
++	r = res(TETRA_D_SDS_DATA, 0);
++	CHECK(tetra_sds_decode(&r, &o) && strcmp(o.text, "O\xF1?") == 0, "UCS-2, forwarded: '%s'", o.text);
++
++	// Forwarded to an external number of three digits (and the dummy digit)
++	sds4(8 + 16 + 8 + 8 + 16 + 8 + 16, 130);
++	put(0, 7);
++	put(1, 1);
++	put(0, 8);
++	put(0, 5);
++	put(3, 3);
++	put(3, 8);
++	put(0x1230, 16);
++	put(0, 1);
++	put(1, 7);
++	bytes("ok", 2);
++	r = res(TETRA_D_SDS_DATA, 0);
++	CHECK(tetra_sds_decode(&r, &o) && strcmp(o.text, "ok") == 0, "external number: '%s'", o.text);
++
++	// A delivery report (table 29.12) has no text
++	sds4(8 + 32, 130);
++	put(1, 4);
++	put(0, 4);
++	put(0, 8);
++	put(42, 8);
++	r = res(TETRA_D_SDS_DATA, 0);
++	CHECK(!tetra_sds_decode(&r, &o), "report");
++
++	// Another application's data (location, table 29.21), and user defined data 1
++	sds4(8 + 16, 131);
++	put(0xABCD, 16);
++	r = res(TETRA_D_SDS_DATA, 0);
++	CHECK(!tetra_sds_decode(&r, &o), "location");
++	memset(b, 0, sizeof b);
++	at = 0;
++	put(0, 2);
++	put(0x1234, 16);
++	r = res(TETRA_D_SDS_DATA, 0);
++	CHECK(!tetra_sds_decode(&r, &o), "user defined data 1");
++}
++
++static void testLong(void)
++{
++	tetra_sds_t o;
++	tetra_res_t r;
++	char t[120];
++
++	for (unsigned i = 0; i < sizeof t; i++)
++		t[i] = (char)('a' + i % 26);
++	sds4(16 + 8 * sizeof t, 2);
++	put(0, 1);
++	put(1, 7);
++	bytes(t, sizeof t);
++	r = res(TETRA_D_SDS_DATA, 0);
++	CHECK(tetra_sds_decode(&r, &o) && strlen(o.text) == TETRA_SDS_TEXT && memcmp(o.text, t, TETRA_SDS_TEXT) == 0,
++	      "kept to %u characters: %zu", TETRA_SDS_TEXT, strlen(o.text));
++}
++
++// Random bits of every length: whatever comes out is a string inside the text, nothing read past the end
++static void testRandom(void)
++{
++	tetra_sds_t o;
++	static const unsigned pids[] = { 2, 9, 130, 137 };
++	unsigned shown = 0;
++
++	srand(7);
++	for (unsigned k = 0; k < 200000; k++) {
++		unsigned n = (unsigned)rand() % 400u, start = (unsigned)rand() % 8u;
++		uint8_t *heap = malloc((start + n + 7u) / 8u);
++		tetra_res_t r = { .ssi = TO, .party = FROM };
++
++		for (unsigned i = 0; i < (start + n + 7u) / 8u; i++)
++			heap[i] = (uint8_t)rand();
++		if ((k & 1u) && n >= 21u) {		// type 4 with a protocol that has text, often
++			unsigned q = start;
++
++			for (unsigned i = 0; i < 2; i++, q++)
++				heap[q / 8] |= (uint8_t)(0x80u >> (q % 8));
++			for (unsigned i = 0; i < 8; i++)
++				if (((pids[k / 2 % 4] >> (7 - i)) & 1u) != ((heap[(q + 11 + i) / 8] >> (7 - (q + 11 + i) % 8)) & 1u))
++					heap[(q + 11 + i) / 8] ^= (uint8_t)(0x80u >> ((q + 11 + i) % 8));
++		}
++		r.pdu = (k & 3u) == 2 ? TETRA_D_STATUS : TETRA_D_SDS_DATA;
++		r.sds = heap;
++		r.sds_at = (uint16_t)start;
++		r.sds_end = (uint16_t)(start + n);
++		if (tetra_sds_decode(&r, &o)) {
++			shown++;
++			CHECK(o.kind == TETRA_SDS_STATUS || (strlen(o.text) > 0 && strlen(o.text) <= TETRA_SDS_TEXT),
++			      "random %u: kind %u", k, o.kind);
++		}
++		free(heap);
++	}
++	CHECK(shown > 1000, "random: %u shown", shown);
++}
++
++int main(void)
++{
++	testStatus();
++	testSimpleText();
++	testSdsTl();
++	testLong();
++	testRandom();
++	printf("tetraSdsTest: %d checks, %d failures\n", checks, failures);
++	return failures != 0;
++}
+diff --git a/tests/host/tetraTest.c b/tests/host/tetraTest.c
+index b74cb066..af13d97a 100644
+--- a/tests/host/tetraTest.c
++++ b/tests/host/tetraTest.c
+@@ -8,6 +8,7 @@
+ #include <string.h>
+ #include "tetra/tetra_dl.h"
+ #include "tetra/tetra_fm.h"
++#include "tetra/tetra_sds.h"
+ #include "tetraSignal.h"
+ 
+ static int checks, failures;
+@@ -235,6 +236,243 @@ static void testNoiseBlocks(void)
+ 	      dl.resources);
+ }
+ 
++// Short data (14.7.1.10) on a control timeslot: a text that fits one MAC-RESOURCE, and a longer one in a first fragment
++// and a MAC-END (21.4.3.3); the sender comes from the D-SDS-DATA, the address from the MAC header
++#define SDS_TO		9001u
++#define SDS_FROM	2141144u
++static const char sds_short[] = "Hola";
++static const char sds_long[] = "Prueba de SDS fragmentado desde EA1NK";
++static const char sds_bad[] = "Mala";		// with a wrong frame check sequence: never shown
++
++static struct {
++	unsigned short_n, long_n, bad, refused;
++} sds_seen;
++
++static void on_sds_res(void *ctx, const tetra_res_t *r)
++{
++	tetra_sds_t o;
++
++	(void)ctx;
++	if (r->pdu != TETRA_D_SDS_DATA)
++		return;
++	if (!tetra_sds_decode(r, &o))
++		sds_seen.refused++;
++	else if (o.from != SDS_FROM || o.to != SDS_TO)
++		sds_seen.bad++;
++	else if (strcmp(o.text, sds_short) == 0)
++		sds_seen.short_n++;
++	else if (strcmp(o.text, sds_long) == 0)
++		sds_seen.long_n++;
++	else
++		sds_seen.bad++;
++}
++
++// The LLC's frame check sequence (annex C) as CRC-32/MPEG-2 computes it (all ones at first, most significant bit first),
++// complemented
++static uint32_t fcs(const uint8_t *b, unsigned from, unsigned to)
++{
++	uint32_t c = 0xFFFFFFFFu;
++
++	for (unsigned i = from; i < to; i++)
++		c = (c << 1) ^ (((c >> 31) ^ b[i]) & 1u ? 0x04C11DB7u : 0u);
++	return ~c;
++}
++
++// The TM-SDU: BL-UDATA (with its frame check sequence: llc 6), CMCE, D-SDS-DATA with simple text in Latin 1
++static unsigned sds_sdu(uint8_t *b, unsigned p, const char *text, unsigned llc)
++{
++	unsigned n = (unsigned)strlen(text), at;
++
++	p = bits_put(b, p, llc, 4);
++	at = p;
++	p = bits_put(b, p, 2, 3);
++	p = bits_put(b, p, TETRA_D_SDS_DATA, 5);
++	p = bits_put(b, p, 1, 2);
++	p = bits_put(b, p, SDS_FROM, 24);
++	p = bits_put(b, p, 3, 2);
++	p = bits_put(b, p, 16 + 8 * n, 11);
++	p = bits_put(b, p, 2, 8);
++	p = bits_put(b, p, 1, 8);
++	for (unsigned i = 0; i < n; i++)
++		p = bits_put(b, p, (uint8_t)text[i], 8);
++	if (llc == 6)
++		p = bits_put(b, p, fcs(b, at, p) ^ (text == sds_bad), 32);
++	return p;
++}
++
++// MAC-RESOURCE to SDS_TO alone (no allocation): its header ends at bit 43
++static unsigned sds_header(uint8_t *b, unsigned li)
++{
++	unsigned p;
++
++	bits_put(b, 7, li, 6);
++	bits_put(b, 13, 1, 3);
++	p = bits_put(b, 16, SDS_TO, 24);
++	return bits_put(b, p, 0, 3);
++}
++
++static unsigned fill(uint8_t *b, unsigned p, unsigned fill_bit)
++{
++	if (p & 7u) {
++		b[fill_bit] = 1;
++		b[p++] = 1;
++		while (p & 7u)
++			p++;
++	}
++	return p;
++}
++
++static void testSds(void)
++{
++	static int16_t pcm[BURSTS * 510];
++	static tetra_fm_t fm;
++	static tetra_dl_t dl;
++	uint8_t one[268] = { 0 }, bad[268] = { 0 }, first[268] = { 0 }, end[268] = { 0 }, sdu[600] = { 0 }, si[124] = { 0 };
++	uint8_t d[64], check[72];
++	unsigned p, n, cut = 268 - 43;
++
++	for (unsigned i = 0; i < 9; i++)
++		bits_put(check, i * 8, (uint8_t)"123456789"[i], 8);
++	CHECK(~fcs(check, 0, 72) == 0x0376E6E7u, "CRC-32/MPEG-2 check value: %08x", ~fcs(check, 0, 72));
++	p = fill(one, sds_sdu(one, sds_header(one, 0), sds_short, 6), 2);
++	bits_put(one, 7, p / 8, 6);
++	p = fill(bad, sds_sdu(bad, sds_header(bad, 0), sds_bad, 6), 2);
++	bits_put(bad, 7, p / 8, 6);
++	n = sds_sdu(sdu, 0, sds_long, 2);
++	CHECK(n > cut && n - cut + 13 <= 268, "the long text takes two slots: %u bits", n);
++	sds_header(first, 63);			// a first fragment fills the slot
++	memcpy(first + 43, sdu, cut);
++	bits_put(end, 0, 1, 2);			// MAC-END
++	bits_put(end, 2, 1, 1);
++	p = 13;
++	memcpy(end + p, sdu + cut, n - cut);
++	p = fill(end, p + n - cut, 3);
++	bits_put(end, 5, p / 8, 6);
++
++	bits_put(si, 0, 2, 2);
++	bits_put(si, 4, 3621, 12);
++	bits_put(si, 16, 4, 4);
++	bits_put(si, 20, 3, 2);
++	bits_put(si, 82, 4242, 14);
++	ntx = 0;
++	for (unsigned i = 0; i < BURSTS; i++) {
++		unsigned tn = i % 4 + 1, fn = i / 4 % 18 + 1, mn = i / 72 + 1;
++
++		if (tn == 1 && i % 8 == 0)
++			sync_burst(tn, fn, mn);
++		else if (tn == 3)
++			normal_burst(NULL, si, si, 0);
++		else if (tn == 4 && i / 4 % 7 == 5) {
++			normal_burst(NULL, NULL, NULL, 1u << 12 | 1u << 6);	// a block lost between a start and its end
++			if (i / 28 % 2)						// ... every other time not even seen
++				for (unsigned k = 0; k < 22; k++)
++					tx[ntx - 510 + 244 + k] ^= (uint8_t)(k & 1u);
++		}
++		else if (tn == 4) {
++			uint8_t *const seq[7] = { one, first, end, bad, first, NULL, end };
++
++			normal_burst(seq[i / 4 % 7], NULL, NULL, 1u << 12 | 1u << 6);
++		}
++		else
++			normal_burst(NULL, NULL, NULL, 0);
++	}
++	n = modulate(tx, ntx, NULL, NULL, 0, pcm, 500, 0, 0);
++	memset(&sds_seen, 0, sizeof sds_seen);
++	CHECK(tetra_fm_open(&fm, 32000, 500, NULL, 0), "open");
++	tetra_dl_init(&dl, on_sds_res, NULL);
++	for (unsigned i = 0; i + 64 <= n; i += 64) {
++		unsigned k = tetra_fm_rx(&fm, pcm + i, 64, d);
++
++		for (unsigned j = 0; j < k; j++)
++			tetra_dl_rx(&dl, d[j]);
++	}
++	// Each of the seven-burst rounds: the text with its right check sequence, and the long one whose parts all came
++	CHECK(sds_seen.short_n > 8 && sds_seen.long_n > 8 && sds_seen.bad == 0, "SDS: %u short, %u long, %u wrong",
++	      sds_seen.short_n, sds_seen.long_n, sds_seen.bad);
++	CHECK(sds_seen.long_n <= sds_seen.short_n + 1, "a long text after a lost block: %u long for %u rounds",
++	      sds_seen.long_n, sds_seen.short_n);
++	CHECK(sds_seen.refused + 1 >= sds_seen.short_n && sds_seen.refused <= sds_seen.short_n + 1,
++	      "the wrong check sequence refused, nothing else: %u for %u rounds", sds_seen.refused, sds_seen.short_n);
++}
++
++// A text longer than the reassembly buffer, in a first fragment, three MAC-FRAGs (21.4.3.2) and a MAC-END: its start is
++// shown, as much as Messages keeps
++static char long_seen[TETRA_SDS_TEXT + 1];
++static unsigned long_n;
++
++static void on_long_res(void *ctx, const tetra_res_t *r)
++{
++	tetra_sds_t o;
++
++	(void)ctx;
++	if (r->pdu == TETRA_D_SDS_DATA && tetra_sds_decode(r, &o)) {
++		long_n++;
++		strcpy(long_seen, o.text);
++	}
++}
++
++static void testSdsLong(void)
++{
++	static int16_t pcm[BURSTS * 510];
++	static tetra_fm_t fm;
++	static tetra_dl_t dl;
++	static uint8_t sdu[1600];
++	uint8_t slot[5][268], si[124] = { 0 }, d[64];
++	char text[140];
++	unsigned n, at, p;
++
++	for (unsigned i = 0; i < sizeof text - 1; i++)
++		text[i] = (char)('A' + i % 26);
++	text[sizeof text - 1] = 0;
++	memset(sdu, 0, sizeof sdu);
++	memset(slot, 0, sizeof slot);
++	n = sds_sdu(sdu, 0, text, 2);
++	sds_header(slot[0], 63);
++	memcpy(slot[0] + 43, sdu, 268 - 43);
++	at = 268 - 43;
++	for (unsigned k = 1; k <= 3; k++) {		// MAC-FRAG: type, subtype 0, fill bit, then the slot's rest
++		bits_put(slot[k], 0, 1, 2);
++		memcpy(slot[k] + 4, sdu + at, 264);
++		at += 264;
++	}
++	CHECK(n > 1024 && n > at && n - at + 13 <= 268, "past the buffer, three MAC-FRAGs and a MAC-END: %u bits", n);
++	bits_put(slot[4], 0, 1, 2);
++	bits_put(slot[4], 2, 1, 1);
++	memcpy(slot[4] + 13, sdu + at, n - at);
++	p = fill(slot[4], 13 + n - at, 3);
++	bits_put(slot[4], 5, p / 8, 6);
++
++	bits_put(si, 0, 2, 2);
++	bits_put(si, 4, 3621, 12);
++	bits_put(si, 16, 4, 4);
++	bits_put(si, 20, 3, 2);
++	bits_put(si, 82, 4242, 14);
++	ntx = 0;
++	for (unsigned i = 0; i < BURSTS; i++) {
++		unsigned tn = i % 4 + 1, fn = i / 4 % 18 + 1, mn = i / 72 + 1;
++
++		if (tn == 1 && i % 8 == 0)
++			sync_burst(tn, fn, mn);
++		else if (tn == 3)
++			normal_burst(NULL, si, si, 0);
++		else if (tn == 4)
++			normal_burst(slot[i / 4 % 5], NULL, NULL, 1u << 12 | 1u << 6);
++		else
++			normal_burst(NULL, NULL, NULL, 0);
++	}
++	n = modulate(tx, ntx, NULL, NULL, 0, pcm, 500, 0, 0);
++	CHECK(tetra_fm_open(&fm, 32000, 500, NULL, 0), "open");
++	tetra_dl_init(&dl, on_long_res, NULL);
++	for (unsigned i = 0; i + 64 <= n; i += 64) {
++		unsigned k = tetra_fm_rx(&fm, pcm + i, 64, d);
++
++		for (unsigned j = 0; j < k; j++)
++			tetra_dl_rx(&dl, d[j]);
++	}
++	CHECK(long_n > 6 && strlen(long_seen) == TETRA_SDS_TEXT && strncmp(long_seen, text, TETRA_SDS_TEXT) == 0,
++	      "long text: %u, '%s'", long_n, long_seen);
++}
++
+ // The access assignment's code corrects any three errors (distance 8): the majority vote it had missed one in five
+ // single errors
+ static void testRm3014(void)
+@@ -290,6 +528,8 @@ int main(void)
+ 	receive(460, 0, 0, true);	// the scale 8 % low, and high
+ 	receive(540, 0, 0, true);
+ 	receive(500, 0, 60, false);	// mostly noise: nothing made up
++	testSds();
++	testSdsLong();
+ 	testNoiseBlocks();
+ 	testRm3014();
+ 	printf("tetraTest: %d checks, %d failed\n", checks, failures);

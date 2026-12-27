@@ -1,0 +1,16 @@
+diff --git a/boards/dm32/board.c b/boards/dm32/board.c
+index 6b44d4cd..4144d2db 100644
+--- a/boards/dm32/board.c
++++ b/boards/dm32/board.c
+@@ -48,6 +48,11 @@ static const band_t bands[] = {
+ 	// 223-230 MHz is DAB, no amateur band
+ 	[BENCH_TX_BAND] = { 220000000, 230000000, false },
+ 	{ 240000000, 270000000, false },	// UHF satellite memories are available with RX past bands off
++#if CONFIG_TETRA
++	// TETRA's 380-400 MHz, receive only, with RX past bands off too: stored TETRA channels and the search tune there
++	// (the FD6818 range RX past bands opens, through the UHF LNA)
++	{ 380000000, 400000000, false },
++#endif
+ #if CONFIG_RX_EXT
+ 	// Receive only past the rated bands, while the user turns it on: the FD6818 band table (hardware-dm32.md 8.3). Keep these last
+ 	{ 16000000, 65000000, false },

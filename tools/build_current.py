@@ -584,8 +584,10 @@ def main():
 	                help='this fork\'s European image: TETRA receive instead of P25, everything else as the normal build')
 	args = ap.parse_args()
 	if args.eu:
-		if args.tetra or args.p25_phase2 or args.variant != 'full' or args.with_modules or args.without:
-			ap.error('--eu is its own profile: the normal build with TETRA receive in place of P25')
+		if (args.tetra or args.p25_phase2 or args.variant != 'full' or args.with_modules or args.without or
+		    args.extended_fm or args.extended_tx or args.bench_tx_1p25m):
+			ap.error('--eu is its own profile: the normal build with TETRA receive in place of P25 (no experimental '
+			         'transmit profile: their band tables differ from the one its patches expect)')
 		if args.tree is None:
 			args.tree = ROOT / 'build' / 'eu'
 	if args.tetra_board != 'dm32' and not args.tetra:
@@ -1016,6 +1018,16 @@ def main():
 	# path dPMR uses, 4800 symbols/s at 8 kHz; the chip's 4FSK path sent it with the DMR pulse (tools/fork/gen_tx2400.py
 	# --p25 makes hrc7000_tx4800.inc)
 	run('git', 'apply', '--binary', PATCH_DIR / 'p25-tx-filter.patch', cwd=tree)
+	if args.eu:
+		# TETRA short data (EN 300 392-2 14.7.1.10/11, clause 29): statuses and text messages heard in clear on a network
+		# go to the Messages list, with the sender's and the destination's numbers; receive only (tetra_sds.c)
+		run('git', 'apply', '--binary', PATCH_DIR / 'tetra-sds.patch', cwd=tree)
+		# ... and in direct mode (EN 300 396-3 9.5.15, 9.5.16, 8.5.4): DM-SDS in a DMAC-SYNC, or begun there and carried
+		# on in DMAC-FRAG and DMAC-END in timeslot 1
+		run('git', 'apply', '--binary', PATCH_DIR / 'tetra-sds-dmo.patch', cwd=tree)
+		# TETRA's 380-400 MHz as a receive-only band of the board: with RX past bands off, rx() refused it, so a stored
+		# TETRA channel there never started (the search's band list alone let it through, not the tuning)
+		run('git', 'apply', '--binary', PATCH_DIR / 'tetra-band-380-rx.patch', cwd=tree)
 	version = out('git', 'rev-parse', '--short=8', 'HEAD', cwd=ROOT)
 	git_time = out('git', 'log', '-1', '--format=%ct', 'HEAD', cwd=ROOT)
 	p25_phase2_options = ()
