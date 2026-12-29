@@ -1,0 +1,2145 @@
+diff --git a/config/features.mk b/config/features.mk
+index 60d3965..5629057 100644
+--- a/config/features.mk
++++ b/config/features.mk
+@@ -433,7 +433,7 @@ FEATURES += RECENT_ALL_MODES
+ # Tools > RSSI graph: a time history for the tuned receive frequency.
+ CONFIG_RSSI_GRAPH ?= n
+ FEATURES += RSSI_GRAPH UI_STYLES_ALL UI_BUBBLES UI_BUBBLE_FONT
+-FEATURES += MONITOR_SCAN CW AUTO_DIGITAL
++FEATURES += MONITOR_SCAN CW AUTO_DIGITAL POCSAG_TX
+ CONFIG_AUTO_DIGITAL = $(CONFIG_MONITOR_SCAN)
+ 
+ # Optional TLE storage and tracking (docs/spec/satellite.md); requires DEBUGLINK.
+@@ -462,6 +462,14 @@ ifneq ($(call feature_on,CW),)
+     $(error CONFIG_CW=y needs CONFIG_BEEP=y)
+   endif
+ endif
++# POCSAG pages sent from the radio (ITU-R M.584-2; core/radio/radio_pocsag.c): with the pager receiver (CW), the
++# Messages list (APRS_RX) and the FM sample path dPMR and D-STAR transmit through (DSTAR_TX_GMSK)
++CONFIG_POCSAG_TX ?= $(CONFIG_CW)
++ifneq ($(call feature_on,POCSAG_TX),)
++  ifeq ($(and $(call feature_on,CW),$(call feature_on,APRS_RX),$(call feature_on,DSTAR_TX_GMSK)),)
++    override CONFIG_POCSAG_TX := n
++  endif
++endif
+ ifneq ($(call feature_on,SUBTONE),)
+   ifeq ($(call feature_on,FM),)
+     $(error CONFIG_SUBTONE=y needs CONFIG_FM=y)
+diff --git a/core/aprs/aprs.h b/core/aprs/aprs.h
+index 4339c0e..8988d7f 100644
+--- a/core/aprs/aprs.h
++++ b/core/aprs/aprs.h
+@@ -147,6 +147,7 @@ typedef struct {
+ 	bool read;
+ 	bool ysf;		// heard over YSF: it is kept here, and answered there
+ 	bool nxdn;		// ... over NXDN (msgno: its unit)
++	bool pocsag;		// a POCSAG page to our number (from "POCSAG": a page names no sender; to: our number)
+ } aprs_msg_t;
+ 
+ // --- The radio task ---
+@@ -342,5 +343,7 @@ static inline void aprs_set_test_call(const char *call) { (void)call; }
+ void aprs_msg_add_ysf(const char *from, const char *from_id, const char *to, const char *text, uint32_t now_ms);
+ // ... one an NXDN radio sent as a data call (from "NX2001", from_id its unit), answered over NXDN
+ void aprs_msg_add_nxdn(const char *from, const char *from_id, const char *to, const char *text, uint32_t now_ms);
++// A POCSAG page to our number (to: its digits): kept as a message from "POCSAG"; the same text again within a minute is one
++void aprs_msg_add_pocsag(const char *to, const char *text, uint32_t now_ms);
+ 
+ #endif
+diff --git a/core/aprs/aprs_ax25.c b/core/aprs/aprs_ax25.c
+index 5a40622..e36d895 100644
+--- a/core/aprs/aprs_ax25.c
++++ b/core/aprs/aprs_ax25.c
+@@ -1467,6 +1467,27 @@ void aprs_msg_add_nxdn(const char *from, const char *from_id, const char *to, co
+ 	msg_add_digital(from, from_id, to, text, now_ms, true);
+ }
+ 
++void aprs_msg_add_pocsag(const char *to, const char *text, uint32_t now_ms)
++{
++	LOCK();
++	aprs_msg_t *m = &aprs_s.msgs[0];
++	if (aprs_s.nmsg != 0 && m->pocsag && now_ms - m->ms < 60000u && strcmp(m->text, text) == 0) {
++		UNLOCK();	// a pager network repeats a page: once is enough
++		return;
++	}
++	if (aprs_s.nmsg < APRS_MESSAGES)
++		aprs_s.nmsg++;
++	memmove(&aprs_s.msgs[1], &aprs_s.msgs[0], (size_t)(aprs_s.nmsg - 1u) * sizeof(aprs_msg_t));
++	memset(m, 0, sizeof(*m));
++	msg_copy(m->from, "POCSAG", sizeof(m->from));
++	msg_copy(m->to, to, sizeof(m->to));
++	msg_copy(m->text, text, sizeof(m->text));
++	m->ms = now_ms;
++	m->pocsag = true;
++	aprs_changed();
++	UNLOCK();
++}
++
+ bool aprs_msg_delete(uint8_t i)
+ {
+ 	LOCK();
+diff --git a/core/codeplug/codeplug_kv.h b/core/codeplug/codeplug_kv.h
+index aa3a97e..a9d2fb4 100644
+--- a/core/codeplug/codeplug_kv.h
++++ b/core/codeplug/codeplug_kv.h
+@@ -46,6 +46,7 @@
+ #define CODEPLUG_KEY_DSTAR_OPTS 0x000Du	// u8: D-STAR options, DSTAR_OPT_* (radio_dstar.h)
+ #define CODEPLUG_KEY_BACKTRACK 0x000Eu	// Smart Navigation's three points: 3 latitudes then 3 longitudes, int32 little-endian (ui_backtrack_t)
+ #define CODEPLUG_KEY_M17_TEXT 0x0010u	// the text our M17 calls carry in their META (up to 52 printable characters)
++#define CODEPLUG_KEY_POCSAG 0x0011u	// POCSAG: our number and the destination (u24 BE each), the TX rate and the function (radio_pocsag.h)
+ #define CODEPLUG_KEY_NXDN_STATUS 0x000Fu	// NXDN status calls: options (RADIO_NXDN_OPT_*), our status, the unit checked (u16 BE)
+ #define CODEPLUG_KEY_ZONE_PRIORITY 0x1E00u	// little-endian channel number, keyed by physical zone slot
+ #define CODEPLUG_KEY_ZONE_TAG	0x1D00u		// reserved: per-zone mode records, 0x1D00 + zone (0x1D00-0x1DFF)
+diff --git a/core/config.h b/core/config.h
+index 099e45b..bc15f3c 100644
+--- a/core/config.h
++++ b/core/config.h
+@@ -28,6 +28,9 @@
+ #ifndef CONFIG_TONE_SCAN
+ #define CONFIG_TONE_SCAN		CONFIG_SUBTONE
+ #endif
++#ifndef CONFIG_POCSAG_TX
++#define CONFIG_POCSAG_TX 0	// POCSAG pages sent from the radio (core/radio/radio_pocsag.c), on the FM sample path
++#endif
+ #ifndef CONFIG_MONITOR_SCAN
+ #define CONFIG_MONITOR_SCAN 0
+ #endif
+diff --git a/core/radio/radio.h b/core/radio/radio.h
+index cb87761..442f719 100644
+--- a/core/radio/radio.h
++++ b/core/radio/radio.h
+@@ -44,6 +44,7 @@ typedef struct {
+ #include "radio/radio_p25.h"
+ #include "radio/radio_nxdn.h"
+ #include "radio/radio_ysf.h"
++#include "radio/radio_pocsag.h"
+ #include "radio/radio_m17.h"
+ #if CONFIG_DSTAR
+ #include "dstar/radio_dstar.h"
+@@ -570,6 +571,7 @@ typedef struct {
+ 		uint16_t acars_last;	// the newest ACARS message kept (radio_acars_get), 0 = none since start-up
+ 		uint16_t pocsag_last;	// the same of POCSAG (radio_pocsag_get)
+ 		uint16_t vdl2_last;	// the same of VDL2's ACARS (radio_vdl2_get)
++		uint8_t pocsag_tx, pocsag_seq;	// our last POCSAG page: RADIO_POCSAG_TX_x, and the count of its changes (CONFIG_POCSAG_TX)
+ 		uint16_t data_ok, data_bad;	// blocks received and damaged since the session began
+ 		bool active, preview, evidence, refused, key_armed, rf_tx, rf_envelope;
+ 	} cw;
+@@ -833,6 +835,9 @@ void radio_req_nxdn_settings(const radio_nxdn_settings_t *s);
+ #if CONFIG_NXDN_STATUS
+ // A radio check, our status or a call alert (RADIO_NXDN_SEND_*) to the unit Modes > NXDN names (radio_nxdn_check_unit)
+ void radio_req_nxdn_status(uint8_t kind);
++// A POCSAG page set with radio_pocsag_text_set goes out on the tuned FM channel (CONFIG_POCSAG_TX; radio_pocsag.h). The
++// view's cw.pocsag_tx says how it went
++void radio_req_pocsag_send(void);
+ #endif
+ // A stored channel's RAN and/or talk group for now (mask RADIO_NXDN_QUICK_*): the same
+ void radio_req_nxdn_quick(const radio_nxdn_settings_t *s, uint8_t mask);
+diff --git a/core/radio/radio_pocsag.c b/core/radio/radio_pocsag.c
+new file mode 100644
+index 0000000..b427c02
+--- /dev/null
++++ b/core/radio/radio_pocsag.c
+@@ -0,0 +1,202 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright (c) 2026 EA1NK
++// POCSAG pages sent from the radio: radio_pocsag.h
++#include "radio_pocsag.h"
++
++#if RADIO_POCSAG_TX
++#include <string.h>
++#include "air/air_session.h"
++#include "board.h"
++#include "codeplug/codeplug_kv.h"
++#include "pocsag_tx.h"
++#include "radio.h"
++
++#define FRAME_SYMS	32u	// the framer's buffer: nothing is received on a page's session, the smallest it takes
++
++typedef struct {
++	pocsag_tx_t page;
++	air_session_t session;
++	uint8_t hard[FRAME_SYMS / 4u];
++} pocsag_ctx_t;
++
++static pocsag_ctx_t *ctx;	// while a session is open, in the memory lent to radio_pocsag_begin
++static radio_pocsag_set_t set = { .rate = RADIO_POCSAG_1200, .fn = POCSAG_FN_D };
++static uint32_t tx_ric;
++static char tx_text[RADIO_POCSAG_TEXT_MAX + 1u];
++static volatile uint8_t tx_state, tx_seq;
++
++static void rx_frame(const air_frame_t *f, void *c) { (void)f; (void)c; }
++static void rx_lost(void *c) { (void)c; }
++
++// 2-level NRZ, 4.5 kHz deviation (ITU-R M.584-2 does not fix it; 4.5 kHz is what pagers and DAPNET use), the rate set
++// at begin. No sync pattern: the session receives nothing of use. Idle, should the queue run dry: reversals
++static air_mode_t mode = {
++	.name = "POCSAG",
++	.profile = { .levels = 2, .shape = AIR_SHAPE_NRZ, .dev_outer_hz = 4500u, .timing = AIR_TIMING_CONTINUOUS,
++		     .bw = RADIO_BW_12K5, .idle = 0x77u },
++	.frame_syms = FRAME_SYMS, .lost_frames = 1, .rx_frame = rx_frame, .rx_lost = rx_lost,
++};
++
++void radio_pocsag_settings(radio_pocsag_set_t *out) { *out = set; }
++
++void radio_pocsag_set_settings(const radio_pocsag_set_t *s)
++{
++	radio_pocsag_set_t v = *s;
++	if (v.ric > RADIO_POCSAG_RIC_MAX)
++		v.ric = 0;
++	if (v.to > RADIO_POCSAG_RIC_MAX)
++		v.to = 0;
++	if (v.rate > RADIO_POCSAG_2400)
++		v.rate = RADIO_POCSAG_1200;
++	if (v.fn > POCSAG_FN_D)
++		v.fn = POCSAG_FN_D;
++	set = v;
++}
++
++// Codeplug record: our number and the destination as 3 bytes each, big endian, then the rate and the function
++void radio_pocsag_load(void)
++{
++	uint8_t b[8];
++	if (codeplug_kv_get(CODEPLUG_KEY_POCSAG, b, sizeof b) != (int)sizeof b)
++		return;
++	radio_pocsag_set_t v = {
++		.ric = (uint32_t)b[0] << 16 | (uint32_t)b[1] << 8 | b[2],
++		.to = (uint32_t)b[3] << 16 | (uint32_t)b[4] << 8 | b[5],
++		.rate = b[6], .fn = b[7],
++	};
++	radio_pocsag_set_settings(&v);
++}
++
++uint32_t radio_pocsag_rate_bps(uint8_t rate)
++{
++	return rate == RADIO_POCSAG_512 ? 512u : rate == RADIO_POCSAG_2400 ? 2400u : 1200u;
++}
++
++bool radio_pocsag_ours(uint32_t ric) { return set.ric != 0 && ric == set.ric; }
++
++uint32_t radio_pocsag_number(const char *page)
++{
++	uint32_t n = 0;
++	for (unsigned i = 0; i < 7; i++) {
++		if (page[i] < '0' || page[i] > '9')
++			return UINT32_MAX;
++		n = n * 10u + (uint32_t)(page[i] - '0');
++	}
++	return page[7] == ' ' && n <= RADIO_POCSAG_RIC_MAX ? n : UINT32_MAX;
++}
++
++void radio_pocsag_text_set(uint32_t ric, const char *text)
++{
++	size_t n = strlen(text);
++	if (n > RADIO_POCSAG_TEXT_MAX)
++		n = RADIO_POCSAG_TEXT_MAX;
++	memcpy(tx_text, text, n);
++	tx_text[n] = 0;
++	tx_ric = ric;
++}
++
++// The provider's queue has room: the page's bits as dibits (hal_air.h: 01 is +, the higher frequency, a 0 bit; 11 is
++// -), until the last one, then the end of the transmission
++static void tx_fill(void *c)
++{
++	pocsag_ctx_t *x = c;
++	uint8_t syms[AIR_CHUNK_SYMS_MAX / 4u];
++	for (;;) {
++		uint16_t room = air_session_tx_space(&x->session), n = 0;
++		if (room == 0)
++			return;
++		if (room > AIR_CHUNK_SYMS_MAX)
++			room = AIR_CHUNK_SYMS_MAX;
++		memset(syms, 0, sizeof syms);
++		while (n < room) {
++			int b = pocsag_tx_bit(&x->page);
++			if (b < 0)
++				break;
++			syms[n / 4u] |= (uint8_t)((b ? 3u : 1u) << (6u - 2u * (n % 4u)));
++			n++;
++		}
++		if (n != 0 && !air_session_tx(&x->session, syms, 0, n))
++			return;
++		if (n < room) {
++			air_session_tx_finish(&x->session);
++			return;
++		}
++	}
++}
++
++static const air_session_ops_t ops = { .tx_fill = tx_fill };
++
++bool radio_pocsag_begin(void *mem, size_t size)
++{
++	if (ctx != NULL || board.air == NULL || mem == NULL || size < sizeof *ctx)
++		return false;
++	pocsag_ctx_t *x = mem;
++	memset(x, 0, sizeof *x);
++	mode.profile.sym_rate = (uint16_t)radio_pocsag_rate_bps(set.rate);
++	if (!air_session_open(&x->session, board.air, &mode, NULL, x->hard, NULL, FRAME_SYMS, &ops, x))
++		return false;
++	ctx = x;
++	return true;
++}
++
++void radio_pocsag_end(void)
++{
++	if (ctx == NULL)
++		return;
++	air_session_close(&ctx->session);
++	if (tx_state == RADIO_POCSAG_TX_SENDING) {	// cut short (a retune, a PTT): not sent
++		tx_state = RADIO_POCSAG_TX_REFUSED;
++		tx_seq++;
++	}
++	ctx = NULL;
++}
++
++bool radio_pocsag_running(void) { return ctx != NULL; }
++
++uint8_t radio_pocsag_tx_state(uint8_t *seq)
++{
++	*seq = tx_seq;
++	return tx_state;
++}
++
++void radio_pocsag_refused(void)
++{
++	tx_state = RADIO_POCSAG_TX_REFUSED;
++	tx_seq++;
++}
++
++static bool no_tx(void) { return ctx == NULL || (ctx->session.fit & AIR_FIT_TX) == 0; }
++
++// The page built and its first chunks queued: the preamble, the batches, an idle word last (pocsag_tx.h)
++static bool tx_prepare(void)
++{
++	if (ctx == NULL)
++		return false;
++	pocsag_tx_reset(&ctx->page);
++	if (!pocsag_tx_page(&ctx->page, tx_ric, set.fn, tx_text) || !pocsag_tx_close(&ctx->page))
++		return false;
++	pocsag_tx_start(&ctx->page, radio_pocsag_rate_bps(set.rate), 8000u, 1);	// the bits alone: the provider shapes
++	tx_state = RADIO_POCSAG_TX_SENDING;
++	tx_seq++;
++	return air_session_tx_prime(&ctx->session);
++}
++
++static bool tx_go(void) { return ctx != NULL && air_session_tx_go(&ctx->session); }
++static void tx_stop(void) { }	// a page ends by itself: PTT has no say
++static void tx_abort(void) { if (ctx != NULL) air_session_tx_abort(&ctx->session); }
++static uint8_t tx_state_get(void) { return ctx != NULL ? (uint8_t)air_session_tx_state(&ctx->session) : (uint8_t)AIR_TX_IDLE; }
++
++static void tx_clear(void)
++{
++	if (ctx == NULL)
++		return;
++	air_session_tx_clear(&ctx->session);
++	tx_state = ctx->page.done ? RADIO_POCSAG_TX_SENT : RADIO_POCSAG_TX_REFUSED;
++	tx_seq++;
++}
++
++const radio_air_ops_t radio_pocsag_air = {
++	.running = radio_pocsag_running, .no_tx = no_tx, .tx_prepare = tx_prepare, .tx_go = tx_go, .tx_stop = tx_stop,
++	.tx_abort = tx_abort, .tx_state = tx_state_get, .tx_clear = tx_clear,
++};
++#endif
+diff --git a/core/radio/radio_pocsag.h b/core/radio/radio_pocsag.h
+new file mode 100644
+index 0000000..880e363
+--- /dev/null
++++ b/core/radio/radio_pocsag.h
+@@ -0,0 +1,54 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright (c) 2026 EA1NK
++// POCSAG pages sent from the radio (ITU-R M.584-2; pocsag_tx.h): our number (RIC), the number pages go to, the bit rate
++// and the function, kept in the codeplug; a page queued by any task and sent by the radio task on the tuned FM channel,
++// through the air interface's FM sample path (the one dPMR and D-STAR transmit on) with the board in its digital mode
++// for the burst. The pager receiver (pocsag_rx.h) tells pages to our number apart: they go to the Messages list
++#ifndef RADIO_POCSAG_H
++#define RADIO_POCSAG_H
++
++#include "config.h"
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++#include "radio_air.h"
++
++#define RADIO_POCSAG_TX		(CONFIG_POCSAG_TX && CONFIG_AIR)	// the air interface carries the page
++#define RADIO_POCSAG_RIC_MAX	2097151u	// 21 bits
++#define RADIO_POCSAG_TEXT_MAX	80u		// characters of a page we send (2.5.2 asks a pager to hold 40)
++
++enum { RADIO_POCSAG_512, RADIO_POCSAG_1200, RADIO_POCSAG_2400 };	// radio_pocsag_set_t.rate
++// view.cw.pocsag_tx: how our last page went; view.cw.pocsag_seq counts the changes
++enum { RADIO_POCSAG_TX_IDLE, RADIO_POCSAG_TX_SENDING, RADIO_POCSAG_TX_SENT, RADIO_POCSAG_TX_REFUSED };
++
++typedef struct {
++	uint32_t ric;		// our number, 0 = none (no page is ours)
++	uint32_t to;		// the number a new page goes to, to start with
++	uint8_t rate;		// RADIO_POCSAG_x
++	uint8_t fn;		// the function our pages carry, 0 (A, numeric) to 3 (D, text)
++} radio_pocsag_set_t;
++
++// The settings, any task: read; set (in force at once; the UI's storage job keeps them, CODEPLUG_KEY_POCSAG); loaded
++// from the codeplug at start-up (the radio task)
++void radio_pocsag_settings(radio_pocsag_set_t *out);
++void radio_pocsag_set_settings(const radio_pocsag_set_t *s);
++void radio_pocsag_load(void);
++uint32_t radio_pocsag_rate_bps(uint8_t rate);
++bool radio_pocsag_ours(uint32_t ric);
++// The number a page as the receiver keeps it ("NNNNNNN Fr text") is to; UINT32_MAX when it is not one
++uint32_t radio_pocsag_number(const char *page);
++
++// A page to send (any task; the text cut to RADIO_POCSAG_TEXT_MAX), then radio_req_pocsag_send()
++void radio_pocsag_text_set(uint32_t ric, const char *text);
++
++// The radio task: the air session for one page on the tuned channel, in `mem` (the data receivers' scratch, idle
++// while a page goes out). begin: false, no provider, no fit for the rate or too little memory. running: a session
++// is open. state: RADIO_POCSAG_TX_x, and the count of its changes
++bool radio_pocsag_begin(void *mem, size_t size);
++void radio_pocsag_end(void);
++bool radio_pocsag_running(void);
++uint8_t radio_pocsag_tx_state(uint8_t *seq);
++void radio_pocsag_refused(void);
++extern const radio_air_ops_t radio_pocsag_air;
++
++#endif
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index 9c59d5e..988ee45 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -986,6 +986,11 @@ static void dmr_end_keep(radio_sm_t *sm, bool keep);
+ #if CONFIG_AIR
+ // Not inlined: tune's frame is on the radio task's deepest path
+ static void air_stop(radio_sm_t *sm) __attribute__((noinline));
++#if RADIO_POCSAG_TX
++static void pocsag_tx_end(radio_sm_t *sm, bool retune, uint32_t now_ms);
++static bool pocsag_tx_poll(radio_sm_t *sm);
++static void cw_tool_request(radio_sm_t *sm, uint32_t control, uint32_t now_ms);
++#endif
+ static void air_begin(radio_sm_t *sm) __attribute__((noinline));
+ static void air_apply(radio_sm_t *sm);
+ static bool air_running(void);
+@@ -7921,6 +7926,10 @@ static bool dstar_now(const radio_sm_t *sm)
+ 
+ static const radio_air_ops_t *air_ops(const radio_sm_t *sm)
+ {
++#if RADIO_POCSAG_TX
++	if (radio_pocsag_running())
++		return &radio_pocsag_air;	// a page on its way on an FM channel: no mode engine runs then
++#endif
+ #if CONFIG_DSTAR
+ 	if (dstar_now(sm))
+ 		return &radio_dstar_air;
+@@ -7966,6 +7975,9 @@ static bool air_running(void)
+ #endif
+ #if CONFIG_DSTAR
+ 	on = on || radio_dstar_running();
++#endif
++#if RADIO_POCSAG_TX
++	on = on || radio_pocsag_running();
+ #endif
+ 	return on;
+ }
+@@ -7973,6 +7985,10 @@ static bool air_running(void)
+ // The engine's view into the radio view. True when it changed
+ static bool air_poll(radio_sm_t *sm)
+ {
++#if RADIO_POCSAG_TX
++	if (radio_pocsag_running())
++		return pocsag_tx_poll(sm);
++#endif
+ #if CONFIG_DSTAR
+ 	if (dstar_now(sm))
+ 		return radio_dstar_poll(&sm->view.dstar);
+@@ -8017,6 +8033,10 @@ static bool air_poll(radio_sm_t *sm)
+ // A call on the channel (our NAC, RAN or DG-ID): it shows as a reception, whether or not it plays
+ static bool air_rx(const radio_sm_t *sm)
+ {
++#if RADIO_POCSAG_TX
++	if (radio_pocsag_running())
++		return false;	// nothing is received on a page's session
++#endif
+ #if CONFIG_DSTAR
+ 	if (dstar_now(sm))
+ 		return sm->view.dstar.rx || sm->view.dstar.played;
+@@ -8161,6 +8181,9 @@ static void air_stop(radio_sm_t *sm)
+ #if CONFIG_DSTAR
+ 	radio_dstar_end();
+ 	memset(&sm->view.dstar, 0, sizeof(sm->view.dstar));
++#endif
++#if RADIO_POCSAG_TX
++	radio_pocsag_end();	// a page cut short is reported as not sent
+ #endif
+ 	if (sm->air_keyed) {
+ 		sm->air_keyed = false;
+@@ -8311,6 +8334,10 @@ static void air_key(radio_sm_t *sm, uint32_t now_ms, uint32_t hz)
+ // The settings sent while it transmitted (RREQ_P25_SET, RREQ_NXDN_SET, RREQ_YSF_SET): the engine takes them now
+ static void air_apply(radio_sm_t *sm)
+ {
++#if RADIO_POCSAG_TX
++	if (radio_pocsag_running())
++		return;
++#endif
+ #if CONFIG_DSTAR
+ 	if (dstar_now(sm))
+ 		return;
+@@ -8447,6 +8474,88 @@ static void __attribute__((noinline)) p25t_tick(radio_sm_t *sm, const trunk_ops_
+ 
+ #if CONFIG_AIR
+ // Every tick while an air mode's engine runs: its view, the end of a transmission, the receive state
++#if RADIO_POCSAG_TX
++// --- POCSAG pages sent from an FM channel (radio_pocsag.h): the pager receiver gives the modem and its scratch up, the
++// board goes to its digital mode as for an air mode, a session opens on the channel, air_key sends the page, and at its
++// end the channel is tuned again as it was, the receiver with it ---
++
++// The transmit side's view: a change
++static bool pocsag_tx_poll(radio_sm_t *sm)
++{
++	uint8_t seq, state = radio_pocsag_tx_state(&seq);
++	if (seq == sm->view.cw.pocsag_seq && state == sm->view.cw.pocsag_tx)
++		return false;
++	sm->view.cw.pocsag_tx = state;
++	sm->view.cw.pocsag_seq = seq;
++	return true;
++}
++
++static void pocsag_send(radio_sm_t *sm, bool busy, uint32_t now_ms)
++{
++	static const subtone_t no_tone = { TONE_NONE, 0 };
++	if (busy || sm->ptt || sm->standby || sm->power_off_req || sm->air_tx || sm->hotspot || sm->view.scan ||
++	    dual_running(sm) || BENCH_HELD(sm) || sm->view.ch.mode != RADIO_MODE_FM || sm->view.ch.rx_only ||
++	    (sm->view.state != RS_IDLE && sm->view.state != RS_RX) || tx_check(sm) != TXDENY_NONE) {
++		radio_pocsag_refused();
++		pocsag_tx_end(sm, false, now_ms);	// (the receiver that was on, back; the channel is as it was)
++		return;
++	}
++	// The pager receiver (or another data tool) has stopped for the burst (radio_sm_request) and comes back after it:
++	// its scratch holds the page
++	if (sm->cw_capture || sm->view.cw.active)
++		cw_receive_stop(sm);
++#if RADIO_MDC_RX
++	mdc_rx_stop(sm);
++#endif
++#if CONFIG_APRS_RX
++	if (aprs_rx_listening())
++		aprs_rx_stop();
++#endif
++	end_reception(sm, now_ms);
++	size_t size;
++	void *mem = aprs_rx_scratch(&size);
++	if (sm->board_mode != RADIO_MODE_DMR) {	// the digital mode, as tune() sets it for an air mode
++		sm->board_mode = RADIO_MODE_DMR;
++		board.radio->set_mode(RADIO_MODE_DMR);
++	}
++	board.radio->rx(sm->view.ch.rx_hz, RADIO_BW_12K5, &no_tone);
++	if (!radio_pocsag_begin(mem, size)) {
++		radio_pocsag_refused();
++		pocsag_tx_end(sm, true, now_ms);
++		return;
++	}
++	air_key(sm, now_ms, sm->view.ch.tx_hz);
++	if (sm->view.state != RS_TX) {
++		radio_pocsag_refused();
++		pocsag_tx_end(sm, true, now_ms);
++		return;
++	}
++	pocsag_tx_poll(sm);
++	changed(sm);
++}
++
++// After the page, or a refusal: the session closed, the channel tuned as it was (retune: the board left FM for the
++// burst), and the data receiver that was on again
++static void pocsag_tx_end(radio_sm_t *sm, bool retune, uint32_t now_ms)
++{
++	uint8_t resume = sm->pocsag_resume;
++	sm->pocsag_resume = 0;
++	radio_pocsag_end();
++	pocsag_tx_poll(sm);
++	if (retune)
++		tune(sm, now_ms);
++	if (resume != 0 && !sm->data_rx) {
++		uint16_t ok = sm->view.cw.data_ok, bad = sm->view.cw.data_bad;
++		cw_tool_request(sm, resume == RADIO_DATA_ACARS ? CW_RX_ACARS : resume == RADIO_DATA_AIS ? CW_RX_AIS :
++				resume == RADIO_DATA_VDL2 ? CW_RX_VDL2 : resume == RADIO_DATA_FLEX ? CW_RX_FLEX :
++				resume == RADIO_DATA_ERMES ? CW_RX_ERMES : CW_RX_POCSAG, now_ms);
++		sm->view.cw.data_ok = ok;
++		sm->view.cw.data_bad = bad;
++	}
++	changed(sm);
++}
++#endif
++
+ static __attribute__((noinline)) void air_tick(radio_sm_t *sm, uint32_t now_ms)	// (not on the deepest chain's frames)
+ {
+ 	const radio_air_ops_t *o = air_ops(sm);
+@@ -8519,6 +8628,10 @@ static __attribute__((noinline)) void air_tick(radio_sm_t *sm, uint32_t now_ms)
+ 				ptt_down(sm, now_ms);
+ 			}
+ 		}
++#if RADIO_POCSAG_TX
++		if (radio_pocsag_running())
++			pocsag_tx_end(sm, true, now_ms);	// the page has gone: the channel back as it was
++#endif
+ 		changed(sm);
+ 	}
+ #if AIR_TRUNK
+@@ -10276,6 +10389,9 @@ void radio_sm_init(radio_sm_t *sm, uint32_t now_ms)
+ #if CONFIG_NXDN
+ 	radio_nxdn_init();
+ #endif
++#if RADIO_POCSAG_TX
++	radio_pocsag_load();
++#endif
+ #if CONFIG_YSF
+ 	radio_ysf_init();
+ #endif
+@@ -11875,8 +11991,18 @@ static void pocsag_feed(radio_sm_t *sm, pocsag_rx_t *r, const int16_t *pcm, unsi
+ 	for (unsigned i = 0; i < n; i++) {
+ 		uint8_t sequence = r->last.sequence;
+ 		pocsag_sample(r, pcm[i]);
+-		if (r->last.sequence != sequence)
+-			text_keep(sm, KEPT_POCSAG, &r->last, now_ms);
++		if (r->last.sequence == sequence)
++			continue;
++		text_keep(sm, KEPT_POCSAG, &r->last, now_ms);
++#if RADIO_POCSAG_TX
++		// One to our number is a message too (Messages, answered from there); the list above keeps them all
++		if (r->last.len > 11u && radio_pocsag_ours(radio_pocsag_number(r->last.s))) {
++			char to[8];
++			memcpy(to, r->last.s, 7);
++			to[7] = 0;
++			aprs_msg_add_pocsag(to, r->last.s + 11, now_ms);
++		}
++#endif
+ 	}
+ 	sm->view.cw.data_ok += (uint16_t)(r->good - good);
+ 	sm->view.cw.data_bad += (uint16_t)(r->bad - bad);
+@@ -12422,6 +12548,11 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
+ 	// receiver before handing it to a scanner or changing channels.
+ 	if (sm->data_rx && req->type == RREQ_PTT)
+ 		return;
++#if RADIO_POCSAG_TX
++	// A page of ours: the data receiver the stop below ends (the pager's, as a rule) comes back once it has gone
++	if (req->type == RREQ_POCSAG_SEND)
++		sm->pocsag_resume = sm->data_rx != NULL ? sm->view.cw.data_mode : 0;
++#endif
+ #if CONFIG_MONITOR_SCAN
+ 	if (sm->data_rx && req->type == RREQ_MONITOR_SCAN)
+ 		cw_tool_stop(sm, now_ms);
+@@ -13338,6 +13469,11 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
+ 		changed(sm);
+ 		break;
+ #endif
++#if RADIO_POCSAG_TX
++	case RREQ_POCSAG_SEND:
++		pocsag_send(sm, busy, now_ms);
++		break;
++#endif
+ #if CONFIG_YSF
+ 	case RREQ_YSF_WX:
+ 		if (sm->view.ch.mode != RADIO_MODE_YSF || req->arg2 != sm->view.ch.rx_hz) {
+diff --git a/core/radio/radio_sm.h b/core/radio/radio_sm.h
+index c69679c..57d2450 100644
+--- a/core/radio/radio_sm.h
++++ b/core/radio/radio_sm.h
+@@ -223,6 +223,7 @@ typedef enum {
+ 	RREQ_AIR_TX,		// ... arg 1 key (arg2: the longest time in ms), 0 unkey
+ 	RREQ_NXDN_SET,		// radio_task.c: the pending NXDN settings were copied (radio_nxdn_set_settings); applied here
+ 	RREQ_NXDN_STATUS,	// NXDN status call (CONFIG_NXDN_STATUS): arg RADIO_NXDN_SEND_*, to the unit set
++	RREQ_POCSAG_SEND,	// the POCSAG page queued (radio_pocsag_text_set) on the tuned FM channel (CONFIG_POCSAG_TX)
+ 	RREQ_YSF_WX,		// WIRES-X command and room ID, tied to the channel shown at submission
+ 	RREQ_YSF_SET,		// radio_task.c: the pending YSF settings were copied (radio_ysf_set_settings); applied here
+ 	RREQ_TONE_SCAN,		// arg: radio_tscan_cmd_t
+@@ -716,6 +717,7 @@ typedef struct {
+ 	uint32_t t3_now;		// the clock at the last t3_tick (for the data service's start, which has none)
+ #endif
+ 	bool data_fm;			// VDL2: the air band through the FM discriminator, not AM (read by tune)
++	uint8_t pocsag_resume;		// the data receiver (RADIO_DATA_x) a POCSAG page interrupted, back after it; 0 none
+ #if CONFIG_CW
+ 	struct cw_rx cw_envelope;
+ 	struct cw_audio cw_detector;
+diff --git a/core/radio/radio_task.c b/core/radio/radio_task.c
+index 032b7ae..ba3abfa 100644
+--- a/core/radio/radio_task.c
++++ b/core/radio/radio_task.c
+@@ -1016,6 +1016,7 @@ static void nxdn_post(const radio_nxdn_settings_t *s, uint8_t quick)
+ void radio_req_nxdn_settings(const radio_nxdn_settings_t *s) { nxdn_post(s, 0); }
+ #if CONFIG_NXDN_STATUS
+ void radio_req_nxdn_status(uint8_t kind) { post(RREQ_NXDN_STATUS, kind, 0); }
++void radio_req_pocsag_send(void) { post(RREQ_POCSAG_SEND, 0, 0); }
+ #endif
+ void radio_req_nxdn_quick(const radio_nxdn_settings_t *s, uint8_t mask) { nxdn_post(s, mask); }
+ #endif
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index 87acacc..5379c6d 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -338,6 +338,16 @@ msgctxt "SHARE_BANNER_NOT_IMPORTED"
+ msgid "Zone not imported"
+ msgstr "Zona no importada"
+ 
++#: core/ui/ui_app.c
++msgctxt "POCSAG_TOAST_SENT"
++msgid "Page sent"
++msgstr "Aviso enviado"
++
++#: core/ui/ui_app.c
++msgctxt "POCSAG_TOAST_NOT_SENT"
++msgid "Page not sent"
++msgstr "Aviso no enviado"
++
+ #: core/ui/ui_app.c
+ msgctxt "MSG_TOAST_SENT"
+ msgid "Message sent"
+@@ -2398,6 +2408,11 @@ msgctxt "NXDN_TOAST_NOT_NXDN"
+ msgid "On an NXDN channel only"
+ msgstr "Solo en un canal NXDN"
+ 
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_TOAST_NOT_FM"
++msgid "On an FM channel only"
++msgstr "Solo en un canal FM"
++
+ #: core/ui/ui_menus.c
+ msgctxt "YSF_GM_OUT_SHORT"
+ msgid "Out"
+@@ -2443,6 +2458,11 @@ msgctxt "MSG_LABEL_TO_UNIT"
+ msgid "To unit"
+ msgstr "A la unidad"
+ 
++#: core/ui/ui_menus.c
++msgctxt "MSG_LABEL_TO_RIC"
++msgid "To RIC"
++msgstr "Al RIC"
++
+ #: core/ui/ui_menus.c
+ msgctxt "MSG_LABEL_TO_CALLSIGN"
+ msgid "To callsign"
+@@ -2533,6 +2553,11 @@ msgctxt "MSG_ROW_NEW_NXDN"
+ msgid "New NXDN message"
+ msgstr "Nuevo mensaje NXDN"
+ 
++#: core/ui/ui_menus.c
++msgctxt "MSG_ROW_NEW_POCSAG"
++msgid "New POCSAG page"
++msgstr "Nuevo aviso POCSAG"
++
+ #: core/ui/ui_menus.c
+ msgctxt "MSG_ROW_NEW_DMR"
+ msgid "New DMR message"
+@@ -6203,6 +6228,36 @@ msgctxt "YSF_SET_GM_BEACON"
+ msgid "GM beacon"
+ msgstr "Baliza GM"
+ 
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_FN_A"
++msgid "A (numeric)"
++msgstr "A (numérica)"
++
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_FN_D"
++msgid "D (text)"
++msgstr "D (texto)"
++
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_SET_MY_RIC"
++msgid "My RIC"
++msgstr "Mi RIC"
++
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_SET_TO"
++msgid "Send to RIC"
++msgstr "Enviar al RIC"
++
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_SET_RATE"
++msgid "Bit rate"
++msgstr "Velocidad"
++
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_SET_FN"
++msgid "Function"
++msgstr "Función"
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_ROW_SOUND"
+ msgid "Sound"
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index 48ffc9b..2bf0aa4 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -338,6 +338,16 @@ msgctxt "SHARE_BANNER_NOT_IMPORTED"
+ msgid "Zone not imported"
+ msgstr "Zone non importée"
+ 
++#: core/ui/ui_app.c
++msgctxt "POCSAG_TOAST_SENT"
++msgid "Page sent"
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "POCSAG_TOAST_NOT_SENT"
++msgid "Page not sent"
++msgstr ""
++
+ #: core/ui/ui_app.c
+ msgctxt "MSG_TOAST_SENT"
+ msgid "Message sent"
+@@ -2398,6 +2408,11 @@ msgctxt "NXDN_TOAST_NOT_NXDN"
+ msgid "On an NXDN channel only"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_TOAST_NOT_FM"
++msgid "On an FM channel only"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "YSF_GM_OUT_SHORT"
+ msgid "Out"
+@@ -2443,6 +2458,11 @@ msgctxt "MSG_LABEL_TO_UNIT"
+ msgid "To unit"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "MSG_LABEL_TO_RIC"
++msgid "To RIC"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "MSG_LABEL_TO_CALLSIGN"
+ msgid "To callsign"
+@@ -2533,6 +2553,11 @@ msgctxt "MSG_ROW_NEW_NXDN"
+ msgid "New NXDN message"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "MSG_ROW_NEW_POCSAG"
++msgid "New POCSAG page"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "MSG_ROW_NEW_DMR"
+ msgid "New DMR message"
+@@ -6203,6 +6228,36 @@ msgctxt "YSF_SET_GM_BEACON"
+ msgid "GM beacon"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_FN_A"
++msgid "A (numeric)"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_FN_D"
++msgid "D (text)"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_SET_MY_RIC"
++msgid "My RIC"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_SET_TO"
++msgid "Send to RIC"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_SET_RATE"
++msgid "Bit rate"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_SET_FN"
++msgid "Function"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_ROW_SOUND"
+ msgid "Sound"
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index 290f82e..5499077 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -338,6 +338,16 @@ msgctxt "SHARE_BANNER_NOT_IMPORTED"
+ msgid "Zone not imported"
+ msgstr "Zona non importata"
+ 
++#: core/ui/ui_app.c
++msgctxt "POCSAG_TOAST_SENT"
++msgid "Page sent"
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "POCSAG_TOAST_NOT_SENT"
++msgid "Page not sent"
++msgstr ""
++
+ #: core/ui/ui_app.c
+ msgctxt "MSG_TOAST_SENT"
+ msgid "Message sent"
+@@ -2398,6 +2408,11 @@ msgctxt "NXDN_TOAST_NOT_NXDN"
+ msgid "On an NXDN channel only"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_TOAST_NOT_FM"
++msgid "On an FM channel only"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "YSF_GM_OUT_SHORT"
+ msgid "Out"
+@@ -2443,6 +2458,11 @@ msgctxt "MSG_LABEL_TO_UNIT"
+ msgid "To unit"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "MSG_LABEL_TO_RIC"
++msgid "To RIC"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "MSG_LABEL_TO_CALLSIGN"
+ msgid "To callsign"
+@@ -2533,6 +2553,11 @@ msgctxt "MSG_ROW_NEW_NXDN"
+ msgid "New NXDN message"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "MSG_ROW_NEW_POCSAG"
++msgid "New POCSAG page"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "MSG_ROW_NEW_DMR"
+ msgid "New DMR message"
+@@ -6203,6 +6228,36 @@ msgctxt "YSF_SET_GM_BEACON"
+ msgid "GM beacon"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_FN_A"
++msgid "A (numeric)"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_FN_D"
++msgid "D (text)"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_SET_MY_RIC"
++msgid "My RIC"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_SET_TO"
++msgid "Send to RIC"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_SET_RATE"
++msgid "Bit rate"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_SET_FN"
++msgid "Function"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_ROW_SOUND"
+ msgid "Sound"
+diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
+index 73e5ffc..b2a847d 100644
+--- a/core/ui/lang/zh.po
++++ b/core/ui/lang/zh.po
+@@ -340,6 +340,16 @@ msgctxt "SHARE_BANNER_NOT_IMPORTED"
+ msgid "Zone not imported"
+ msgstr "区域未导入"
+ 
++#: core/ui/ui_app.c
++msgctxt "POCSAG_TOAST_SENT"
++msgid "Page sent"
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "POCSAG_TOAST_NOT_SENT"
++msgid "Page not sent"
++msgstr ""
++
+ #: core/ui/ui_app.c
+ msgctxt "MSG_TOAST_SENT"
+ msgid "Message sent"
+@@ -2400,6 +2410,11 @@ msgctxt "NXDN_TOAST_NOT_NXDN"
+ msgid "On an NXDN channel only"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_TOAST_NOT_FM"
++msgid "On an FM channel only"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "YSF_GM_OUT_SHORT"
+ msgid "Out"
+@@ -2445,6 +2460,11 @@ msgctxt "MSG_LABEL_TO_UNIT"
+ msgid "To unit"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "MSG_LABEL_TO_RIC"
++msgid "To RIC"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "MSG_LABEL_TO_CALLSIGN"
+ msgid "To callsign"
+@@ -2535,6 +2555,11 @@ msgctxt "MSG_ROW_NEW_NXDN"
+ msgid "New NXDN message"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "MSG_ROW_NEW_POCSAG"
++msgid "New POCSAG page"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "MSG_ROW_NEW_DMR"
+ msgid "New DMR message"
+@@ -6205,6 +6230,36 @@ msgctxt "YSF_SET_GM_BEACON"
+ msgid "GM beacon"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_FN_A"
++msgid "A (numeric)"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_FN_D"
++msgid "D (text)"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_SET_MY_RIC"
++msgid "My RIC"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_SET_TO"
++msgid "Send to RIC"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_SET_RATE"
++msgid "Bit rate"
++msgstr ""
++
++#: core/ui/ui_menus.c
++msgctxt "POCSAG_SET_FN"
++msgid "Function"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "SET_ROW_SOUND"
+ msgid "Sound"
+diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
+index db758cf..0287fb0 100644
+--- a/core/ui/ui_app.c
++++ b/core/ui/ui_app.c
+@@ -1161,6 +1161,23 @@ static void handle_event(const ui_event_t *ev)
+ 	dirty = true;
+ }
+ 
++#define MSG_POCSAG_BANNER(m)	(RADIO_POCSAG_TX && (m).pocsag)	// a POCSAG page to our number: said as a Yaesu's message is
++
++#if RADIO_POCSAG_TX
++// Our POCSAG page has gone out, or could not
++static void pocsag_told(const radio_view_t *v)
++{
++	static uint8_t seq;
++	if (v->cw.pocsag_seq == seq)
++		return;
++	seq = v->cw.pocsag_seq;
++	if (v->cw.pocsag_tx == RADIO_POCSAG_TX_SENT)
++		ui_toast(TR(POCSAG_TOAST_SENT, "Page sent"));
++	else if (v->cw.pocsag_tx == RADIO_POCSAG_TX_REFUSED)
++		ui_toast(TR(POCSAG_TOAST_NOT_SENT, "Page not sent"));
++}
++#endif
++
+ // A message from a Yaesu radio has come in: said as a DMR message is
+ static __attribute__((noinline)) void ysf_message_banner(void)
+ {
+@@ -1169,7 +1186,7 @@ static __attribute__((noinline)) void ysf_message_banner(void)
+ 	char title[UI_BANNER_TEXT];
+ 	sbuf_t b;
+ 
+-	if (!ui_svc_aprs_msg(0, &m, false) || !m.ysf || m.read || m.ms == told_ms)
++	if (!ui_svc_aprs_msg(0, &m, false) || !(m.ysf || MSG_POCSAG_BANNER(m)) || m.read || m.ms == told_ms)
+ 		return;
+ 	told_ms = m.ms;
+ 	sb_init(&b, title, sizeof title);
+@@ -4244,6 +4261,9 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
+ 	}
+ #if CONFIG_YSF
+ 	ysf_text_told(v->ysf.text_state, v->ysf.src);
++#endif
++#if RADIO_POCSAG_TX
++	pocsag_told(v);
+ #endif
+ 	if (unread != ui_st.unread) {
+ 		ui_st.unread = unread;
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index a257462..966694e 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -525,7 +525,7 @@ static char aprs_compose_to[AX25_CALL_LEN + 4];
+ // How a message goes out: DMR's, APRS's, or a Yaesu's (aprs_to and the radio ID beside it)
+ // SEND_GM, SEND_NEW_DMR, SEND_DSTAR: rows of the Messages list (Group Monitor, a contact to write to, D-STAR's TX
+ // message), not ways to send
+-enum { SEND_DMR, SEND_APRS, SEND_YSF, SEND_GM, SEND_NXDN, SEND_NEW_DMR, SEND_DSTAR };
++enum { SEND_DMR, SEND_APRS, SEND_YSF, SEND_GM, SEND_NXDN, SEND_NEW_DMR, SEND_DSTAR, SEND_POCSAG };
+ static char ysf_to_id[6];
+ static uint8_t aprs_message_flags;
+ static uint8_t compose_by;		// SEND_*
+@@ -585,6 +585,34 @@ static inline bool nxdn_new_available(void) { return false; }
+ static inline void nxdn_compose(const char *unit) { (void)unit; }
+ #endif
+ 
++// POCSAG: a page to a number (its digits where a call sign goes), on an FM channel that transmits; the number Modes >
++// POCSAG sends to, to start with. A page names no sender: an answer goes to that number too
++#define MSG_POCSAG(m)	(RADIO_POCSAG_TX && (m).pocsag)	// a page to our number, kept as a message
++#if RADIO_POCSAG_TX
++static bool pocsag_new_available(void)
++{
++	const radio_view_t *v = ui_view();
++	return v->ch.mode == RADIO_MODE_FM && !v->ch.rx_only && !v->hotspot && !v->am;
++}
++
++static void pocsag_compose(void)
++{
++	if (!pocsag_new_available()) {
++		ui_toast(TR(POCSAG_TOAST_NOT_FM, "On an FM channel only"));
++		return;
++	}
++	sbuf_t b;
++	sb_init(&b, aprs_compose_to, sizeof aprs_compose_to);
++	int32_t to = ui_svc_setting_get(UI_SET_POCSAG_TO);
++	if (to > 0)
++		sb_u32(&b, (uint32_t)to, 1);
++	ui_push(SCR_COMPOSE, SEND_POCSAG);
++}
++#else
++static inline bool pocsag_new_available(void) { return false; }
++static inline void pocsag_compose(void) { }
++#endif
++
+ // The radio ID of a Yaesu that has written: its messages are for a radio, not only for a call sign
+ static __attribute__((noinline)) void ysf_find_id(void)
+ {
+@@ -770,7 +798,8 @@ static void compose_item(uint16_t i, ui_item_t *it)
+ 	if (compose_call()) {
+ 		if (i == 0) {
+ 			str_copy(it->label, sizeof it->label, RADIO_NXDN_TEXT && compose_by == SEND_NXDN ?
+-				 TR(MSG_LABEL_TO_UNIT, "To unit") : TR(MSG_LABEL_TO_CALLSIGN, "To callsign"));
++				 TR(MSG_LABEL_TO_UNIT, "To unit") : RADIO_POCSAG_TX && compose_by == SEND_POCSAG ?
++				 TR(MSG_LABEL_TO_RIC, "To RIC") : TR(MSG_LABEL_TO_CALLSIGN, "To callsign"));
+ 			str_copy(it->value, sizeof it->value, aprs_to[0] ? aprs_to : TR(MSG_VALUE_ENTER, "Enter"));
+ 			return;
+ 		}
+@@ -814,6 +843,7 @@ static void send_text(const char *text, uint8_t by)
+ 		ui_sb_target(name, sizeof name, &ui_target);
+ 	}
+ 	if ((RADIO_NXDN_TEXT && by == SEND_NXDN) ? !ui_svc_nxdn_text(aprs_to, text) :
++	    (RADIO_POCSAG_TX && by == SEND_POCSAG) ? !ui_svc_pocsag_text(aprs_to, text) :
+ 	    by == SEND_YSF ? !ui_svc_ysf_text(aprs_to, ysf_to_id, text) :
+ 	    by == SEND_APRS ? !ui_svc_aprs_send_message(aprs_to, text, aprs_message_flags) :
+ 	    !ui_svc_msg_send(ui_target.id, ui_target.group, text)) {
+@@ -834,7 +864,8 @@ static void compose_select(uint16_t i, bool hold)
+ 	if (compose_call()) {
+ 		if (i == 0) {
+ #if CONFIG_APRS_AFSK
+-			ui_text_open_to(aprs_to, compose_aprs() ? sizeof(aprs_to) - 1u : compose_by == SEND_NXDN ? 5u : YSF_CALLSIGN_LEN);
++			ui_text_open_to(aprs_to, compose_aprs() ? sizeof(aprs_to) - 1u : compose_by == SEND_NXDN ? 5u :
++					compose_by == SEND_POCSAG ? 7u : YSF_CALLSIGN_LEN);
+ #endif
+ 			return;
+ 		}
+@@ -1149,6 +1180,8 @@ static uint8_t msgs_news(uint8_t out[6])
+ 		out[n++] = SEND_YSF;
+ 	if (nxdn_new_available())
+ 		out[n++] = SEND_NXDN;
++	if (pocsag_new_available())
++		out[n++] = SEND_POCSAG;
+ 	if (dmr_new_available())
+ 		out[n++] = SEND_NEW_DMR;
+ 	if (dstar_new_available())
+@@ -1215,6 +1248,7 @@ static void msgs_item(uint16_t i, ui_item_t *it)
+ 	if (by != SEND_DMR) {
+ 		str_copy(it->label, sizeof it->label, by == SEND_APRS ? TR(MSG_ROW_NEW_APRS, "New APRS message") :
+ 			RADIO_NXDN_TEXT && by == SEND_NXDN ? TR(MSG_ROW_NEW_NXDN, "New NXDN message") :
++			RADIO_POCSAG_TX && by == SEND_POCSAG ? TR(MSG_ROW_NEW_POCSAG, "New POCSAG page") :
+ 			by == SEND_NEW_DMR ? TR(MSG_ROW_NEW_DMR, "New DMR message") :
+ 			by == SEND_DSTAR ? TR(MSG_ROW_DSTAR, "D-STAR TX message") : TR(MSG_ROW_NEW_YSF, "New Yaesu message"));
+ 		return;
+@@ -1267,6 +1301,8 @@ static void msgs_select(uint16_t i, bool hold)
+ 		ysf_compose("ALL");
+ 	else if (RADIO_NXDN_TEXT && by == SEND_NXDN)
+ 		nxdn_compose("");
++	else if (RADIO_POCSAG_TX && by == SEND_POCSAG)
++		pocsag_compose();
+ 	else if (by == SEND_NEW_DMR)
+ 		ui_push(SCR_CONTACTS, 0);	// a contact, then Message
+ #if CONFIG_DSTAR && CONFIG_CHANNEL_EDIT
+@@ -1305,7 +1341,7 @@ static void msgs_context(uint16_t i)
+ 	if (aprs) {
+ 		aprs_msg_t m;
+ 		if (ui_svc_aprs_msg((uint8_t)index, &m, false))
+-			MSG_NXDN(m) ? nxdn_compose(m.msgno) : (m.ysf ? ysf_compose : ui_aprs_compose)(m.from);
++			MSG_POCSAG(m) ? pocsag_compose() : MSG_NXDN(m) ? nxdn_compose(m.msgno) : (m.ysf ? ysf_compose : ui_aprs_compose)(m.from);
+ 		return;
+ 	}
+ 	ui_target_t t;
+@@ -1397,6 +1433,17 @@ static void msg_select(uint16_t i, bool hold)
+ 					ui_toast(TR(NXDN_TOAST_NOT_NXDN, "On an NXDN channel only"));
+ 					break;
+ 				}
++				if (MSG_POCSAG(m)) {	// to the number our pages go to: a page names no sender
++					if (!pocsag_new_available()) {
++						ui_toast(TR(POCSAG_TOAST_NOT_FM, "On an FM channel only"));
++						break;
++					}
++					sbuf_t b;
++					sb_init(&b, aprs_to, sizeof aprs_to);
++					sb_u32(&b, (uint32_t)ui_svc_setting_get(UI_SET_POCSAG_TO), 1);
++					send_text(tr(i == MV_REPLY_OK ? canned[0] : canned[1]), SEND_POCSAG);
++					break;
++				}
+ 				str_copy(aprs_to, sizeof aprs_to, MSG_NXDN(m) ? m.msgno : m.from);
+ 				str_copy(ysf_to_id, sizeof ysf_to_id, m.msgno);
+ 				aprs_message_flags = APRS_MSG_ACK;
+@@ -1439,7 +1486,7 @@ static void msg_context(uint16_t i)
+ 	if (message_aprs()) {
+ 		aprs_msg_t m;
+ 		if (ui_svc_aprs_msg(message_aprs_index(), &m, false))
+-			MSG_NXDN(m) ? nxdn_compose(m.msgno) : (m.ysf ? ysf_compose : ui_aprs_compose)(m.from);
++			MSG_POCSAG(m) ? pocsag_compose() : MSG_NXDN(m) ? nxdn_compose(m.msgno) : (m.ysf ? ysf_compose : ui_aprs_compose)(m.from);
+ 	} else {
+ 		ui_target_t t;
+ 		msg_target_of(message_index(), &t);
+@@ -1473,12 +1520,12 @@ static const char *msg_body(void)
+ 		sb_init(&b, message_buffer, sizeof message_buffer);
+ 		sb_str(&b, TR(MSG_BODY_FROM, "From "));
+ 		sb_str(&b, m.from);
+-		if (m.ysf || MSG_NXDN(m)) {
++		if (m.ysf || MSG_NXDN(m) || MSG_POCSAG(m)) {
+ 			if (m.to[0]) {
+ 				sb_str(&b, " " GLYPH_ARROW " ");
+ 				sb_str(&b, m.to);
+ 			}
+-			sb_str(&b, MSG_NXDN(m) ? " (NXDN)" : " (YSF)");
++			sb_str(&b, MSG_NXDN(m) ? " (NXDN)" : MSG_POCSAG(m) ? " (POCSAG)" : " (YSF)");
+ 		}
+ 		sb_str(&b, ", ");
+ 		sb_age_long(&b, ui_st.now_ms - m.ms);
+@@ -2763,7 +2810,7 @@ static void ui_text_open_message(uint8_t by)
+ {
+ 	message_buffer[0] = '\0';
+ 	text_open(message_buffer, by == SEND_APRS ? APRS_MSG_TEXT_MAX : by == SEND_YSF ? YSF_TEXT_LEN :
+-		  by == SEND_NXDN ? RADIO_NXDN_TEXT_MAX : UI_MSG_TEXT_MAX,
++		  by == SEND_NXDN ? RADIO_NXDN_TEXT_MAX : by == SEND_POCSAG ? RADIO_POCSAG_TEXT_MAX : UI_MSG_TEXT_MAX,
+ 		  SCR_MESSAGE_TEXT);
+ 	text_done = message_text_kept;
+ }
+@@ -10521,7 +10568,7 @@ enum { SA_DIAG, SA_FIRMWARE, SA_CODEPLUG, SA_RESET, SA_MY_RADIO, SA_CRASH, SA_LA
+        SA_BL_TEST, SA_PIN_CHANGE, SA_PIN_REMOVE, SA_PIN_CPS_SETUP, SA_PIN_CPS_ACCESS, SA_READ_PIN_SET, SA_READ_PIN_REMOVE, SA_SAVE_GPS_POS, SA_DSTAR_MESSAGE,
+        SA_CHANNEL_KEY, SA_MODE_FM, SA_MODE_DMR, SA_MODE_YSF, SA_MODE_DSTAR, SA_MODE_NXDN, SA_MODE_APRS, SA_YSF_GM, SA_YSF_WX,
+        SA_MODE_P25, SA_MODE_M17, SA_MODE_DPMR, SA_MODE_TETRA, SA_DPMR_NEW, SA_ID_DPMR, SA_ID_DPMR_DST, SA_ID_MYCALL, SA_ID_DMR, SA_ID_NXDN, SA_ID_P25, SA_ID_DSTAR, SA_ID_YSF, SA_ID_M17,
+-       SA_NXDN_CHECK, SA_NXDN_STATUS, SA_NXDN_ALERT, SA_M17_TEXT };
++       SA_NXDN_CHECK, SA_NXDN_STATUS, SA_NXDN_ALERT, SA_M17_TEXT, SA_MODE_POCSAG };
+ 
+ typedef struct {
+ 	tr_id_t name;			// TRN; TR_NONE for a key's row (set_name)
+@@ -11402,6 +11449,21 @@ static const set_item_t s_mode_ysf[] = {
+ };
+ #endif
+ // Alphabetical. APRS opens its own screen; the others their page (mode_page)
++#if RADIO_POCSAG_TX
++// POCSAG pages of ours (radio_pocsag.h): our number, where a new page goes, its rate and function
++static const int16_t v_pocsag_rate[] = { RADIO_POCSAG_512, RADIO_POCSAG_1200, RADIO_POCSAG_2400 };
++static const tr_id_t n_pocsag_rate[] = { TRX(POCSAG_RATE_512, "512 bit/s"), TRX(POCSAG_RATE_1200, "1200 bit/s"),
++	TRX(POCSAG_RATE_2400, "2400 bit/s") };
++static const int16_t v_pocsag_fn[] = { 0, 1, 2, 3 };
++static const tr_id_t n_pocsag_fn[] = { TRN(POCSAG_FN_A, "A (numeric)"), TRX(POCSAG_FN_B, "B"), TRX(POCSAG_FN_C, "C"),
++	TRN(POCSAG_FN_D, "D (text)") };
++static const set_item_t s_mode_pocsag[] = {
++	NUMBER(TRN(POCSAG_SET_MY_RIC, "My RIC"), "POCSAG pager number address", UI_SET_POCSAG_RIC, 0, INT16_MAX, 1, NULL),
++	NUMBER(TRN(POCSAG_SET_TO, "Send to RIC"), "POCSAG pager destination number", UI_SET_POCSAG_TO, 0, INT16_MAX, 1, NULL),
++	LIST(TRN(POCSAG_SET_RATE, "Bit rate"), "POCSAG speed baud", UI_SET_POCSAG_RATE, v_pocsag_rate, n_pocsag_rate),
++	LIST(TRN(POCSAG_SET_FN, "Function"), "POCSAG function numeric text", UI_SET_POCSAG_FN, v_pocsag_fn, n_pocsag_fn),
++};
++#endif
+ static const set_item_t s_modes[] = {
+ #if CONFIG_APRS
+ 	ACTION(TRX(WORD_APRS, "APRS"), "position beacon digipeater", SA_MODE_APRS),	// its own screen: all of APRS
+@@ -11423,6 +11485,9 @@ static const set_item_t s_modes[] = {
+ #if CONFIG_P25
+ 	ACTION(TRX(MODE_NAME_P25, "P25"), "APCO Project 25", SA_MODE_P25),
+ #endif
++#if RADIO_POCSAG_TX
++	ACTION(TRX(POCSAG_TITLE, "POCSAG"), "pager page send RIC", SA_MODE_POCSAG),
++#endif
+ #if CONFIG_TETRA
+ 	ACTION(TRX(WORD_TETRA, "TETRA"), "TMO DMO", SA_MODE_TETRA),	// its own tool: the options depend on the cell
+ #endif
+@@ -11469,6 +11534,9 @@ static const set_group_t groups[] = {
+ #if CONFIG_M17
+ 	GROUP(TRX(MODE_NAME_M17, "M17"), s_mode_m17),
+ #endif
++#if RADIO_POCSAG_TX
++	GROUP(TRX(POCSAG_TITLE, "POCSAG"), s_mode_pocsag),
++#endif
+ };
+ #define GROUPS	(sizeof groups / sizeof groups[0])
+ #define G_MODES		(G_ZONE_SCAN - 2u)	// Settings > Modes, before Advanced
+@@ -11491,6 +11559,9 @@ enum {
+ #endif
+ #if CONFIG_M17
+ 	G_PAGE_M17,
++#endif
++#if RADIO_POCSAG_TX
++	G_PAGE_POCSAG,
+ #endif
+ 	MODE_PAGES
+ };
+@@ -11520,6 +11591,9 @@ static uint8_t mode_page(uint8_t action)
+ #endif
+ #if CONFIG_M17
+ 	case SA_MODE_M17: return G_MODE(G_PAGE_M17);
++#endif
++#if RADIO_POCSAG_TX
++	case SA_MODE_POCSAG: return G_MODE(G_PAGE_POCSAG);
+ #endif
+ 	default: return 0;
+ 	}
+@@ -12106,6 +12180,10 @@ static void set_range(const set_item_t *s, int32_t *lo, int32_t *hi)
+ 	if (s->id == UI_SET_NXDN_UNIT)
+ 		*hi = RADIO_NXDN_UNIT_MAX;	// 65519: past a row's int16_t
+ #endif
++#if RADIO_POCSAG_TX
++	if (s->type == ST_NUMBER && (s->id == UI_SET_POCSAG_RIC || s->id == UI_SET_POCSAG_TO))
++		*hi = (int32_t)RADIO_POCSAG_RIC_MAX;	// 21 bits
++#endif
+ }
+ 
+ // A mode page's identity row: its row on My radio's screen (dmr-id)
+@@ -12319,6 +12397,9 @@ static void group_select(uint16_t i, bool hold)
+ #endif
+ #if CONFIG_M17
+ 		case SA_MODE_M17: ui_push(SCR_GROUP, G_MODE(G_PAGE_M17)); break;
++#endif
++#if RADIO_POCSAG_TX
++		case SA_MODE_POCSAG: ui_push(SCR_GROUP, G_MODE(G_PAGE_POCSAG)); break;
+ #endif
+ 		case SA_ID_DMR: case SA_ID_NXDN: case SA_ID_P25: case SA_ID_DSTAR: case SA_ID_YSF: case SA_ID_M17:
+ 		case SA_ID_DPMR: case SA_ID_DPMR_DST: case SA_ID_MYCALL:
+diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
+index a44e16c..d4a9fb3 100644
+--- a/core/ui/ui_svc.h
++++ b/core/ui/ui_svc.h
+@@ -114,6 +114,9 @@ bool ui_svc_ysf_dt(uint8_t dt);
+ bool ui_svc_ysf_text(const char *to, const char *to_id, const char *text);
+ // A text message to an NXDN unit (to: its number, 1-65519), on the NXDN channel in use. False: not on one, or not a unit
+ bool ui_svc_nxdn_text(const char *to, const char *text);
++// A POCSAG page to the number `to` (digits) on the tuned FM channel (CONFIG_POCSAG_TX). False: not a number, or not a
++// channel it can go out on; how it went comes in the view (cw.pocsag_tx)
++bool ui_svc_pocsag_text(const char *to, const char *text);
+ // The text our M17 calls carry (UI_M17_TEXT_MAX characters; CONFIG_M17): read, or saved by a storage job (false: busy)
+ #define UI_M17_TEXT_MAX	52
+ bool ui_svc_m17_text(char text[UI_M17_TEXT_MAX + 1], bool save);
+@@ -568,6 +571,10 @@ typedef enum {
+ 	UI_SET_NXDN_ANSWER,	// NXDN: answer a radio check or a confirmed status to us, 0 / 1 (CONFIG_NXDN_STATUS)
+ 	UI_SET_NXDN_MY_STATUS,	// NXDN: our status value, 0-255
+ 	UI_SET_NXDN_UNIT,	// NXDN: the unit a radio check and our status go to, 1-65519
++	UI_SET_POCSAG_RIC,	// POCSAG: our number (RIC), 0-2097151, 0 none (CONFIG_POCSAG_TX; radio_pocsag.h)
++	UI_SET_POCSAG_TO,	// POCSAG: the number a new page goes to, to start with
++	UI_SET_POCSAG_RATE,	// POCSAG: the bit rate of our pages, RADIO_POCSAG_x
++	UI_SET_POCSAG_FN,	// POCSAG: the function of our pages, 0 (A, numeric) to 3 (D, text)
+ 	UI_SET_FM_TONE_RX,	// FM: the channel's or VFO's receive CTCSS tone for now, 0 off or 1.. the standard tone; the UI's own
+ 	UI_SET_FM_TONE_TX,	// ... its transmit CTCSS tone
+ 	UI_SET_FM_DCS_RX,	// ... its receive DCS code, 0 off or 1.. N and I by code (the picker's DCS entries)
+diff --git a/core/ui/ui_svc_radio.c b/core/ui/ui_svc_radio.c
+index cdee99f..71eb2fc 100644
+--- a/core/ui/ui_svc_radio.c
++++ b/core/ui/ui_svc_radio.c
+@@ -357,6 +357,33 @@ bool ui_svc_nxdn_text(const char *to, const char *text)
+ #endif
+ }
+ 
++bool ui_svc_pocsag_text(const char *to, const char *text)
++{
++#if RADIO_POCSAG_TX
++	uint32_t ric = 0;
++
++	if (*to == '\0')
++		return false;
++	for (const char *p = to; *p; p++) {
++		if (*p < '0' || *p > '9')
++			return false;
++		ric = ric * 10u + (uint32_t)(*p - '0');
++		if (ric > RADIO_POCSAG_RIC_MAX)
++			return false;
++	}
++	radio_get_view(&ui_svc_view);
++	if (ui_svc_view.hotspot || ui_svc_view.ch.mode != RADIO_MODE_FM || ui_svc_view.ch.rx_only || ui_svc_view.am)
++		return false;
++	radio_pocsag_text_set(ric, text);
++	radio_req_pocsag_send();
++	return true;
++#else
++	(void)to;
++	(void)text;
++	return false;
++#endif
++}
++
+ bool ui_svc_ysf_wx(uint8_t command, uint32_t room, uint32_t rx_hz)
+ {
+ #if CONFIG_YSF
+diff --git a/core/ui/ui_svc_storage.c b/core/ui/ui_svc_storage.c
+index c6b393e..d10ac6f 100644
+--- a/core/ui/ui_svc_storage.c
++++ b/core/ui/ui_svc_storage.c
+@@ -170,6 +170,9 @@ static bool dpmr_wide_post(void);
+ static bool job_busy(void);
+ #if CONFIG_NXDN_STATUS
+ static bool nxdn_status_post(uint8_t opts, uint8_t status, uint16_t unit);
++#if RADIO_POCSAG_TX
++static bool pocsag_post(const radio_pocsag_set_t *p);
++#endif
+ #endif
+ #if CONFIG_DSTAR
+ static bool dstar_options_post(uint8_t opts);	// D-STAR's options (below, with its message memories)
+@@ -194,6 +197,14 @@ static __attribute__((noinline)) int32_t setting_get(uint8_t id);
+ 
+ int32_t ui_svc_setting_get(uint8_t id)
+ {
++#if RADIO_POCSAG_TX
++	if (id >= UI_SET_POCSAG_RIC && id <= UI_SET_POCSAG_FN) {
++		radio_pocsag_set_t p;
++		radio_pocsag_settings(&p);
++		return id == UI_SET_POCSAG_RIC ? (int32_t)p.ric : id == UI_SET_POCSAG_TO ? (int32_t)p.to :
++		       id == UI_SET_POCSAG_RATE ? p.rate : p.fn;
++	}
++#endif
+ #if CONFIG_NXDN_STATUS
+ 	if (id == UI_SET_NXDN_ANSWER)
+ 		return (radio_nxdn_status_opts() & RADIO_NXDN_OPT_ANSWER) != 0;
+@@ -619,6 +630,24 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
+ 	}
+ #endif
+ 	switch (id) {
++#if RADIO_POCSAG_TX
++	case UI_SET_POCSAG_RIC:
++	case UI_SET_POCSAG_TO:
++	case UI_SET_POCSAG_RATE:
++	case UI_SET_POCSAG_FN: {
++		radio_pocsag_set_t p;
++		radio_pocsag_settings(&p);
++		if ((id == UI_SET_POCSAG_RIC || id == UI_SET_POCSAG_TO) && value >= 0 && value <= (int32_t)RADIO_POCSAG_RIC_MAX)
++			*(id == UI_SET_POCSAG_RIC ? &p.ric : &p.to) = (uint32_t)value;
++		else if (id == UI_SET_POCSAG_RATE && value >= 0 && value <= RADIO_POCSAG_2400)
++			p.rate = (uint8_t)value;
++		else if (id == UI_SET_POCSAG_FN && value >= 0 && value <= 3)
++			p.fn = (uint8_t)value;
++		else
++			return false;
++		return pocsag_post(&p);
++	}
++#endif
+ #if CONFIG_NXDN_STATUS
+ 	case UI_SET_NXDN_ANSWER:
+ 	case UI_SET_NXDN_MY_STATUS:
+@@ -1458,6 +1487,34 @@ bool ui_svc_traffic_key(uint8_t alg, uint16_t id, const uint8_t *key, uint8_t le
+ }
+ #endif
+ 
++#if RADIO_POCSAG_TX
++// POCSAG: our number, the destination, the rate and the function, in force at once and kept in the codeplug
++// (CODEPLUG_KEY_POCSAG, as radio_pocsag_load reads it) by a storage job
++static uint8_t pending_pocsag[8];
++
++static void pocsag_job(void *ctx)
++{
++	(void)ctx;
++	if (!codeplug_kv_set(CODEPLUG_KEY_POCSAG, pending_pocsag, sizeof pending_pocsag))
++		save_failed(TRN(STORE_ERR_CODEPLUG_WRITE, "Couldn't write the codeplug: not saved"));
++}
++
++static bool pocsag_post(const radio_pocsag_set_t *p)
++{
++	if (job_busy())
++		return false;
++	radio_pocsag_set_settings(p);
++	pending_pocsag[0] = (uint8_t)(p->ric >> 16);
++	pending_pocsag[1] = (uint8_t)(p->ric >> 8);
++	pending_pocsag[2] = (uint8_t)p->ric;
++	pending_pocsag[3] = (uint8_t)(p->to >> 16);
++	pending_pocsag[4] = (uint8_t)(p->to >> 8);
++	pending_pocsag[5] = (uint8_t)p->to;
++	pending_pocsag[6] = p->rate;
++	pending_pocsag[7] = p->fn;
++	return storage_job_post(pocsag_job, NULL);
++}
++#endif
+ #if CONFIG_NXDN_STATUS
+ // NXDN status calls' options: in force at once, and kept in the codeplug by a storage job
+ static uint8_t pending_nxdn_status[4];
+diff --git a/drivers/modem/hrc7000/hrc7000_air.c b/drivers/modem/hrc7000/hrc7000_air.c
+index 6122e56..26b723f 100644
+--- a/drivers/modem/hrc7000/hrc7000_air.c
++++ b/drivers/modem/hrc7000/hrc7000_air.c
+@@ -106,6 +106,26 @@ static bool raw_2400(const air_profile_t *p)
+ }
+ #endif
+ 
++#if CONFIG_DSTAR_TX_GMSK && CONFIG_POCSAG_TX
++// POCSAG (ITU-R M.584-2): 2-level NRZ at 512, 1200 or 2400 bit/s, 4.5 kHz deviation, played from the FM sample RAM
++// as dPMR is: the chip's own 4FSK path shapes and resamples for 4800 symbols/s, and a pager wants the plain levels
++static bool pocsag_profile(const air_profile_t *p)
++{
++	return p->levels == 2 && p->shape == AIR_SHAPE_NRZ && p->dev_outer_hz == 4500u &&
++	       (p->sym_rate == 512u || p->sym_rate == 1200u || p->sym_rate == 2400u);
++}
++#elif CONFIG_DSTAR_TX_GMSK
++static bool pocsag_profile(const air_profile_t *p) { (void)p; return false; }
++#endif
++
++#if CONFIG_DSTAR_TX_GMSK
++// The profiles played from the FM sample RAM, D-STAR's Gaussian path and the ones that borrow it
++static bool fm_ram_path(const air_profile_t *p)
++{
++	return gmsk_profile(p) || raw_2400(p) || pocsag_profile(p);
++}
++#endif
++
+ uint32_t hrc7000_air_tx_fit(const air_profile_t *p)
+ {
+ 	if (p->timing != AIR_TIMING_CONTINUOUS || (p->levels != 2 && p->levels != 4)) {
+@@ -125,6 +145,11 @@ uint32_t hrc7000_air_tx_fit(const air_profile_t *p)
+ 	if (p25_profile(p)) {
+ 		return AIR_FIT_TX;	// the standard's own pulse (hrc7000_tx4800.inc)
+ 	}
++#endif
++#if CONFIG_DSTAR_TX_GMSK && CONFIG_POCSAG_TX
++	if (pocsag_profile(p)) {
++		return AIR_FIT_TX | AIR_FIT_UNTESTED;	// the levels as dPMR's scale gives them; not yet measured on air
++	}
+ #endif
+ 	uint32_t f = AIR_FIT_TX;
+ 	if (p->sym_rate == 2400u) {
+@@ -438,12 +463,28 @@ enum { FSK4_TAIL = TX2400_TAPS + 2u, FSK4_LIMIT = 8u };
+ enum { P25_LIMIT = 15u };
+ #endif
+ 
++#if CONFIG_POCSAG_TX
++// The level reaches a symbol's within a bit; two bits of zero after the last take it down and clear the chip's delay
++// through the RAM. 15 on the limiter lets the 4.5 kHz levels through (about 4.1 kHz, P25's)
++// The modulation bytes are scaled to NRZ_BIAS_HZ instead of D-STAR's 1200 Hz setting: at that setting the FM sample
++// path saturated near 2.7 kHz (measured on the air, 2026-12-29), so the samples stay at the dPMR scale's size and
++// the bytes carry the rest. NRZ_COUNTS_PER_HZ_Q8 is the scale at the 1200 Hz setting (dPMR's 2446 counts for 1050
++// Hz would be 596), x 256; nrz_fill divides it by NRZ_BIAS_HZ / 1200
++enum { NRZ_TAIL = 2u, NRZ_LIMIT = 15u, NRZ_COUNTS_PER_HZ_Q8 = 570u, NRZ_BIAS_HZ = 3000u };
++// 570: 596 gave 4.7 kHz for 4.5 on the air (2026-12-29, RF-A), as the 4FSK tables' 4-5 % excess
++#endif
++
+ static unsigned gmsk_tail(const hrc7000_air_t *a)
+ {
+ #if CONFIG_DPMR_TX
+ 	if (a->gmsk.fsk4) {
+ 		return FSK4_TAIL;
+ 	}
++#endif
++#if CONFIG_POCSAG_TX
++	if (a->gmsk.nrz) {
++		return NRZ_TAIL;
++	}
+ #endif
+ 	return gmsk_raw_enabled(a) ? RFB_GMSK_TAIL : 8u;
+ }
+@@ -525,6 +566,46 @@ static void fsk4_fill(hrc7000_air_t *a, uint8_t half, uint32_t t)
+ }
+ #endif
+ 
++#if CONFIG_POCSAG_TX
++// 2-level NRZ at the profile's bit rate from 8 kHz samples: a bit clock in bit/s against 8000 (15.625, 6.67 or 3.33
++// samples a bit), each sample going half the way to the bit's level (a quarter at 512 bit/s, the whole way at 2400:
++// a bit is three samples there), a 0 the higher frequency. The level is dPMR's measured scale (RF-A; RF-B 17/21 of
++// it, as the 4FSK tables) for the profile's deviation
++static void nrz_fill(hrc7000_air_t *a, uint8_t half, uint32_t t)
++{
++	const int32_t num = a->dev->gmsk_rfb_raw ? 17 : 1, den = a->dev->gmsk_rfb_raw ? 21 : 1;
++	const int32_t outer = (int32_t)a->p->dev_outer_hz * (NRZ_COUNTS_PER_HZ_Q8 * 1200 / NRZ_BIAS_HZ) / 256 * num / den;
++	// 2400 bit/s is three samples a bit: half the swing, then the rest (a two-sample ramp); a bare step rang to
++	// 6 kHz through the chip's interpolation (measured on the air)
++	const unsigned rate = a->p->sym_rate, ease = rate <= 512u ? 2u : 1u;
++	const bool ramp = rate > 1200u;
++	volatile uint8_t *ram = gmsk_ram(a, half);
++	for (unsigned i = 0; i < HALF; i++) {
++		unsigned phase = a->gmsk.nrz_phase + rate;
++		if (phase >= 8000u) {
++			phase -= 8000u;
++			a->gmsk.history[0] = gmsk_next_symbol(a, t);
++		}
++		a->gmsk.nrz_phase = (uint16_t)phase;
++		int32_t target = a->gmsk.history[0] * outer, level = a->gmsk.nrz_level;
++		int32_t remain = target - level, step = remain >> ease;
++		if (step == 0 || (ramp && (remain < 0 ? -remain : remain) <= (target < 0 ? -target : target))) {
++			level = target;	// the last few counts at once: the level settles, no slow creep
++		} else {
++			level += step;
++		}
++		a->gmsk.nrz_level = (int16_t)level;
++		uint16_t pcm = (uint16_t)(int16_t)level;
++		ram[2u * i] = (uint8_t)(pcm >> 8);
++		ram[2u * i + 1u] = (uint8_t)pcm;
++	}
++	a->st.tx_slots++;
++	if (a->gmsk.zero_symbols == NRZ_TAIL) {
++		a->gmsk.end_half = half;
++	}
++}
++#endif
++
+ static void gmsk_fill(hrc7000_air_t *a, uint8_t half, uint32_t t)
+ {
+ #if CONFIG_DPMR_TX
+@@ -532,6 +613,12 @@ static void gmsk_fill(hrc7000_air_t *a, uint8_t half, uint32_t t)
+ 		fsk4_fill(a, half, t);
+ 		return;
+ 	}
++#endif
++#if CONFIG_POCSAG_TX
++	if (a->gmsk.nrz) {
++		nrz_fill(a, half, t);
++		return;
++	}
+ #endif
+ 	const uint16_t (*pulse)[8] = a->p->shape_param == 45u ? gmsk_pulse_bt45 : gmsk_pulse_bt50;
+ 	const bool raw = gmsk_raw_enabled(a);
+@@ -624,6 +711,10 @@ static void gmsk_begin(hrc7000_air_t *a)
+ #if CONFIG_P25
+ 	a->gmsk.p25 = p25_profile(a->p);
+ #endif
++#endif
++#if CONFIG_POCSAG_TX
++	a->gmsk.nrz = pocsag_profile(a->p);
++	a->gmsk.nrz_phase = 8000u - a->p->sym_rate;	// the first sample takes the first bit
+ #endif
+ 	a->gmsk.mask = r(a, C7_SYS_INTERP_MASK);
+ 	a->gmsk.bandwidth = r(a, C7_FM_BANDWIDTH);
+@@ -649,6 +740,11 @@ static void gmsk_begin(hrc7000_air_t *a)
+ 	if (a->gmsk.fsk4 && (coef >> 16) < limit) {
+ 		coef = (coef & 0xFFFFu) | (limit << 16);
+ 	}
++#endif
++#if CONFIG_POCSAG_TX
++	if (a->gmsk.nrz && (coef >> 16) < NRZ_LIMIT) {
++		coef = (coef & 0xFFFFu) | ((uint32_t)NRZ_LIMIT << 16);
++	}
+ #endif
+ 	w(a, C7_FM_DEV_COEF, coef);
+ 	a->dev->gmsk_raw_active = raw;
+@@ -1041,20 +1137,23 @@ bool hrc7000_air_tx_begin(hrc7000_air_t *a)
+ 		air_profile_t mod = *a->p;
+ 		bool own_path = false;
+ #if CONFIG_DSTAR_TX_GMSK
+-		own_path = gmsk_profile(a->p) || raw_2400(a->p);
++		own_path = fm_ram_path(a->p);
+ #endif
+ 		if (!own_path && a->dev->dmr_dev_hz != 0u) {
+ 			// The board's DMR bytes give another outer deviation than the driver's measurement: scale to it
+ 			uint32_t d = ((uint32_t)mod.dev_outer_hz * HRC7000_AIR_DMR_DEV_HZ + a->dev->dmr_dev_hz / 2u) / a->dev->dmr_dev_hz;
+ 			mod.dev_outer_hz = (uint16_t)(d > 0xFFFFu ? 0xFFFFu : d);
+ 		}
+-#if CONFIG_DSTAR_TX_GMSK && CONFIG_DPMR_TX
++#if CONFIG_DSTAR_TX_GMSK
+ 		if (raw_2400(a->p)) {
+ 			mod.dev_outer_hz = 1200u;	// the 2400 and 4800 tables' counts are for D-STAR's setting
+ 		}
++#if CONFIG_POCSAG_TX
++		if (pocsag_profile(a->p)) {
++			mod.dev_outer_hz = NRZ_BIAS_HZ;	// NRZ: larger modulation bytes, smaller samples (nrz_fill)
++		}
+ #endif
+-#if CONFIG_DSTAR_TX_GMSK
+-		if (!(a->dev->gmsk_rfb_raw && (gmsk_profile(a->p) || raw_2400(a->p))))
++		if (!(a->dev->gmsk_rfb_raw && fm_ram_path(a->p)))
+ #endif
+ 			w(a, C7_RF_MOD_BIAS, hrc7000_air_mod_bias(&mod, a->mod_bias));
+ 		a->t_begin = now(a);
+@@ -1063,7 +1162,7 @@ bool hrc7000_air_tx_begin(hrc7000_air_t *a)
+ 		a->pa = false;
+ 		a->tx = HRC7000_AIR_START;
+ #if CONFIG_DSTAR_TX_GMSK
+-		if (gmsk_profile(a->p) || raw_2400(a->p)) {
++		if (fm_ram_path(a->p)) {
+ 			gmsk_begin(a);
+ 			unlock(a);
+ 			return true;
+diff --git a/drivers/modem/hrc7000/hrc7000_air.h b/drivers/modem/hrc7000/hrc7000_air.h
+index f2d09f7..86f0575 100644
+--- a/drivers/modem/hrc7000/hrc7000_air.h
++++ b/drivers/modem/hrc7000/hrc7000_air.h
+@@ -134,6 +134,11 @@ typedef struct hrc7000_air {
+ #if CONFIG_DPMR_TX
+ 		bool fsk4;	// dPMR's 4 levels at 2400 symbols/s (hrc7000_tx2400.inc), else D-STAR's 2
+ 		bool p25;	// ... P25 C4FM at 4800 (hrc7000_tx4800.inc)
++#endif
++#if CONFIG_POCSAG_TX
++		bool nrz;	// POCSAG: 2 levels, no pulse shaping, at 512, 1200 or 2400 bit/s (nrz_fill)
++		uint16_t nrz_phase;	// the bit clock, in bits per second against 8000
++		int16_t nrz_level;	// the sample on its way to the symbol's level
+ #endif
+ 	} gmsk;
+ #endif
+diff --git a/tests/host/Makefile b/tests/host/Makefile
+index 7ad20a5..199468c 100644
+--- a/tests/host/Makefile
++++ b/tests/host/Makefile
+@@ -553,6 +553,15 @@ radioCoreTestAirInterop: $(RCINTEROP) $(wildcard $(CORE)/radio/*.h) $(wildcard $
+ 		-DCONFIG_P25=1 -DCONFIG_NXDN=1 -DCONFIG_NXDN_STATUS=1 -DCONFIG_YSF=1 -DCONFIG_AIR_RAW=1 -DHAL_VOCODER_LEND_BYTES=0x4000 \
+ 		-o $@ $(RCINTEROP) -lm
+ 
++# POCSAG pages sent from an FM channel (CONFIG_POCSAG_TX): the interop build with the pager receiver (CONFIG_CW) and the
++# transmitter, which borrows the air interface
++TESTS += radioCoreTestPocsagTx
++RCPOCSAG := $(sort $(RCINTEROP) $(CORE)/radio/cw_rx.c $(CORE)/radio/cw_audio.c $(CORE)/radio/radio_pocsag.c)
++radioCoreTestPocsagTx: $(RCPOCSAG) $(wildcard $(CORE)/radio/*.h) $(wildcard $(CORE)/air/*.h) $(wildcard $(CORE)/aprs/*.h)
++	$(CC) $(CFLAGS) $(CORE_HAL) -I. -DDMR_RX_TRACE=0 -DCONFIG_DMR_IP_GATEWAY=0 -DCONFIG_SFR=1 -DCONFIG_APRS=1 -DCONFIG_MDC1200=1 \
++		-DCONFIG_P25=1 -DCONFIG_NXDN=1 -DCONFIG_NXDN_STATUS=1 -DCONFIG_YSF=1 -DCONFIG_AIR_RAW=1 -DHAL_VOCODER_LEND_BYTES=0x4000 \
++		-DCONFIG_CW=1 -DCONFIG_POCSAG_TX=1 -o $@ $(RCPOCSAG) -lm
++
+ # The same with APRS over DMR only (CONFIG_APRS_AFSK=0): the engine and the DMR backend, nothing of AX.25 compiled
+ TESTS   += radioCoreTestAprsDmr
+ RCAPRSD := $(RCORE) $(CORE)/aprs/aprs.c $(CORE)/aprs/aprs_dmr.c $(CORE)/aprs/aprs_host.c $(CORE)/aprs/aprs_fmt.c \
+@@ -931,7 +940,7 @@ run-utm: utmTest
+ uiSignalToolsTest: UIFLAGS += -DCONFIG_DTMF_MEMORY=1
+ uiSignalToolsTest: uiSignalToolsTest.c $(UIDEPS)
+ 	$(CC) $(UIFLAGS) -DCONFIG_UI_KAWAII=1 -DCONFIG_FONT_AA=1 -DCONFIG_FONT_BIG=1 -DCONFIG_MONITOR_SCAN=1 -DCONFIG_CW=1 -DCONFIG_P25=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 \
+-		-o $@ uiSignalToolsTest.c $(UIAPP) -lz -lm
++		-DCONFIG_POCSAG_TX=1 -o $@ uiSignalToolsTest.c $(UIAPP) -lz -lm
+ 
+ TESTS += uiFlowTestReplay
+ uiFlowTestReplay: uiFlowTest.c $(UIDEPS)
+@@ -1507,7 +1516,7 @@ hrc7000DmrTest: hrc7000DmrTest.c $(HRC7)/hrc7000_dmr.c $(HRC7)/hrc7000_cach.c $(
+ # chip (the soft modem is the test's own stand-in: airSoftmodemTest covers the real one)
+ TESTS   += hrc7000AirTest
+ hrc7000AirTest: hrc7000AirTest.c fuzz.h $(HRC7)/hrc7000_air.c $(HRC7)/hrc7000_air.h $(HRC7)/hrc7000_dmr.c $(HRC7)/hrc7000.c $(ROOT)/hal/hal_air.h $(CORE)/dmr/call/dmr_lc.c
+-	$(CC) $(CFLAGS) -I$(ROOT)/hal -Wshadow -DCONFIG_P25=1 -DCONFIG_DSTAR=1 -DCONFIG_DSTAR_TX_GMSK=1 -o $@ hrc7000AirTest.c $(HRC7)/hrc7000_air.c $(HRC7)/hrc7000_dmr.c $(HRC7)/hrc7000.c \
++	$(CC) $(CFLAGS) -I$(ROOT)/hal -Wshadow -DCONFIG_P25=1 -DCONFIG_DSTAR=1 -DCONFIG_DSTAR_TX_GMSK=1 -DCONFIG_POCSAG_TX=1 -o $@ hrc7000AirTest.c $(HRC7)/hrc7000_air.c $(HRC7)/hrc7000_dmr.c $(HRC7)/hrc7000.c \
+ 		$(CORE)/dmr/fec/dmrFec.c $(CORE)/dmr/call/dmr_lc.c -lm
+ 
+ # The HR_C7000 BS outbound (drivers/modem/hrc7000/hrc7000_bs.c, split duplex TX half), and the slot engine's suite again
+diff --git a/tests/host/hrc7000AirTest.c b/tests/host/hrc7000AirTest.c
+index b984d5a..4d9d2c8 100644
+--- a/tests/host/hrc7000AirTest.c
++++ b/tests/host/hrc7000AirTest.c
+@@ -1189,6 +1189,77 @@ static void test_fsk2400_raw(bool rf_a)
+ 	hrc7000_air_close(A, true);
+ }
+ #endif
++
++#if CONFIG_POCSAG_TX
++// POCSAG's 2-level NRZ at 1200 bit/s from the FM sample RAM: 20 samples for 3 bits, the levels dPMR's scale gives
++// for 4.5 kHz, a 0 (dibit 01) the positive one, the limiter at 15, and the end two bits after the last
++static void test_pocsag_raw(bool rf_a)
++{
++	setup();
++	dev.gmsk_rfb_raw = !rf_a;
++	dev.gmsk_rfa_raw = rf_a;
++	prof.sym_rate = 1200;
++	prof.levels = 2;
++	prof.shape = AIR_SHAPE_NRZ;
++	prof.shape_param = 0;
++	prof.sinc = false;
++	prof.dev_outer_hz = 4500;
++	CHECK(hrc7000_air_tx_fit(&prof) == (AIR_FIT_TX | AIR_FIT_UNTESTED));
++	prof.sym_rate = 512;
++	CHECK(hrc7000_air_tx_fit(&prof) == (AIR_FIT_TX | AIR_FIT_UNTESTED));
++	prof.sym_rate = 2400;
++	CHECK(hrc7000_air_tx_fit(&prof) == (AIR_FIT_TX | AIR_FIT_UNTESTED));
++	prof.sym_rate = 1200;
++	prof.dev_outer_hz = 4000;
++	CHECK((hrc7000_air_tx_fit(&prof) & AIR_FIT_UNTESTED) == 0);	// another deviation: the chip's own 4FSK path
++	prof.dev_outer_hz = 4500;
++	dev.dmr_dev_hz = 1905;
++	CHECK(hrc7000_air_open(A, &prof, AIR_FIT_TX, on_event, NULL));
++	// 24 bits of 0 (dibit 01: +), then 24 of 1 (11: -) and 12 of 0 again: the last chunk
++	air_tx_chunk_t c = { .nsyms = 24 };
++	memset(c.syms, 0x55, 6);
++	CHECK(hrc7000_air_tx_queue(A, &c));
++	air_tx_chunk_t d = { .nsyms = 36, .flags = AIR_TX_LAST };
++	memset(d.syms, 0xFF, 6);
++	memset(d.syms + 6, 0x55, 3);
++	CHECK(hrc7000_air_tx_queue(A, &d));
++	CHECK(hrc7000_air_tx_begin(A));
++	CHECK(dev.gmsk_raw_active && REG(C7_WORK_MODE) == C7_WORK_MODE_FM && REG(C7_FM_PTT) == 1);
++	CHECK((REG(C7_FM_DEV_COEF) >> 16) == 15u && (REG(C7_FM_DEV_COEF) & 0xFFFFu) == 0x0A25u);	// the limiter at P25's
++	air_profile_t mod = prof;
++	mod.dev_outer_hz = 3000;	// NRZ's modulation bytes: 3000 Hz's, the samples at the 1200 Hz setting's scale x 1200 / 3000
++	CHECK(REG(C7_RF_MOD_BIAS) == (rf_a ? hrc7000_air_mod_bias(&mod, DMR_MOD_BIAS) : DMR_MOD_BIAS));
++	fm_tx_half(2);
++	fm_tx_half(1);
++	const uint8_t *ram = &buf[C7_TX_RAM + 0x30u];
++	const int outer = rf_a ? 4500 * (570 * 1200 / 3000) / 256 : 4500 * (570 * 1200 / 3000) / 256 * 17 / 21;	// 4007 counts at the 3000 Hz bias setting, or RF-B's 17/21
++	// The first bit's level from sample 0: half the way at once, seven eighths by the third sample, within 3 % by the
++	// seventh (the next bit starts there)
++	int16_t v0 = (int16_t)((uint16_t)ram[0] << 8 | ram[1]);
++	int16_t v2 = (int16_t)((uint16_t)ram[4] << 8 | ram[5]);
++	int16_t v6 = (int16_t)((uint16_t)ram[12] << 8 | ram[13]);
++	CHECK(v0 > 0 && v0 <= outer / 2 && v2 > outer * 3 / 4 && v6 >= outer - outer / 32);
++	// 24 bits of + are 160 samples: the step down starts at sample 160, within 2 % by 170
++	int16_t v159 = (int16_t)((uint16_t)ram[2u * 159u] << 8 | ram[2u * 159u + 1u]);
++	int16_t v170 = (int16_t)((uint16_t)ram[2u * 170u] << 8 | ram[2u * 170u + 1u]);
++	CHECK(v159 == outer && v170 <= -(outer - outer / 64));
++	int max = 0, min = 0;
++	for (unsigned i = 0; i < HALF; i++) {
++		int16_t v = (int16_t)((uint16_t)ram[2u * i] << 8 | ram[2u * i + 1u]);
++		if (v > max) max = v;
++		if (v < min) min = v;
++	}
++	CHECK(max == outer && min == -outer);	// no overshoot: plain levels
++	unsigned halves = 0;
++	while (rf_state && halves < 12u) {
++		fm_tx_half(halves % 2u ? 1 : 2);
++		halves++;
++	}
++	CHECK(!rf_state && count_ev(AIR_EV_TX_DONE) == 1 && count_ev(AIR_EV_TX_UNDERRUN) == 0);
++	CHECK(!dev.gmsk_raw_active && REG(C7_RF_MOD_BIAS) == DMR_MOD_BIAS);
++	hrc7000_air_close(A, true);
++}
++#endif
+ #endif
+ 
+ int main(void)
+@@ -1212,6 +1283,10 @@ int main(void)
+ #if CONFIG_DPMR_TX
+ 	test_fsk2400_raw(true);
+ 	test_fsk2400_raw(false);
++#endif
++#if CONFIG_DSTAR_TX_GMSK && CONFIG_POCSAG_TX
++	test_pocsag_raw(true);
++	test_pocsag_raw(false);
+ 	test_p25_raw(true);
+ 	test_p25_raw(false);
+ #endif
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index 76cda2e..05a3d3b 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -450,6 +450,10 @@ typedef struct {
+ 	uint32_t keyed_violations;	// board.air modulated with the transmitter off (hal_air.h rule 3)
+ } fake_air_t;
+ static fake_air_t fair[2];
++#if RADIO_POCSAG_TX
++static uint8_t pocsag_sent[4096];	// the dibits the radio sent on a POCSAG session, in order
++static uint16_t pocsag_sent_n;
++#endif
+ static uint32_t air_clock_step;		// microseconds board.air's clock moves at each read (a slow codec, test_m17)
+ #if (CONFIG_P25 && CONFIG_NXDN && CONFIG_YSF) || CONFIG_M17 || CONFIG_DSTAR
+ static const char *interop_dir;
+@@ -596,6 +600,11 @@ static void air_step1(uint8_t i)
+ #endif
+ 	memmove(p->q, p->q + 1, (size_t)(--p->qn) * sizeof(c));
+ 	p->sent += c.nsyms;
++#if RADIO_POCSAG_TX
++	if (i == 0 && radio_pocsag_running())
++		for (uint16_t n = 0; n < c.nsyms && pocsag_sent_n < sizeof pocsag_sent; n++)
++			pocsag_sent[pocsag_sent_n++] = air_sym_get(c.syms, n);
++#endif
+ #if CONFIG_P25_TRUNK
+ 	if (i == 0 && site.on && hw.tx_hz == site.cc_in_hz) {
+ 		site_inbound(c.syms, c.nsyms, (c.flags & AIR_TX_LAST) != 0);	// the site's receiver, not the far radio
+@@ -618,6 +627,10 @@ static uint32_t air_fit(uint8_t i, const air_profile_t *pr)
+ 	if (air_nofit) {
+ 		return 0;
+ 	}
++#if RADIO_POCSAG_TX
++	if (pr->levels == 2 && pr->shape == AIR_SHAPE_NRZ)
++		return AIR_FIT_TX | AIR_FIT_UNTESTED;	// POCSAG: as the HR_C7000 provider answers (hrc7000_air_tx_fit)
++#endif
+ 	return pr->sym_rate == 4800 ? AIR_FIT_RX | AIR_FIT_TX | AIR_FIT_SOFT : pr->sym_rate == 2400 ? air_fit2400[i] : 0;
+ }
+ static bool air_open(uint8_t i, const air_profile_t *pr, air_event_cb_t cb, void *ctx)
+@@ -4673,6 +4686,9 @@ void radio_set_settings(const radio_settings_t *s) { radio_sm_set_settings(&sm,
+ void radio_req_monitor(bool down) { req(RREQ_MONITOR, down); }
+ bool radio_req_monitor_toggle(bool from_hold) { req(RREQ_MONITOR_TOGGLE, from_hold); return true; }
+ void radio_req_reload(void) { req(RREQ_RELOAD, 0); }
++#if RADIO_POCSAG_TX
++void radio_req_pocsag_send(void) { req(RREQ_POCSAG_SEND, 0); }
++#endif
+ void radio_req_volume(uint8_t step) { req(RREQ_VOLUME, step); }
+ void radio_req_volume_override(int8_t step) { req(RREQ_VOLUME_OVERRIDE, step); }
+ void radio_req_volume_hold(bool hold) { req(RREQ_VOLUME_HOLD, hold); }
+@@ -16636,6 +16652,76 @@ static void test_pocsag(void)
+ 	CHECK(!fm_capture && !sm.data_rx && !sm.view.cw.data_mode);
+ }
+ 
++#if RADIO_POCSAG_TX
++// POCSAG pages: one to our number lands in Messages (and in the pager list as every page does); ours goes out on the
++// FM channel through the air interface, the board in its digital mode for the burst and the pager receiver back after
++static void test_pocsag_tx(void)
++{
++	aprs_msg_t m;
++	radio_pocsag_set_t ps = { .ric = 2000120, .to = 2000121, .rate = RADIO_POCSAG_1200, .fn = 3 };
++	setup_codeplug();
++	start();
++	radio_pocsag_set_settings(&ps);
++	uint8_t before = aprs_msg_count();
++	int tx = hw.tx_calls;
++	req(RREQ_CW_TOOL, CW_RX_POCSAG);
++	CHECK(fm_capture && sm.view.cw.data_mode == RADIO_DATA_POCSAG);
++	pocsag_burst(250016, "NOT OURS", 0);	// 2000128
++	CHECK(sm.view.cw.pocsag_last == 1 && aprs_msg_count() == before);
++	pocsag_burst(250015, "HELLO EA1NK", 0);	// 2000120: ours
++	CHECK(sm.view.cw.pocsag_last == 2 && aprs_msg_count() == before + 1 && aprs_msg(0, &m) && m.pocsag && !m.ysf && !m.nxdn);
++	CHECK(strcmp(m.from, "POCSAG") == 0 && strcmp(m.to, "2000120") == 0 && strcmp(m.text, "HELLO EA1NK") == 0);
++	pocsag_burst(250015, "HELLO EA1NK", 0);	// the network's repeat: the receiver itself lists it once
++	CHECK(sm.view.cw.pocsag_last == 2 && aprs_msg_count() == before + 1);
++	CHECK(radio_pocsag_number("2000120 D1 x") == 2000120 && radio_pocsag_number("200012 D1") == UINT32_MAX);
++	// Ours: sent while the pager receiver listens; it gives way and comes back
++	radio_pocsag_text_set(2000121, "HOLA");
++	pocsag_sent_n = 0;
++	req(RREQ_POCSAG_SEND, 0);
++	CHECK(radio_pocsag_running() && sm.view.state == RS_TX && hw.keyed && hw.tx_calls == tx + 1 && !fm_capture);
++	CHECK(sm.view.cw.pocsag_tx == RADIO_POCSAG_TX_SENDING && fair[0].begins == 1 && fair[0].keyed_violations == 0);
++	run(1500);
++	CHECK(!radio_pocsag_running() && sm.view.state == RS_IDLE && !hw.keyed && fair[0].aborts == 0 && fair[0].underruns == 0);
++	CHECK(sm.view.cw.pocsag_tx == RADIO_POCSAG_TX_SENT && fm_capture && sm.view.cw.data_mode == RADIO_DATA_POCSAG);
++	CHECK(sm.board_mode == RADIO_MODE_FM && hw.rx_hz == sm.view.ch.rx_hz);
++	// What went out: 576 reversals, the sync word, the address of 2000121 in frame 1 (its two idle words before it)
++	// and the text in two words, idle words to the batch's end: 18 + 17 words
++	CHECK(pocsag_sent_n == 35u * 32u);
++	uint32_t w = 0;
++	for (unsigned n = 0; n < pocsag_sent_n; n++) {
++		unsigned bit = pocsag_sent[n] == 3u;	// 11 is the lower frequency: a 1
++		CHECK(pocsag_sent[n] == 1u || pocsag_sent[n] == 3u);
++		if (n < 576u) {
++			CHECK(bit == (~n & 1u));
++			continue;
++		}
++		w = w << 1 | bit;
++		if ((n - 576u) % 32u != 31u)
++			continue;
++		unsigned k = (n - 576u) / 32u;
++		if (k == 0)
++			CHECK(w == 0x7cd215d8u);
++		else if (k == 3)
++			CHECK(w == pocsag_code((2000121u >> 3) << 2 | 3u));
++		else if (k == 4 || k == 5)
++			CHECK(w >> 31);	// the text
++		else
++			CHECK(w == 0x7a89c197u);
++	}
++	// Refused where it can't go (here, TX inhibited): nothing keyed, the pager receiver on again
++	radio_pocsag_text_set(2000121, "X");
++	sm.set.tx_inhibit = true;
++	tx = hw.tx_calls;
++	req(RREQ_POCSAG_SEND, 0);
++	CHECK(!radio_pocsag_running() && sm.view.cw.pocsag_tx == RADIO_POCSAG_TX_REFUSED && hw.tx_calls == tx);
++	CHECK(fm_capture && sm.view.cw.data_mode == RADIO_DATA_POCSAG && sm.view.state != RS_TX);
++	sm.set.tx_inhibit = false;
++	req(RREQ_CW_TOOL, CW_RX_STOP);
++	CHECK(!fm_capture && !sm.data_rx);
++	radio_pocsag_set_settings(&(radio_pocsag_set_t){ 0 });
++}
++#endif
++
+ static void test_cw_audio_receive(void)
+ {
+ 	static const uint8_t speeds[] = { 5, 20, 40 };
+@@ -16908,6 +16994,9 @@ int main(int argc, char **argv)
+ 	test_acars();
+ 	test_ais();
+ 	test_pocsag();
++#if RADIO_POCSAG_TX
++	test_pocsag_tx();
++#endif
+ 	test_cw_audio_receive();
+ 	test_cw_rf();
+ #endif
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index 688e900..9914722 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -803,6 +803,14 @@ int32_t ui_svc_setting_get(uint8_t id)
+ #if CONFIG_DMR_REPLAY
+ 	if (id == UI_SET_DMR_REPLAY)
+ 		return view.dmr.replay_enabled;
++#endif
++#if RADIO_POCSAG_TX
++	if (id >= UI_SET_POCSAG_RIC && id <= UI_SET_POCSAG_FN) {	// as ui_svc_storage reads them: the radio's
++		radio_pocsag_set_t p;
++		radio_pocsag_settings(&p);
++		return id == UI_SET_POCSAG_RIC ? (int32_t)p.ric : id == UI_SET_POCSAG_TO ? (int32_t)p.to :
++		       id == UI_SET_POCSAG_RATE ? p.rate : p.fn;
++	}
+ #endif
+ 	return id >= UI_SET_RAM_COUNT && id < UI_SET_COUNT ? sim_late[id - UI_SET_RAM_COUNT] : ui_svc_ram_get(id);
+ }
+@@ -812,6 +820,22 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
+ #if CONFIG_DMR_REPLAY
+ 	if (id == UI_SET_DMR_REPLAY)
+ 		return radio_req_dmr_replay(value ? RADIO_DMR_REPLAY_ON : RADIO_DMR_REPLAY_OFF);
++#endif
++#if RADIO_POCSAG_TX
++	if (id >= UI_SET_POCSAG_RIC && id <= UI_SET_POCSAG_FN) {
++		radio_pocsag_set_t p;
++		radio_pocsag_settings(&p);
++		if (id == UI_SET_POCSAG_RIC)
++			p.ric = (uint32_t)value;
++		else if (id == UI_SET_POCSAG_TO)
++			p.to = (uint32_t)value;
++		else if (id == UI_SET_POCSAG_RATE)
++			p.rate = (uint8_t)value;
++		else
++			p.fn = (uint8_t)value;
++		radio_pocsag_set_settings(&p);
++		return true;
++	}
+ #endif
+ 	if (id == UI_SET_VFO_SCAN_LOW || id == UI_SET_VFO_SCAN_HIGH)
+ 		return true;	// ui_svc_apply updates the radio-owned value
+@@ -1635,6 +1659,22 @@ void radio_req_nxdn_status(uint8_t kind)
+ }
+ #endif
+ 
++#if RADIO_POCSAG_TX
++// POCSAG pages of ours: the settings in RAM, the page asked for kept for the test to read
++static radio_pocsag_set_t sim_pocsag = { .rate = RADIO_POCSAG_1200, .fn = 3 };
++unsigned sim_pocsag_sends;
++uint32_t sim_pocsag_ric;
++char sim_pocsag_text[RADIO_POCSAG_TEXT_MAX + 1];
++void radio_pocsag_settings(radio_pocsag_set_t *out) { *out = sim_pocsag; }
++void radio_pocsag_set_settings(const radio_pocsag_set_t *s) { sim_pocsag = *s; }
++void radio_pocsag_text_set(uint32_t ric, const char *text)
++{
++	sim_pocsag_ric = ric;
++	str_copy(sim_pocsag_text, sizeof sim_pocsag_text, text);
++}
++void radio_req_pocsag_send(void) { sim_pocsag_sends++; }
++#endif
++
+ #if CONFIG_SMART_NAV
+ static ui_backtrack_t sim_backtrack;
+ bool ui_svc_backtrack(ui_backtrack_t *b, bool save)	// in RAM, as the radio's would read back
+@@ -2755,6 +2795,18 @@ bool ui_svc_nxdn_text(const char *to, const char *text)
+ 	return true;
+ }
+ 
++#if RADIO_POCSAG_TX
++unsigned sim_pocsag_texts;
++char sim_pocsag_to[16];
++bool ui_svc_pocsag_text(const char *to, const char *text)
++{
++	str_copy(sim_pocsag_to, sizeof sim_pocsag_to, to);
++	str_copy(sim_pocsag_text, sizeof sim_pocsag_text, text);
++	sim_pocsag_texts++;
++	return true;
++}
++#endif
++
+ #if CONFIG_M17
+ static char sim_m17_text[UI_M17_TEXT_MAX + 1];
+ bool ui_svc_m17_text(char text[UI_M17_TEXT_MAX + 1], bool save)	// in RAM, as the radio's would read back
+diff --git a/tests/host/uiSignalToolsTest.c b/tests/host/uiSignalToolsTest.c
+index 979b9d0..6e4bae7 100644
+--- a/tests/host/uiSignalToolsTest.c
++++ b/tests/host/uiSignalToolsTest.c
+@@ -477,6 +477,72 @@ static void vdl2_test(const sim_geom_t *screen)
+ 	CHECK(run("back expect:screen=vdl2 back") && !sim_view()->cw.data_mode && sim_rec.tx_count == 0);
+ }
+ 
++#if RADIO_POCSAG_TX
++extern unsigned sim_pocsag_texts;
++extern char sim_pocsag_to[16];
++extern char sim_pocsag_text[];
++// POCSAG pages of ours: Settings > Modes > POCSAG keeps our number and the destination (past a row's int16_t); Messages
++// offers a new page on an FM channel, composed to that destination, and sends it
++static void pocsag_tx_test(const sim_geom_t *screen)
++{
++	const ui_scr_def_t *list = ui_scr[SCR_MESSAGES], *group = ui_scr[SCR_GROUP];
++	ui_item_t item = {0};
++	radio_pocsag_set_t p;
++	sim_reset(screen, SIM_MAP_K);
++	CHECK(run("dlmode:fm ok up ok expect:screen=group expect:shows=FM expect:shows=POCSAG"));
++	uint16_t n = group->count(), row = n;
++	for (uint16_t i = 0; i < n; i++) {	// the Modes list: its rows depend on the build
++		group->item(i, &item);
++		if (strcmp(item.label, "POCSAG") == 0)
++			row = i;
++	}
++	CHECK(row < n);
++	if (row < n)
++		group->select(row, false);
++	CHECK(run("wait:100 expect:screen=group expect:shows=My_RIC expect:shows=Send_to_RIC expect:shows=1200_bit/s"));
++	CHECK(run("ok 2 0 0 0 1 2 0 ok expect:shows=2000120"));
++	radio_pocsag_settings(&p);
++	CHECK(p.ric == 2000120u);
++	CHECK(run("down ok 2 0 0 0 1 2 1 ok expect:shows=2000121"));
++	radio_pocsag_settings(&p);
++	CHECK(p.to == 2000121u && p.rate == RADIO_POCSAG_1200 && p.fn == 3);
++	CHECK(run("expect:focus=Send_to_RIC"));
++	CHECK(run("down expect:focus=Bit_rate"));
++	CHECK(run("ok expect:screen=group expect:focus=Bit_rate expect:shows=2400_bit/s"));	// OK turns a list's value
++	CHECK(run("ok expect:shows=512_bit/s"));
++	radio_pocsag_settings(&p);
++	CHECK(p.rate == RADIO_POCSAG_512);
++	sim_reset(screen, SIM_MAP_K);
++	CHECK(run("dlmode:fm"));
++	ui_push(SCR_MESSAGES, 0);
++	n = list->count();
++	row = n;
++	for (uint16_t i = 0; i < n; i++) {
++		list->item(i, &item);
++		if (strcmp(item.label, "New POCSAG page") == 0)
++			row = i;
++	}
++	CHECK(row < n);
++	if (row < n)
++		list->select(row, false);
++	CHECK(run("wait:100 expect:screen=compose expect:shows=To_RIC expect:shows=2000121"));
++	unsigned sends = sim_pocsag_texts;
++	CHECK(run("down ok"));	// the first canned text, to the destination
++	CHECK(sim_pocsag_texts == sends + 1 && strcmp(sim_pocsag_to, "2000121") == 0 && sim_pocsag_text[0] != 0);
++	// Not on a digital channel
++	CHECK(run("dlmode:dmr"));
++	ui_push(SCR_MESSAGES, 0);
++	n = list->count();
++	row = n;
++	for (uint16_t i = 0; i < n; i++) {
++		list->item(i, &item);
++		if (strcmp(item.label, "New POCSAG page") == 0)
++			row = i;
++	}
++	CHECK(row == n);
++}
++#endif
++
+ #if CONFIG_DTMF_MEMORY
+ static uint8_t selected_slot;
+ void radio_req_dtmf_memory(uint8_t slot) { selected_slot = slot; }
+@@ -614,6 +680,9 @@ int main(void)
+ 	dtmf_power_test(screen);
+ #endif
+ 	vdl2_test(screen);
++#if RADIO_POCSAG_TX
++	pocsag_tx_test(screen);
++#endif
+ 	signal_tools_access_test(screen);
+ 	acars_test(screen);
+ 	ais_test(screen);

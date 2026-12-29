@@ -51,6 +51,32 @@ step compared with the one sent, settles the cause (tools in `tools/fork/vdl2_fo
 **The audio / FM discriminator path is closed for VDL2 on this radio.** Only a real IF or I/Q point, or an external SDR,
 would reopen it.
 
+## A shape detector, in simulation (28 December 2026)
+
+The campaign left one question open: whether the shape of the pulse the chip leaves on a 180 degree step, even with
+the integral of a 135 degree one, tells them apart. `tools/fork/vdl2_forense/modelo_chip.py` tests it in simulation,
+without the radio: D8PSK with the standard's pulse, an IF filter, a limiter-discriminator at an internal rate, a
+deviation clip (the nonlinearity that fits what was measured: a residual always against the step's sign, about two
+samples wide), the measured audio roll-off and 32 kHz. On that output it compares the firmware's detector (the
+symbol's integral) with a Viterbi over shape templates per step triple, each half turn's own way round learnt, trained
+on the simulation itself: the best possible case, the exact model and as much training as one likes.
+
+| Model (25 dB) | Integral: 180 degree wrong | Shape Viterbi: 180 degree wrong | Viterbi: the rest wrong |
+|---|---|---|---|
+| Linear, no clip | 0.6 % | 0 % | 0.1 % |
+| Clip at 5.6 kHz, discriminator at 64 kHz | 100 % | 27 % | 3.9 % (the 135 degree ones) |
+| Clip at 7 kHz, 6 kHz IF, discriminator at 64 kHz | 92 % | 33 % | 0.8 % |
+| The same, trained on 16 bursts of 300 symbols (what a campaign gives) | 93 % | 58 % | 1.2 % |
+| Clip at 9 kHz, 10 kHz IF | 99 % | 42 % | 0.3 % |
+
+With any clip, the Viterbi leaves at least a quarter of the 180 degree steps wrong: 3.5 % symbol errors from them
+alone, ten times what the Reed-Solomon corrects. No clip model fully reproduces the integral measured on the radio
+(3.31; the models give 1.5 to 2.5), so the chip keeps somewhat more than they assume, but the shape that remains, at 3
+samples per symbol and 9 kHz of audio, does not separate 180 from 135 degrees. It is a simulation, not a measurement:
+`analyze.py` now carries the same detector (the "shape Viterbi" row) to run on the 26 December campaign's captures,
+which are the definitive test; with 8 bursts of each kind it is short of data (on the linear simulation it fails 35 %
+with 8 and 0.9 % with 16), so that campaign should be `--n 16` or more. It does not change the conclusion.
+
 ## Known limits
 
 | Limit | What happens |

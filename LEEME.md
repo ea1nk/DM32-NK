@@ -6,7 +6,7 @@ Firmware abierto para el **Baofeng DM-32UV**, de **EA1NK**.
 
 - **Voz:** DMR, NXDN, YSF, M17, D-STAR, dPMR y FM, y P25 en la imagen normal. **Solo recepción:** TETRA en la imagen EU,
   AM y FM comercial con RDS.
-- **Datos, solo recepción:** ACARS y VDL2 ([beta](docs/vdl2-limites.md)) (aviones), AIS (barcos), y POCSAG, FLEX y ERMES (buscas).
+- **Datos:** ACARS y VDL2 ([beta](docs/vdl2-limites.md)) (aviones), AIS (barcos), y POCSAG, FLEX y ERMES (buscas), en recepción; **avisos POCSAG enviados** desde la radio ([medido en el aire](docs/pocsag-tx.md)).
 
 ## Filosofía
 
@@ -44,7 +44,7 @@ escribe, no se esconde. El desarrollo se hace en un repositorio de trabajo; a es
 | Modos de voz | DMR, FM | DMR, P25 (Fase 1 y 2), NXDN, YSF, FM | DMR, P25, NXDN, YSF, M17, D-STAR, FM | Los de lyra, y además **dPMR** (recepción y transmisión) |
 | Cómo se comprueba un cambio | – | Pruebas en el PC y registros de puesta en marcha en cada radio | Las pruebas de RadioFoundry | Las mismas pruebas, y además **la norma publicada** de cada modo y **el transmisor medido en el aire** con un HackRF, con los resultados [publicados](docs/mediciones/LEEME.md) |
 | TETRA | – | – | Un perfil aparte, solo recepción | **Imagen EU**: recepción TETRA en lugar de P25, con todos los demás modos |
-| Recepción de datos (además de APRS, AM y FM comercial) | – | – | ACARS | ACARS, **AIS, POCSAG, FLEX, ERMES**, VDL2 ([beta](docs/vdl2-limites.md)); RDS con información de tráfico y AF |
+| Recepción de datos (además de APRS, AM y FM comercial) | – | – | ACARS | ACARS, **AIS, POCSAG, FLEX, ERMES**, VDL2 ([beta](docs/vdl2-limites.md)); RDS con información de tráfico y AF; también **envío de avisos POCSAG** |
 | Mensajes | SMS de DMR | SMS de DMR, APRS | DMR, APRS | También **mensajes de Yaesu (YSF)**, Group Monitor, estados, aviso de llamada y textos NXDN, mensajes TX de D-STAR, texto de M17 |
 | D-STAR | – | – | DV | También **las funciones del Icom ID-92**: llamadas oídas, respuesta rápida, DSQL, CSQL, pitido de bolsillo, EMR, BK |
 | Idiomas | De fábrica | Inglés y español por defecto; italiano, francés, portugués y chino se pueden compilar | Varios | **Inglés y español**, y **dos estilos** (Classic Refined, Cards), para dejar sitio a lo demás |
@@ -106,7 +106,7 @@ Añádelas en tu propio ordenador, para tu propia radio:
 | M17 | Voz con Codec 2, texto y posición | Especificación de M17 |
 | dPMR | Voz en modo 1, recepción y transmisión | ETSI TS 102 490 (con el filtro de transmisión, 12.2.2) y TS 102 658 |
 | TETRA (imagen EU) | Recepción TMO y DMO, voz con las tablas de ETSI, estados y mensajes de texto; sin transmisión ([por qué](docs/tetra-tx-limites.md)) | ETSI EN 300 392-2, EN 300 396-2 y -3, EN 300 395-2, TS 100 392-15 |
-| POCSAG | Recepción, 512, 1200 y 2400 bit/s | ITU-R M.584-2 |
+| POCSAG | Recepción y transmisión, 512, 1200 y 2400 bit/s; los avisos a tu RIC en Mensajes, y se contestan desde ahí ([medidas](docs/pocsag-tx.md)) | ITU-R M.584-2 |
 | FLEX | Recepción, sus cuatro velocidades | Sin norma pública: comprobado con grabaciones reales y señales de prueba |
 | ERMES | Recepción | ETSI ETS 300 133-2 y -4 |
 | AIS | Recepción | ITU-R M.1371 |
@@ -157,6 +157,7 @@ También:
 - **Llamadas de estado NXDN:** **Ajustes > Modos > NXDN** manda un radio check o tu estado (0-255) a una unidad, y dice si contestó ("En alcance, estado N" o "Sin respuesta" a los 4 s). Un radio check o un estado recibido sale en pantalla, y **Contestar radio check** (apagado de fábrica, porque la radio transmite sola) contesta por su cuenta. Las llamadas de datos salen ya como pide la norma: tramas UDCH y la liberación en FACCH2. Probado en la radio: un radio check y un estado recibidos de una señal generada, contestados solos, y su propio radio check enviado y decodificado en el PC (petición y liberación, CRC bien). Aún no contra un Icom o un Kenwood reales.
 - **Aviso de llamada y mensajes de texto NXDN:** **Aviso de llamada** en Ajustes > Modos > NXDN manda a la unidad el estado de paging (0xD0); uno recibido suena y vibra como un aviso de llamada DMR, y un estado de emergencia se avisa. Los mensajes de hasta 80 caracteres salen como llamada de datos; los recibidos llegan a **Mensajes** junto a los de APRS y Yaesu (como NX y la unidad), y se contestan desde ahí o con **Nuevo mensaje NXDN** en un canal NXDN. Probado en la radio: un aviso y un mensaje recibidos de señales generadas, y su propio aviso y mensaje enviados y decodificados en el PC. La norma deja el formato del texto a cada fabricante: falta ver cómo los muestra un Icom o un Kenwood.
 - **Todas las formas de escribir, en Mensajes:** además de APRS, Yaesu y NXDN, **Nuevo mensaje DMR** en un canal DMR (un contacto y luego Mensaje) y **Mensaje TX D-STAR** en un canal D-STAR (el texto que lleva cada transmisión). El **texto TX de M17** (Ajustes > Modos > M17) va con cada llamada M17, en los metadatos del stream, hasta 52 caracteres. Probado en la radio: las filas abren donde deben, y una llamada M17 grabada con la HackRF lleva el texto en su LSF.
+- **Avisos POCSAG desde la radio:** en un canal FM, **Mensajes > Nuevo aviso POCSAG** manda un aviso (ITU-R M.584-2) al RIC que elijas, a 512, 1200 o 2400 bit/s; **Ajustes > Modos > POCSAG** guarda tu RIC, el de destino, la velocidad y la función. Los avisos a tu RIC llegan además a **Mensajes** y se contestan desde ahí. Medido en el aire (29-12-2026): ±4,5 kHz, las tres velocidades decodificadas en el PC, un aviso enviado a la radio recibido y contestado: [las medidas](docs/pocsag-tx.md). Falta leerlo con un busca real.
 - **Filas FM en Ajustes > Modos > FM:** **CTCSS RX**, **CTCSS TX**, **DCS RX** y **DCS TX** (se teclean como en el editor de canales: 885 = 88,5 Hz, 023 = D023N), **Ancho de banda** (12,5/25 kHz) y **Modo directo**, del canal o VFO en uso, como los Ajustes rápidos; otro canal vuelve a tomar los suyos. Las filas están en la radio; cambiar cada valor, probado en el PC.
 - **ID PTT MDC-1200 comprobado en el aire:** la ráfaga al empezar a transmitir, capturada con el HackRF y decodificada con un decodificador independiente y con el del firmware: sincronismo, ID de unidad, CRC y paridad correctos, 1200/1800 Hz, 173 ms. Desviación de pico 786 Hz en 12,5 kHz: baja, falta probarla con otra radio MDC.
 - **220-230 MHz solo en recepción:** el VFO FM ya no transmite ahí (fuera de lo que da la radio de fábrica; DAB en Europa).

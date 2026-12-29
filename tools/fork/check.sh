@@ -40,6 +40,13 @@ for t in acars ais pocsag vdl2 flex ermes; do
 		fail=1
 	fi
 done
+# The POCSAG transmitter (experimental/pocsag/pocsag_tx.h) against that receiver
+if ! cc -O2 -Wall -Wextra -Werror -Iexperimental/data-rx experimental/pocsag/test_pocsag_tx.c -lm -o build/test_pocsag_tx 2> "$LOGS/check-pocsag-tx.log" ||
+   ! build/test_pocsag_tx >> "$LOGS/check-pocsag-tx.log" 2>&1; then
+	echo "FAIL pocsag transmitter (see $LOGS/check-pocsag-tx.log)"
+	tail -5 "$LOGS/check-pocsag-tx.log"
+	fail=1
+fi
 # The same decoder tests built as GitHub's Ubuntu runner builds them: GCC on glibc, where -Werror catches what clang on
 # macOS doesn't (an unchecked fwrite, a value that may be printed unset; both failed the check there). Ubuntu's GCC adds
 # _FORTIFY_SOURCE and -Wformat-security by default (glibc's fwrite warning needs the first); Debian's gcc image doesn't,
@@ -75,7 +82,7 @@ fi
 cd build/current/tests/host || exit 1
 UI="uiFlowTest uiFlowTestClassic uiFlowTestDstar uiFlowTestNoColor settingsTest gfxTest gfxTestZh st7789Test debuglinkTest"
 CORE="radioTaskTest hrc7000AirTest spiNorTest dmrCallTest aprsTest utmTest rda5807mTest radioRdsTest aprsRadioTest aprsRadioMdcTest radioCoreTestMonitor radioCoreTestCw radioCoreTestMonitorCw
-	radioCoreTestCwAprs cwAudioTest hrc7000FmRxTest uiSignalToolsTest radioFeaturesTest radioFeaturesTestNoDual
+	radioCoreTestCwAprs radioCoreTestPocsagTx cwAudioTest hrc7000FmRxTest uiSignalToolsTest radioFeaturesTest radioFeaturesTestNoDual
 	airSoftmodemTest nxdnEngineTest nxdnTest dpmrAirTest radioCoreTestNxdn m17Test ysfEngineTest radioCoreTest radioCoreTestYsf radioCoreTestP25 radioCoreTestP25T p25Test p25TrunkTest radioListenBandsTest
 	radioListenBandsTestMonitor"
 if ! make -j8 $UI $CORE > "$LOGS/check-tests-build.log" 2>&1; then

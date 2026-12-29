@@ -6,7 +6,7 @@ Open firmware for the **Baofeng DM-32UV**, by **EA1NK**.
 
 - **Voice:** DMR, NXDN, YSF, M17, D-STAR, dPMR and FM, plus P25 in the normal image. **Receive only:** TETRA in the EU
   image, AM, and broadcast FM with RDS.
-- **Data, receive only:** ACARS and VDL2 ([beta](docs/vdl2-limits.md)) (aircraft), AIS (ships), and POCSAG, FLEX and ERMES (pagers).
+- **Data:** ACARS and VDL2 ([beta](docs/vdl2-limits.md)) (aircraft), AIS (ships), and POCSAG, FLEX and ERMES (pagers), received; **POCSAG pages sent** from the radio ([measured on the air](docs/pocsag-tx.md), Spanish).
 
 ## Philosophy
 
@@ -44,7 +44,7 @@ to be tried is written down, not hidden. Development happens in a work repositor
 | Voice modes | DMR, FM | DMR, P25 (Phase 1 and 2), NXDN, YSF, FM | DMR, P25, NXDN, YSF, M17, D-STAR, FM | lyra's, plus **dPMR** (receive and transmit) |
 | How a change is checked | – | Host tests and bring-up records on each radio | RadioFoundry's tests | The same tests, plus **the published standard** of each mode, and **the transmitter measured on the air** with a HackRF, with the results [published](docs/mediciones/README.md) |
 | TETRA | – | – | A separate receive-only profile | **EU image**: TETRA receive in place of P25, every other mode kept |
-| Data receive (besides APRS, AM and broadcast FM) | – | – | ACARS | ACARS, **AIS, POCSAG, FLEX, ERMES**, VDL2 ([beta](docs/vdl2-limits.md)); RDS with traffic news and AF |
+| Data receive (besides APRS, AM and broadcast FM) | – | – | ACARS | ACARS, **AIS, POCSAG, FLEX, ERMES**, VDL2 ([beta](docs/vdl2-limits.md)); RDS with traffic news and AF; **POCSAG pages sent** too |
 | Messages | DMR SMS | DMR SMS, APRS | DMR, APRS | Also **Yaesu (YSF) messages**, Group Monitor, NXDN status, call alert and texts, D-STAR TX messages, M17 text |
 | D-STAR | – | – | DV | Also the **Icom ID-92's functions**: calls heard, quick reply, DSQL, CSQL, pocket beep, EMR, BK |
 | Languages | Factory | English and Spanish by default; Italian, French, Portuguese and Chinese can be built | Several | **English and Spanish**, and **two styles** (Classic Refined, Cards), to make room for the rest |
@@ -106,7 +106,7 @@ Add them on your own computer, for your own radio:
 | M17 | Voice with Codec 2, text and position | M17 specification |
 | dPMR | Mode 1 voice, receive and transmit | ETSI TS 102 490 (with the transmit filter, 12.2.2) and TS 102 658 |
 | TETRA (EU image) | TMO and DMO receive, voice with ETSI's tables, statuses and text messages; no transmit ([why](docs/tetra-tx-limits.md)) | ETSI EN 300 392-2, EN 300 396-2 and -3, EN 300 395-2, TS 100 392-15 |
-| POCSAG | Receive, 512, 1200 and 2400 bit/s | ITU-R M.584-2 |
+| POCSAG | Receive and transmit, 512, 1200 and 2400 bit/s; pages to your RIC in Messages, answered there ([measurements](docs/pocsag-tx.md), Spanish) | ITU-R M.584-2 |
 | FLEX | Receive, its four speeds | No public standard: checked with real recordings and test signals |
 | ERMES | Receive | ETSI ETS 300 133-2 and -4 |
 | AIS | Receive | ITU-R M.1371 |
@@ -157,6 +157,7 @@ Also:
 - **NXDN status calls:** **Settings > Modes > NXDN** sends a radio check or your status (0-255) to a unit, and says whether it answered ("In range, status N" or "No answer" after 4 s). A radio check or status received shows on the screen, and **Answer radio check** (off by default, since the radio then transmits by itself) answers on its own. Data calls now go out as the standard asks: UDCH frames, then the release in FACCH2. Tested on the radio: a radio check and a status received from a generated signal, answered on its own, and its own radio check sent and decoded on the PC (request and release, CRC good). Not yet against a real Icom or Kenwood.
 - **NXDN call alert and text messages:** **Call alert** in Settings > Modes > NXDN sends the paging status (0xD0) to the unit; one received rings and vibrates like a DMR call alert, and an emergency status is announced. Text messages of up to 80 characters go out as a data call; received ones land in **Messages** beside APRS and Yaesu ones (as NX and the unit), answered from there or with **New NXDN message** on an NXDN channel. Tested on the radio: an alert and a message received from generated signals, and its own alert and message sent and decoded on the PC. The standard leaves the text format to each maker, so how an Icom or Kenwood shows them is still to be seen.
 - **Every way to write, in Messages:** besides APRS, Yaesu and NXDN, **New DMR message** on a DMR channel (a contact, then Message) and **D-STAR TX message** on a D-STAR channel (the text every transmission carries). **M17 TX text** (Settings > Modes > M17) goes with every M17 call, in the stream's metadata, up to 52 characters. Tested on the radio: the rows open where they should, and an M17 call recorded with the HackRF carries the text in its LSF.
+- **POCSAG pages from the radio:** on an FM channel, **Messages > New POCSAG page** sends a page (ITU-R M.584-2) to the RIC you choose, at 512, 1200 or 2400 bit/s; **Settings > Modes > POCSAG** keeps your RIC, the destination, the rate and the function. Pages to your RIC also reach **Messages** and are answered there. Measured on the air (2026-12-29): ±4.5 kHz, the three rates decoded on a PC, a page sent to the radio received and answered: [the measurements](docs/pocsag-tx.md) (Spanish). Not yet read by a real pager.
 - **FM rows in Settings > Modes > FM:** **CTCSS RX**, **CTCSS TX**, **DCS RX** and **DCS TX** (typed as in the channel editor: 885 = 88.5 Hz, 023 = D023N), **Width** (12.5/25 kHz) and **Talkaround**, for the channel or VFO in use, as Quick settings does; another channel takes its own again. The rows are on the radio; changing each value tested on the PC.
 - **MDC-1200 PTT ID checked on air:** the burst at the start of a transmission, captured with the HackRF and decoded by an independent decoder and by the firmware's: sync, unit ID, CRC and parity all correct, 1200/1800 Hz, 173 ms. Peak deviation 786 Hz on 12.5 kHz: low, still to try with another MDC radio.
 - **220-230 MHz is receive only:** the FM VFO no longer transmits there (outside the factory rating; DAB in Europe).

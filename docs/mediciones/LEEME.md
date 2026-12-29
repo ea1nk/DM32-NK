@@ -32,6 +32,7 @@ Las etiquetas de firmware como `dbd1a49a-eu` son las compilaciones de trabajo qu
 | [Filtro de transmisión dPMR](../dpmr-filtro-tx.md) | dPMR con el filtro de coseno alzado en raíz de la norma: antes y después | ETSI TS 102 490 12.2.2 |
 | [P25](p25/LEEME.md) | El transmisor P25 C4FM: niveles de símbolo, fidelidad de modulación, desplazamiento de portadora | TIA-102.CAAB-D |
 | [MDC-1200](mdc-1200/LEEME.md) | La ráfaga de ID PTT, decodificada con un decodificador independiente y con el del firmware | el formato publicado de MDC-1200 |
+| [POCSAG](../pocsag-tx.md) | Avisos enviados a 512, 1200 y 2400 bit/s: desviación, espectros, decodificación con multimon-ng; un aviso enviado a la radio recibido y contestado. Qué se encontró y qué se corrigió | ITU-R M.584-2, EN 300 113 7.4 |
 
 Los límites de canal adyacente de EN 300 113 son para equipos profesionales (PMR). Un equipo de radioaficionado no está
 obligado por ellos, pero son la referencia de un transmisor bien hecho.

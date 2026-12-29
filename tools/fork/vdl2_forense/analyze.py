@@ -123,6 +123,61 @@ def fir_apply(x, f):
 	return np.lib.stride_tricks.sliding_window_view(np.pad(x, h), len(f)) @ f
 
 
+SHAPE_GRID = np.linspace(-1.0, 1.0, 9)	# instants (symbols) around a transition, for its shape
+SHAPE_VALS = np.array([-4, -3, -2, -1, 0, 1, 2, 3, 4])	# a half turn either way: its own template each way
+
+
+def shape_features(x, js):
+	"""The capture around the transition into each symbol j (centered at j - 0.5), in steps per symbol"""
+	out = np.empty((len(js), len(SHAPE_GRID)))
+	for i, j in enumerate(js):
+		out[i] = sample_at(x, (j - 0.5 + SHAPE_GRID) * SPS - 0.5)
+	return out / UNIT * SPS
+
+
+def shape_signed(steps, js, est):
+	"""The steps with each half turn's own way round (the sign of its integral in the capture)"""
+	s = np.where(steps == -4, 4, steps).copy()
+	for i, j in enumerate(js):
+		if s[j] == 4 and est[i] < 0:
+			s[j] = -4
+	return s
+
+
+def shape_train(feats, steps, js):
+	"""A mean template per (s[j-1], s[j], s[j+1]); a triple seen under three times falls back to s[j]'s mean"""
+	idx = {v: i for i, v in enumerate(SHAPE_VALS)}
+	n = len(SHAPE_VALS)
+	T = np.zeros((n, n, n, len(SHAPE_GRID))); N = np.zeros((n, n, n))
+	for i, j in enumerate(js):
+		a, b, c = idx[int(steps[j - 1])], idx[int(steps[j])], idx[int(steps[j + 1])]
+		T[a, b, c] += feats[i]; N[a, b, c] += 1
+	Tb = T.sum((0, 2)) / np.maximum(N.sum((0, 2)), 1)[:, None]
+	for a in range(n):
+		for b in range(n):
+			for c in range(n):
+				T[a, b, c] = T[a, b, c] / N[a, b, c] if N[a, b, c] >= 3 else Tb[b]
+	return T
+
+
+def shape_viterbi(feats, T):
+	"""States (s[j-1], s[j]); the branch to s[j+1] costs the squared distance of the transition's shape to its template"""
+	n = len(SHAPE_VALS)
+	cost = np.zeros((n, n))
+	back = np.zeros((len(feats), n, n), int)
+	for i, f in enumerate(feats):
+		tot = cost[:, :, None] + ((T - f) ** 2).sum(-1)
+		back[i] = tot.argmin(0)
+		cost = tot.min(0)
+	b, c = np.unravel_index(cost.argmin(), cost.shape)
+	seq = [c]
+	for i in range(len(feats) - 1, -1, -1):
+		a = back[i][b, c]
+		seq.append(b)
+		b, c = a, b
+	return SHAPE_VALS[np.array(seq[::-1][:-1])]
+
+
 def mask_short(s):
 	"""The disc samples away from 180 degree transitions"""
 	k = np.ones(len(s['ideal']), bool)
@@ -215,13 +270,26 @@ def main(campaign):
 	}
 	if eq is not None:
 		decoders['linear EQ (21 taps, trained on half of A)'] = lambda s: window_steps(fir_apply(s['x'], eq), s['js'], 1.0) / cal[1.0]
+	# Shape: a Viterbi over templates of the transition's samples (modelo_chip.py), trained on every other capture of
+	# each kind; it asks whether the pulse the radio leaves on a half turn differs in shape from a 135 degree one
+	trainS = [s for k in ('A', 'B') for s in [x for x in shots if x['burst']['kind'] == k][::2]]
+	shapeT = None
+	if trainS and any(s['burst']['kind'] == 'B' for s in trainS):
+		F, S_, J_, off = [], [], [], 0
+		for s in trainS:
+			est = window_steps(s['x'], s['js'], 1.0) / cal[1.0]
+			F.append(shape_features(s['x'], s['js'])); S_.append(shape_signed(s['steps'], s['js'], est)); J_.append(s['js'] + off)
+			off += len(s['steps'])
+		shapeT = shape_train(np.concatenate(F), np.concatenate(S_), np.concatenate(J_))
+		decoders['shape Viterbi (templates per step triple, trained on half of A and B)'] = \
+			lambda s: shape_viterbi(shape_features(s['x'], s['js']), shapeT).astype(float)
 	bench = {}
 	for name, f in decoders.items():
 		tot = {'A': [0, 0], 'B': [0, 0], 'B180': [0, 0], 'Bshort': [0, 0]}
 		for s in shots:
 			t = s['steps'][s['js']]; d = decide(f(s)); err = d != np.where(t == -4, 4, t)
 			k = s['burst']['kind']
-			if eq is not None and 'EQ' in name and s in trainA:
+			if (eq is not None and 'EQ' in name and s in trainA) or ('shape' in name and s in trainS):
 				continue	# trained on it
 			tot[k][0] += err.sum(); tot[k][1] += len(t)
 			if k == 'B':

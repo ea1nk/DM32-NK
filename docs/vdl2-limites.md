@@ -52,6 +52,33 @@ comparando cada salto con el enviado, zanja la causa (herramientas en `tools/for
 **La vía de audio y discriminador FM queda cerrada para VDL2 en esta radio.** Solo la reabriría un punto de FI o I/Q real,
 o un SDR externo.
 
+## Un detector de forma, en simulación (28 de diciembre de 2026)
+
+La campaña dejó una pregunta sin contestar: si la forma del pulso que deja el chip en un salto de 180°, aunque su
+integral valga lo que la de uno de 135°, lo distingue. `tools/fork/vdl2_forense/modelo_chip.py` lo prueba en simulación,
+sin radio: D8PSK con el pulso de la norma, filtro de FI, limitador-discriminador a una tasa interna, un recorte de
+desviación (la no linealidad que cuadra con lo medido: un residuo siempre en contra del signo del salto, de unas dos
+muestras), el paso bajo de audio medido y 32 kHz. Sobre esa salida compara el detector del firmware (la integral del
+símbolo) con un Viterbi de plantillas de forma por terna de pasos, con el sentido de cada media vuelta aprendido y
+entrenado con la propia simulación: el mejor caso posible, el modelo exacto y todo el entrenamiento que se quiera.
+
+| Modelo (25 dB) | Integral: 180° mal | Viterbi de forma: 180° mal | Viterbi: los demás mal |
+|---|---|---|---|
+| Lineal, sin recorte | 0,6 % | 0 % | 0,1 % |
+| Recorte a 5,6 kHz, discriminador a 64 kHz | 100 % | 27 % | 3,9 % (los de 135°) |
+| Recorte a 7 kHz, FI de 6 kHz, discriminador a 64 kHz | 92 % | 33 % | 0,8 % |
+| Lo mismo, entrenado con 16 ráfagas de 300 símbolos (lo que da una campaña) | 93 % | 58 % | 1,2 % |
+| Recorte a 9 kHz, FI de 10 kHz | 99 % | 42 % | 0,3 % |
+
+Con cualquier recorte, el Viterbi deja mal al menos una cuarta parte de los saltos de 180°: un 3,5 % de error de
+símbolo solo por ellos, diez veces lo que corrige el Reed-Solomon. Ningún modelo de recorte reproduce del todo la
+integral medida en la radio (3,31; los modelos dan de 1,5 a 2,5), así que el chip conserva algo más de lo que suponen,
+pero la forma que queda, a 3 muestras por símbolo y con 9 kHz de audio, no separa 180° de 135°. Es una simulación, no
+una medida: `analyze.py` lleva ahora el mismo detector (fila «shape Viterbi») para pasarlo sobre las capturas de la
+campaña del 26 de diciembre, que son la prueba definitiva; con 8 ráfagas de cada tipo le faltan datos (en la
+simulación lineal falla un 35 % con 8 y un 0,9 % con 16), así que la campaña debería ser de `--n 16` o más. No cambia la
+conclusión.
+
 ## Limitaciones conocidas
 
 | Limitación | Qué pasa |

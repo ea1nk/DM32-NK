@@ -288,6 +288,7 @@ def prepare(tree, dstar=False, data_rx=False):
 		shutil.copyfile(ROOT / 'experimental/flex/flex_rx.h', tree / 'core/radio/flex_rx.h')
 		shutil.copyfile(ROOT / 'experimental/ermes/ermes_rx.h', tree / 'core/radio/ermes_rx.h')
 		shutil.copyfile(ROOT / 'experimental/pocsag/pocsag_rx.h', tree / 'core/radio/pocsag_rx.h')
+		shutil.copyfile(ROOT / 'experimental/pocsag/pocsag_tx.h', tree / 'core/radio/pocsag_tx.h')
 	run('git', 'apply', '--binary', PATCH_DIR / 'imet-sonde-rx.patch', cwd=tree)
 	run('git', 'apply', '--binary', PATCH_DIR / 'issue127-131-139-dmr.patch', cwd=tree)
 	run('git', 'apply', '--binary', PATCH_DIR / 'issue125-pin-migration.patch', cwd=tree)
@@ -1028,6 +1029,14 @@ def main():
 		# TETRA's 380-400 MHz as a receive-only band of the board: with RX past bands off, rx() refused it, so a stored
 		# TETRA channel there never started (the search's band list alone let it through, not the tuning)
 		run('git', 'apply', '--binary', PATCH_DIR / 'tetra-band-380-rx.patch', cwd=tree)
+	# POCSAG pages sent from the radio (ITU-R M.584-2; docs/pocsag-tx.md): the encoder is experimental/pocsag/pocsag_tx.h
+	# (copied above), the page goes out through the air interface's FM sample path with the board in its digital mode;
+	# pages to our number reach Messages and are answered there; Settings > Modes > POCSAG. Last: it touches Messages,
+	# the Modes pages and the HR_C7000 driver as every patch before it left them. Not tried on the air yet
+	# The EU image's Messages (tetra-sds.patch) and its test tree differ: its own copy of the patch
+	if not args.p25_phase2:
+		run('git', 'apply', '--binary', PATCH_DIR / ('pocsag-tx-eu.patch' if args.eu else 'pocsag-tx.patch'), cwd=tree)
+		run('python3', tree / 'tools/i18n.py', '--sync', cwd=tree)
 	version = out('git', 'rev-parse', '--short=8', 'HEAD', cwd=ROOT)
 	git_time = out('git', 'log', '-1', '--format=%ct', 'HEAD', cwd=ROOT)
 	p25_phase2_options = ()
