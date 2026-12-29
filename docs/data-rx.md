@@ -6,7 +6,7 @@ They do not follow a trunked system in the background.
 
 1. Turn off scanning and dual watch. Tune an analog channel or VFO.
 2. Open **Tools → Data RX** (**Herramientas → RX de datos**). You can also
-   open **Signal tools** or search for ACARS, VDL2 or POCSAG.
+   open **Signal tools** or search for ACARS or POCSAG.
 3. Select the decoder. The first two rows show the latest accepted message.
    Select either row or **Next page** for the next 24 characters. The page
    number wraps to the beginning.
@@ -17,7 +17,7 @@ They do not follow a trunked system in the background.
 | Decoder | Tune | What the screen shows |
 | --- | --- | --- |
 | ACARS | VHF airband AM | Aircraft address, two-character label and text. The receiver checks parity and the block check sequence. |
-| VDL2 (beta) | A VDL Mode 2 channel, for example 136.975 MHz where in use | Four source address bytes in wire order as hex, followed by a printable preview of the AVLC information field. |
+| VDL2 (not in the images since 2026-12-29: [why](vdl2-limits.md)) | A VDL Mode 2 channel, for example 136.975 MHz where in use | Four source address bytes in wire order as hex, followed by a printable preview of the AVLC information field. |
 | POCSAG | Analog FM, preferably 25 kHz and no tone | Capcode, function A–D, bit rate and page. The receiver tries 512, 1200 and 2400 bit/s in either polarity. |
 
 ## Filter POCSAG by RIC

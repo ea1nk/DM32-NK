@@ -5,8 +5,9 @@
 
 **English** · [Español](vdl2-limites.md)
 
-**Signal tools > VDL2** is a **beta**: the receiver is written and checked against the standards, but on this radio it
-does not yet decode real frames reliably. This page says why, with what was measured.
+**VDL2 is out of every image since 2026-12-29**: tried beside an airport that day, it decoded nothing. The receiver is
+written and checked against the standards (its decoder and tools stay in the tree, behind `CONFIG_VDL2`), but on this
+radio it does not decode real frames. This page says why, with what was measured.
 
 ## In short
 

@@ -6,7 +6,7 @@ Open firmware for the **Baofeng DM-32UV**, by **EA1NK**.
 
 - **Voice:** DMR, NXDN, YSF, M17, D-STAR, dPMR and FM, plus P25 in the normal image. **Receive only:** TETRA in the EU
   image, AM, and broadcast FM with RDS.
-- **Data:** ACARS and VDL2 ([beta](docs/vdl2-limits.md)) (aircraft), AIS (ships), and POCSAG, FLEX and ERMES (pagers), received; **POCSAG pages sent** from the radio ([measured on the air](docs/pocsag-tx.md), Spanish).
+- **Data:** ACARS (aircraft), AIS (ships), and POCSAG, FLEX and ERMES (pagers), received; **POCSAG pages sent** from the radio ([measured on the air](docs/pocsag-tx.md), Spanish).
 
 ## Philosophy
 
@@ -44,7 +44,7 @@ to be tried is written down, not hidden. Development happens in a work repositor
 | Voice modes | DMR, FM | DMR, P25 (Phase 1 and 2), NXDN, YSF, FM | DMR, P25, NXDN, YSF, M17, D-STAR, FM | lyra's, plus **dPMR** (receive and transmit) |
 | How a change is checked | – | Host tests and bring-up records on each radio | RadioFoundry's tests | The same tests, plus **the published standard** of each mode, and **the transmitter measured on the air** with a HackRF, with the results [published](docs/mediciones/README.md) |
 | TETRA | – | – | A separate receive-only profile | **EU image**: TETRA receive in place of P25, every other mode kept |
-| Data receive (besides APRS, AM and broadcast FM) | – | – | ACARS | ACARS, **AIS, POCSAG, FLEX, ERMES**, VDL2 ([beta](docs/vdl2-limits.md)); RDS with traffic news and AF; **POCSAG pages sent** too |
+| Data receive (besides APRS, AM and broadcast FM) | – | – | ACARS | ACARS, **AIS, POCSAG, FLEX, ERMES**; RDS with traffic news and AF; **POCSAG pages sent** too |
 | Messages | DMR SMS | DMR SMS, APRS | DMR, APRS | Also **Yaesu (YSF) messages**, Group Monitor, NXDN status, call alert and texts, D-STAR TX messages, M17 text, **POCSAG pages**, TETRA statuses and texts (EU image) |
 | D-STAR | – | – | DV | Also the **Icom ID-92's functions**: calls heard, quick reply, DSQL, CSQL, pocket beep, EMR, BK |
 | Languages | Factory | English and Spanish by default; Italian, French, Portuguese and Chinese can be built | Several | **English and Spanish**, and **two styles** (Classic Refined, Cards), to make room for the rest |
@@ -111,7 +111,7 @@ Add them on your own computer, for your own radio:
 | ERMES | Receive | ETSI ETS 300 133-2 and -4 |
 | AIS | Receive | ITU-R M.1371 |
 | ACARS | Receive | Checked with real aircraft |
-| VDL2 | Receive, beta: [doesn't decode yet on this radio](docs/vdl2-limits.md) | ETSI EN 301 841-1 and -2, ICAO Annex 10 Vol. III, ICAO Doc 9776 |
+| VDL2 | Out of the images since 2026-12-29: [it doesn't decode on this radio](docs/vdl2-limits.md) | ETSI EN 301 841-1 and -2, ICAO Annex 10 Vol. III, ICAO Doc 9776 |
 | Broadcast FM | RDS: name, RadioText, program type, traffic news, AF | IEC 62106 |
 
 ## Measurements with a HackRF
@@ -152,7 +152,7 @@ Also:
 - **D-STAR with the Icom ID-92's functions:** emergency and break-in sent, automatic reply, FM detected on a DV channel, callsign and code squelch (DSQL, CSQL) and pocket beep, in **Settings > Modes > D-STAR**. Tested on the radio with generated calls and a HackRF; [the comparison with the ID-92](#d-star-icom-id-92-and-dm-32uv).
 - **YSF DG-ID as the FT1D does it:** with a receive DG-ID set, a call on DG-ID 00 is shown but not played. Checked both ways with a Yaesu FT1D.
 - **Clock:** set from the GPS, shown on the home screen and in Cards, with the UTC offset in **Settings > Display**. Hidden until it has been set (lyra's work).
-- **VDL2 (aircraft), a beta that doesn't decode yet:** VDL Mode 2 at 136.975 MHz and the other European frequencies, in **Signal tools > VDL2**. The decoder follows ETSI EN 301 841-2 and ICAO Doc 9776, but on the radio every frame fails its CRC: the DM-32UV reads data through its FM discriminator, whose demodulator compresses D8PSK's 180° steps until they read as ±135° steps of random sign (93 % of them wrong, measured with controlled bursts), far more than VDL2's Reed-Solomon code can correct. **[Why it can't be fixed for now](docs/vdl2-limits.md).**
+- **VDL2 (aircraft): out of every image.** Beside an airport (2026-12-29) it decoded nothing. The decoder follows ETSI EN 301 841-2 and ICAO Doc 9776, but on the radio every frame fails its CRC: the DM-32UV reads data through its FM discriminator, whose demodulator compresses D8PSK's 180° steps until they read as ±135° steps of random sign (93 % of them wrong, measured with controlled bursts), far more than VDL2's Reed-Solomon code can correct. Its 2.1 KB of flash go to other things; the decoder and its tools stay in the tree. **[Why it can't be fixed for now](docs/vdl2-limits.md).**
 - **NXDN positions both ways:** the radio sends its position after the voice when the channel has GPS on (lyra's work; it now carries the Message CRC the standard asks for), and reads the positions Icom radios send: the station shows in **APRS > Heard** as NX and its unit ID, with distance and the compass, and its details say NXDN. Other data calls are kept for study. Received on the radio from a generated signal in Icom's format; not yet from a real Icom.
 - **NXDN status calls:** **Settings > Modes > NXDN** sends a radio check or your status (0-255) to a unit, and says whether it answered ("In range, status N" or "No answer" after 4 s). A radio check or status received shows on the screen, and **Answer radio check** (off by default, since the radio then transmits by itself) answers on its own. Data calls now go out as the standard asks: UDCH frames, then the release in FACCH2. Tested on the radio: a radio check and a status received from a generated signal, answered on its own, and its own radio check sent and decoded on the PC (request and release, CRC good). Not yet against a real Icom or Kenwood.
 - **NXDN call alert and text messages:** **Call alert** in Settings > Modes > NXDN sends the paging status (0xD0) to the unit; one received rings and vibrates like a DMR call alert, and an emergency status is announced. Text messages of up to 80 characters go out as a data call; received ones land in **Messages** beside APRS and Yaesu ones (as NX and the unit), answered from there or with **New NXDN message** on an NXDN channel. Tested on the radio: an alert and a message received from generated signals, and its own alert and message sent and decoded on the PC. The standard leaves the text format to each maker, so how an Icom or Kenwood shows them is still to be seen.
@@ -340,7 +340,7 @@ plus the patches in `integration/current/`.
 
 - [User guide](docs/user-guide.md) · [Usage guide](docs/usage-guide.md)
 - [AIS](docs/ais.md) · [TETRA receive](docs/tetra-receive.md) · [Why TETRA can't be transmitted](docs/tetra-tx-limits.md) · [dPMR transmit filter](docs/dpmr-tx-filter.md) · [The radio as a hotspot](docs/radio-as-hotspot.md)
-- [Measurements with a HackRF](docs/mediciones/README.md) · [VDL2: why it does not decode yet](docs/vdl2-limits.md)
+- [Measurements with a HackRF](docs/mediciones/README.md) · [VDL2: why it does not decode on this radio](docs/vdl2-limits.md)
 - [POCSAG pages from the radio](docs/pocsag-tx.md) (Spanish) · [Flash and RAM of each change on 2026-12-29](docs/tamanos-2026-12-29.md) (Spanish): the language tables and the debug link's formats byte-pair coded, 31 KB less
 - [Building](docs/build.md) · [Recovery](docs/recovery.md) · [Licenses and provenance](docs/licenses.md)
 

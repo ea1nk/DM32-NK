@@ -5,8 +5,9 @@
 
 [English](vdl2-limits.md) · **Español**
 
-**Herramientas de señal > VDL2** es una **beta**: el receptor está escrito y revisado con las normas, pero en esta radio
-todavía no decodifica tramas reales de forma fiable. Aquí se explica por qué, con lo que se midió.
+**VDL2 está fuera de todas las imágenes desde el 29-12-2026**: probado ese día al lado de un aeropuerto, no decodificó
+nada. El receptor está escrito y revisado con las normas (su decodificador y sus herramientas siguen en el árbol, tras
+`CONFIG_VDL2`), pero en esta radio no decodifica tramas reales. Aquí se explica por qué, con lo que se midió.
 
 ## En resumen
 

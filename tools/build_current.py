@@ -1056,8 +1056,7 @@ def main():
 	# The TETRA receiver's statistics (radio_tetra_stats: voice frames decoded, the audio queue, CPU share, its stack) in
 	# the debug link's core view, to see on the radio what tetraDmoTest sees on the PC (2026-12-29)
 	run('git', 'apply', '--binary', PATCH_DIR / 'tetra-stats-view.patch', cwd=tree)
-	# CONFIG_VDL2: VDL Mode 2 reception behind its own switch (on wherever CW is), so an image short of flash can leave
-	# out its decoder and screens
+	# CONFIG_VDL2: VDL Mode 2 reception behind its own switch, off in every image (below)
 	run('git', 'apply', '--binary', PATCH_DIR / 'vdl2-switch.patch', cwd=tree)
 	if args.eu:
 		# Direct mode through a gateway (EN 300 396-5): a call asked of the gateway (DM-GSETUP: who, to whom, group or
@@ -1119,6 +1118,9 @@ def main():
 	# correct the Doppler on both receivers). --with satellite and the custom/Phase 2 configurations stay independent
 	if preset == 'full':
 		options.update(SATELLITE_TLE='n', SMART_NAV='y', NXDN_STATUS='y')
+	# VDL2 out of every image (the owner's choice, 2026-12-29): beside an airport it decoded nothing, as
+	# docs/vdl2-limits.md explains; its decoder and tools stay in the tree (on again only for --vdl2-capture's diagnostic)
+	options['VDL2'] = 'y' if args.vdl2_capture else 'n'
 	for feature in sorted(caller):
 		options[feature.upper().replace('-', '_')] = 'y'
 	if 'units' in extra:
