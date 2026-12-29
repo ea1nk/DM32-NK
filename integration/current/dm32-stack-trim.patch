@@ -1,0 +1,103 @@
+diff --git a/boards/dm32/freertos_board.h b/boards/dm32/freertos_board.h
+index 885f866..9b9f50b 100644
+--- a/boards/dm32/freertos_board.h
++++ b/boards/dm32/freertos_board.h
+@@ -20,22 +20,27 @@
+ // Fork: the UI task gets 32 words more (make stack-check): Smart Navigation and the NXDN status calls, in this image
+ // too since 2026-12-25, deepen its settings path by 80 bytes; the heap grows by the same 128 bytes
+ #define UI_TASK_STACK_WORDS	536
++// Fork: the platform's audio, GPS, input and RF burst tasks give back 2160 bytes (make stack-check, 2026-12-29:
++// audio 6144 -> 4864, GPS 1536 -> 1040, input and RF burst 1024 -> 832); the heap shrinks by the same
+ #define configTOTAL_HEAP_SIZE   (32 * 1024 + 512 + 4 * (START_TASK_STACK - 640) + 4 * (DMR_TASK_STACK - 512) + \
+-				 4 * (UI_TASK_STACK_WORDS - 504))
++				 4 * (UI_TASK_STACK_WORDS - 504) - 2160)
+ #else
+ // Smaller digital-mode sets can use larger task frames after LTO.
+ // Add space for those stacks while keeping the same heap headroom.
+ #if CONFIG_YSF
+ // With a reduced protocol set, LTO can deepen the modem task's YSF callback chain.
+ // Reserve these extra words in the heap as well so other tasks keep their headroom.
+-#define DMR_TASK_STACK          576
+-#define configTOTAL_HEAP_SIZE   (32 * 1024 + 512 + 1280 + (DMR_TASK_STACK - 512) * 4)
++// Fork (make stack-check, 2026-12-29, EU image): the modem task's deepest path is 1548 bytes, 512 words leave 300
++// free; the radio task's 2380 (720 words, 304 free) and the UI task's 1900 (600 words, 304 free). The platform's
++// audio, GPS, input and RF burst tasks give back 2160 bytes more; the heap shrinks by all of it
++#define DMR_TASK_STACK          512
++#define configTOTAL_HEAP_SIZE   (32 * 1024 + 512 + 1280 + (DMR_TASK_STACK - 512) * 4 - 2160 - 800)
+ #else
+-#define configTOTAL_HEAP_SIZE   (32 * 1024 + 512 + 1280)
++#define configTOTAL_HEAP_SIZE   (32 * 1024 + 512 + 1280 - 2160 - 800)
+ #endif
+ #define START_TASK_STACK	704
+-#define RADIO_TASK_STACK	832
+-#define UI_TASK_STACK_WORDS	688
++#define RADIO_TASK_STACK	720
++#define UI_TASK_STACK_WORDS	600
+ #endif
+ 
+ #endif
+diff --git a/core/input/input_task.c b/core/input/input_task.c
+index 657091c..8685195 100644
+--- a/core/input/input_task.c
++++ b/core/input/input_task.c
+@@ -19,7 +19,7 @@
+ 
+ // Task layout (see core/app/app.c for the whole picture)
+ #define INPUT_TASK_PRIORITY	3
+-#define INPUT_TASK_STACK	256	// words
++#define INPUT_TASK_STACK	208	// words; deepest 340 bytes (make stack-check), 296 free
+ #define INPUT_QUEUE_LEN		16
+ 
+ static input_engine_t engine;
+diff --git a/platform/hrc7000/audio_pcm.c b/platform/hrc7000/audio_pcm.c
+index 16a733d..c50a8da 100644
+--- a/platform/hrc7000/audio_pcm.c
++++ b/platform/hrc7000/audio_pcm.c
+@@ -43,7 +43,7 @@
+ #endif
+ 
+ #define AUDIO_TASK_PRIORITY	5	// above the radio task: a late block is an audible gap
+-#define AUDIO_TASK_STACK	1536	// words: the vocoder in the callback
++#define AUDIO_TASK_STACK	1216	// words: the vocoder in the callback; deepest 4352 bytes (make stack-check, 2026-12-29), 316 free
+ #define HALF			C7_PCM_SAMPLES	// 80
+ #define SPK_BLOCKS		4	// two primed blocks, a third for decode jitter, one reserved for the producer
+ #define SPK_PRIME_BLOCKS	2	// queued before the first push after the queue was emptied (spk_drop)
+diff --git a/platform/hrc7000/common.ld b/platform/hrc7000/common.ld
+index 44395de..9dcc408 100644
+--- a/platform/hrc7000/common.ld
++++ b/platform/hrc7000/common.ld
+@@ -17,7 +17,7 @@ ENTRY(Reset_Handler)
+ 
+ __stack_top = ORIGIN(RAM) + LENGTH(RAM) - 8;	/* just below the codec window */
+ _Min_Stack_Size = 0x800;	/* start-up only: tasks have their own stacks, interrupts the interrupt stack */
+-_Irq_Stack_Size = 0x800;
++_Irq_Stack_Size = 0x400;	/* 14 handlers, one at a time, deepest 356 bytes (make stack-check): 472 free */
+ 
+ SECTIONS
+ {
+diff --git a/platform/hrc7000/dmr_rfburst.c b/platform/hrc7000/dmr_rfburst.c
+index aa2ceb9..b53c79c 100644
+--- a/platform/hrc7000/dmr_rfburst.c
++++ b/platform/hrc7000/dmr_rfburst.c
+@@ -10,7 +10,7 @@
+ #include "task.h"
+ 
+ #define RF_TASK_PRIORITY	(configMAX_PRIORITIES - 1)	// above the glue's DMR task: the burst timing comes first
+-#define RF_TASK_STACK		256		// words
++#define RF_TASK_STACK		208		// words; deepest 340 bytes (make stack-check), 296 free
+ #define RF_GUARD_US		20000u		// an RF RX interrupt ends the burst only this long after its RF TX interrupt
+ #define WAIT_SPIN_US		50u		// shorter waits spin, as the original firmware's delay routine does
+ #define WAIT_TIMEOUT_MS		10u		// the timer never fired this long after it should have: go on
+diff --git a/platform/hrc7000/gps_hrc.c b/platform/hrc7000/gps_hrc.c
+index d55f5ed..43d9aae 100644
+--- a/platform/hrc7000/gps_hrc.c
++++ b/platform/hrc7000/gps_hrc.c
+@@ -23,7 +23,7 @@
+ 
+ #define GPS_BAUD		9600u
+ #define LISTEN_MS		5000u	// the module sends a sentence a second from about 1 s after power-up, fix or not
+-#define GPS_TASK_STACK		384	// words: the position service's NMEA parser runs on it
++#define GPS_TASK_STACK		260	// words: the position service's NMEA parser runs on it; deepest 540 bytes (make stack-check), 304 free
+ #define GPS_TASK_PRIORITY	1
+ #define GPS_POLL_MS		20
+ 

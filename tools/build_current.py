@@ -1037,6 +1037,10 @@ def main():
 	if not args.p25_phase2:
 		run('git', 'apply', '--binary', PATCH_DIR / ('pocsag-tx-eu.patch' if args.eu else 'pocsag-tx.patch'), cwd=tree)
 		run('python3', tree / 'tools/i18n.py', '--sync', cwd=tree)
+	# Task stacks sized to make stack-check's deepest paths plus about 300 bytes (2026-12-29): the audio, GPS, input and
+	# RF burst tasks and the interrupt stack in both images, the radio, UI and modem tasks in the EU image, and the
+	# RTOS heap smaller by the same bytes: 3.2 KB of RAM back on the normal image, 4.2 KB on the EU one
+	run('git', 'apply', '--binary', PATCH_DIR / 'dm32-stack-trim.patch', cwd=tree)
 	version = out('git', 'rev-parse', '--short=8', 'HEAD', cwd=ROOT)
 	git_time = out('git', 'log', '-1', '--format=%ct', 'HEAD', cwd=ROOT)
 	p25_phase2_options = ()
@@ -1099,7 +1103,9 @@ def main():
 		options['DMR_NETWORKS'] = 'y'
 	if 'repeaters' in extra:
 		options['REPEATER_LIST'] = 'y'
-	lto_options = ('LTO=1',) if args.lto or args.variant == 'full' else ()
+	# LTO_3P: FreeRTOS and the other third-party code in the link-time optimization too (1.4 KB less flash on the EU
+	# image, 2026-12-29; the platform marks what its port's assembly reaches)
+	lto_options = ('LTO=1', 'LTO_3P=1') if args.lto or args.variant == 'full' else ()
 	if args.tetra:
 		# Leave the codec region untouched and keep every voice mode in this profile.
 		version += '-tetra'
