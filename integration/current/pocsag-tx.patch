@@ -1707,7 +1707,7 @@ index f2d09f7..86f0575 100644
  	} gmsk;
  #endif
 diff --git a/tests/host/Makefile b/tests/host/Makefile
-index 7ad20a5..199468c 100644
+index 7ad20a5..1c82a51 100644
 --- a/tests/host/Makefile
 +++ b/tests/host/Makefile
 @@ -553,6 +553,15 @@ radioCoreTestAirInterop: $(RCINTEROP) $(wildcard $(CORE)/radio/*.h) $(wildcard $
@@ -1744,6 +1744,23 @@ index 7ad20a5..199468c 100644
  		$(CORE)/dmr/fec/dmrFec.c $(CORE)/dmr/call/dmr_lc.c -lm
  
  # The HR_C7000 BS outbound (drivers/modem/hrc7000/hrc7000_bs.c, split duplex TX half), and the slot engine's suite again
+@@ -2193,7 +2202,7 @@ check-run:
+ # The added modes use the portable providers and do not need a radio.
+ run: run-digital-extras
+ run-digital-extras: p25EngineTestDes ambeVoiceReplayTest gfxSplashTest radioCoreTestAirInterop \
+-                    radioCoreTestMonitor radioCoreTestCw radioCoreTestMonitorCw radioCoreTestCwAprs radioFeaturesReplayTest uiFlowTestReplay dpmrAirTest
++                    radioCoreTestMonitor radioCoreTestCw radioCoreTestMonitorCw radioCoreTestCwAprs radioCoreTestPocsagTx radioFeaturesReplayTest uiFlowTestReplay dpmrAirTest
+ 	./p25EngineTestDes
+ 	./ambeVoiceReplayTest
+ 	./gfxSplashTest
+@@ -2202,6 +2211,7 @@ run-digital-extras: p25EngineTestDes ambeVoiceReplayTest gfxSplashTest radioCore
+ 	./radioCoreTestCw
+ 	./radioCoreTestMonitorCw
+ 	./radioCoreTestCwAprs
++	./radioCoreTestPocsagTx
+ 	./radioFeaturesReplayTest
+ 	./uiFlowTestReplay
+ 	./dpmrAirTest
 diff --git a/tests/host/hrc7000AirTest.c b/tests/host/hrc7000AirTest.c
 index b984d5a..4d9d2c8 100644
 --- a/tests/host/hrc7000AirTest.c
