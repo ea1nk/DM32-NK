@@ -96,7 +96,9 @@ Frente a las normas:
   kHz ocupados): un aviso POCSAG a ±4,5 kHz es una emisión de canal de 25 kHz, y así hay que elegir la frecuencia.
 
 Queda por hacer: leerlo con un busca real a 1200 bit/s (y por DAPNET solo con autorización de su responsable), y la
-medida del adyacente con un analizador de más margen dinámico.
+medida del adyacente con un analizador de más margen dinámico. Todo lo anterior es de una radio con la **sección de RF A**;
+en las RF-B (las que vienen con el firmware NRFB) el driver conserva los bytes de modulación de la propia placa y la
+escala 17/21 de dPMR, sin medir: si tienes una, la desviación hay que comprobarla.
 
 ## Código y pruebas
 

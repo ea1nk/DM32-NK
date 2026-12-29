@@ -1499,7 +1499,7 @@ index c6b393e..d10ac6f 100644
  // NXDN status calls' options: in force at once, and kept in the codeplug by a storage job
  static uint8_t pending_nxdn_status[4];
 diff --git a/drivers/modem/hrc7000/hrc7000_air.c b/drivers/modem/hrc7000/hrc7000_air.c
-index 6122e56..26b723f 100644
+index 6122e56..ac28bb2 100644
 --- a/drivers/modem/hrc7000/hrc7000_air.c
 +++ b/drivers/modem/hrc7000/hrc7000_air.c
 @@ -106,6 +106,26 @@ static bool raw_2400(const air_profile_t *p)
@@ -1570,7 +1570,7 @@ index 6122e56..26b723f 100644
  #endif
  	return gmsk_raw_enabled(a) ? RFB_GMSK_TAIL : 8u;
  }
-@@ -525,6 +566,46 @@ static void fsk4_fill(hrc7000_air_t *a, uint8_t half, uint32_t t)
+@@ -525,6 +566,50 @@ static void fsk4_fill(hrc7000_air_t *a, uint8_t half, uint32_t t)
  }
  #endif
  
@@ -1581,8 +1581,12 @@ index 6122e56..26b723f 100644
 +// it, as the 4FSK tables) for the profile's deviation
 +static void nrz_fill(hrc7000_air_t *a, uint8_t half, uint32_t t)
 +{
-+	const int32_t num = a->dev->gmsk_rfb_raw ? 17 : 1, den = a->dev->gmsk_rfb_raw ? 21 : 1;
-+	const int32_t outer = (int32_t)a->p->dev_outer_hz * (NRZ_COUNTS_PER_HZ_Q8 * 1200 / NRZ_BIAS_HZ) / 256 * num / den;
++	// RF-A: the modulation bytes scaled to NRZ_BIAS_HZ (tx_begin), the samples at 1200 / NRZ_BIAS_HZ of the dPMR scale.
++	// RF-B keeps the board's own modulation bytes, so its samples take the full scale, at dPMR's 17/21 (not measured
++	// on an RF-B radio)
++	const int32_t outer = a->dev->gmsk_rfb_raw
++		? (int32_t)a->p->dev_outer_hz * NRZ_COUNTS_PER_HZ_Q8 / 256 * 17 / 21
++		: (int32_t)a->p->dev_outer_hz * (NRZ_COUNTS_PER_HZ_Q8 * 1200 / NRZ_BIAS_HZ) / 256;
 +	// 2400 bit/s is three samples a bit: half the swing, then the rest (a two-sample ramp); a bare step rang to
 +	// 6 kHz through the chip's interpolation (measured on the air)
 +	const unsigned rate = a->p->sym_rate, ease = rate <= 512u ? 2u : 1u;
@@ -1617,7 +1621,7 @@ index 6122e56..26b723f 100644
  static void gmsk_fill(hrc7000_air_t *a, uint8_t half, uint32_t t)
  {
  #if CONFIG_DPMR_TX
-@@ -532,6 +613,12 @@ static void gmsk_fill(hrc7000_air_t *a, uint8_t half, uint32_t t)
+@@ -532,6 +617,12 @@ static void gmsk_fill(hrc7000_air_t *a, uint8_t half, uint32_t t)
  		fsk4_fill(a, half, t);
  		return;
  	}
@@ -1630,7 +1634,7 @@ index 6122e56..26b723f 100644
  #endif
  	const uint16_t (*pulse)[8] = a->p->shape_param == 45u ? gmsk_pulse_bt45 : gmsk_pulse_bt50;
  	const bool raw = gmsk_raw_enabled(a);
-@@ -624,6 +711,10 @@ static void gmsk_begin(hrc7000_air_t *a)
+@@ -624,6 +715,10 @@ static void gmsk_begin(hrc7000_air_t *a)
  #if CONFIG_P25
  	a->gmsk.p25 = p25_profile(a->p);
  #endif
@@ -1641,7 +1645,7 @@ index 6122e56..26b723f 100644
  #endif
  	a->gmsk.mask = r(a, C7_SYS_INTERP_MASK);
  	a->gmsk.bandwidth = r(a, C7_FM_BANDWIDTH);
-@@ -649,6 +740,11 @@ static void gmsk_begin(hrc7000_air_t *a)
+@@ -649,6 +744,11 @@ static void gmsk_begin(hrc7000_air_t *a)
  	if (a->gmsk.fsk4 && (coef >> 16) < limit) {
  		coef = (coef & 0xFFFFu) | (limit << 16);
  	}
@@ -1653,7 +1657,7 @@ index 6122e56..26b723f 100644
  #endif
  	w(a, C7_FM_DEV_COEF, coef);
  	a->dev->gmsk_raw_active = raw;
-@@ -1041,20 +1137,23 @@ bool hrc7000_air_tx_begin(hrc7000_air_t *a)
+@@ -1041,20 +1141,23 @@ bool hrc7000_air_tx_begin(hrc7000_air_t *a)
  		air_profile_t mod = *a->p;
  		bool own_path = false;
  #if CONFIG_DSTAR_TX_GMSK
@@ -1672,7 +1676,7 @@ index 6122e56..26b723f 100644
  		}
 +#if CONFIG_POCSAG_TX
 +		if (pocsag_profile(a->p)) {
-+			mod.dev_outer_hz = NRZ_BIAS_HZ;	// NRZ: larger modulation bytes, smaller samples (nrz_fill)
++			mod.dev_outer_hz = NRZ_BIAS_HZ;	// NRZ on RF-A: larger modulation bytes, smaller samples (nrz_fill)
 +		}
  #endif
 -#if CONFIG_DSTAR_TX_GMSK
@@ -1681,7 +1685,7 @@ index 6122e56..26b723f 100644
  #endif
  			w(a, C7_RF_MOD_BIAS, hrc7000_air_mod_bias(&mod, a->mod_bias));
  		a->t_begin = now(a);
-@@ -1063,7 +1162,7 @@ bool hrc7000_air_tx_begin(hrc7000_air_t *a)
+@@ -1063,7 +1166,7 @@ bool hrc7000_air_tx_begin(hrc7000_air_t *a)
  		a->pa = false;
  		a->tx = HRC7000_AIR_START;
  #if CONFIG_DSTAR_TX_GMSK
@@ -1762,7 +1766,7 @@ index 7ad20a5..1c82a51 100644
  	./uiFlowTestReplay
  	./dpmrAirTest
 diff --git a/tests/host/hrc7000AirTest.c b/tests/host/hrc7000AirTest.c
-index b984d5a..4d9d2c8 100644
+index b984d5a..2c7a351 100644
 --- a/tests/host/hrc7000AirTest.c
 +++ b/tests/host/hrc7000AirTest.c
 @@ -1189,6 +1189,77 @@ static void test_fsk2400_raw(bool rf_a)
@@ -1812,7 +1816,7 @@ index b984d5a..4d9d2c8 100644
 +	fm_tx_half(2);
 +	fm_tx_half(1);
 +	const uint8_t *ram = &buf[C7_TX_RAM + 0x30u];
-+	const int outer = rf_a ? 4500 * (570 * 1200 / 3000) / 256 : 4500 * (570 * 1200 / 3000) / 256 * 17 / 21;	// 4007 counts at the 3000 Hz bias setting, or RF-B's 17/21
++	const int outer = rf_a ? 4500 * (570 * 1200 / 3000) / 256 : 4500 * 570 / 256 * 17 / 21;	// 4007 counts at the 3000 Hz bias setting; RF-B the board's bytes and 17/21
 +	// The first bit's level from sample 0: half the way at once, seven eighths by the third sample, within 3 % by the
 +	// seventh (the next bit starts there)
 +	int16_t v0 = (int16_t)((uint16_t)ram[0] << 8 | ram[1]);
