@@ -1,0 +1,811 @@
+diff --git a/core/radio/radio_tetra.c b/core/radio/radio_tetra.c
+index b48ad3c..833a1ce 100644
+--- a/core/radio/radio_tetra.c
++++ b/core/radio/radio_tetra.c
+@@ -265,7 +265,7 @@ static char *digits(char *p, uint32_t v)
+ // A status or a text message heard in clear: into the Messages list, the sender and the address it went to as numbers
+ static void on_sds(void *ctx, const tetra_sds_t *sds)
+ {
+-	char from[12], to[12], status[8];
++	char from[12], to[12], status[8], ext[12];
+ 	bool is_status = sds->kind == TETRA_SDS_STATUS;
+ 
+ 	(void)ctx;
+@@ -273,7 +273,15 @@ static void on_sds(void *ctx, const tetra_sds_t *sds)
+ 	digits(to, sds->to);
+ 	if (is_status)
+ 		digits(status, sds->status);
+-	aprs_msg_add_tetra(sds->from ? from : "?", to, is_status ? status : sds->text, is_status, hal_millis());
++	// (no destination at layer 2, as through a gateway: the external number it went to, else none)
++	if (strlen(sds->to_ext) < sizeof ext)	// a long external number: its start and "..", as the list keeps 11
++		strcpy(ext, sds->to_ext);
++	else {
++		memcpy(ext, sds->to_ext, sizeof ext - 3u);
++		strcpy(ext + sizeof ext - 3u, "..");
++	}
++	aprs_msg_add_tetra(sds->from ? from : "?", sds->to ? to : ext, is_status ? status : sds->text, is_status,
++			   hal_millis());
+ }
+ #endif
+ 
+diff --git a/core/tetra/tetra_dmo.c b/core/tetra/tetra_dmo.c
+index bbc5adc..d509360 100644
+--- a/core/tetra/tetra_dmo.c
++++ b/core/tetra/tetra_dmo.c
+@@ -13,8 +13,10 @@
+ 
+ enum { COMM_DIRECT, COMM_REPEATER, COMM_GATEWAY, COMM_BOTH };
+ enum { DM_RESERVED = 0, DM_SETUP = 8, DM_SETUP_PRES = 9, DM_CONNECT_ACK = 12, DM_OCCUPIED = 13, DM_RELEASE = 14,
+-       DM_TX_CEASED = 15, DM_INFO = 21, DM_SDS_UDATA = 22, DM_SDS_DATA = 23 };
++       DM_TX_CEASED = 15, DM_INFO = 21, DM_SDS_UDATA = 22, DM_SDS_DATA = 23, DM_GATEWAY = 25 };
++enum { DM_GSETUP = 0, DM_GCONNECT = 1, DM_GACK = 2, DM_GRELEASE = 3 };	// gateway message subtypes (EN 300 396-5 14.6.1)
+ #define FRAG_SLOTS	(72u * 3u)	// a fragmented message not ended in this long is given up
++#define GW_WAIT_SLOTS	288u		// 4 s: a call asked of a gateway and not answered is no call
+ 
+ typedef struct {
+ 	const uint8_t *b;
+@@ -40,7 +42,8 @@ static unsigned fn(const tetra_dmo_t *m) { return m->idx / 4u + 1u; }
+ static void clear_call(tetra_dmo_t *m)
+ {
+ 	m->in_call = m->talking = false;
+-	m->talker = 0;
++	m->talker = m->gw_caller = 0;
++	m->gw_call = m->via_gw = false;
+ }
+ 
+ void tetra_dmo_quiet(tetra_dmo_t *m)
+@@ -118,6 +121,9 @@ static void circuit(tetra_dmo_t *m, const head_t *h, rd_t *r)
+ 		m->overs++;
+ 	code(m, h);
+ 	m->master = h->src;
++	m->gw_caller = 0;			// a call of its own now: no gateway request to show, nor to give up
++	m->gw_call = false;
++	m->via_gw = h->comm == COMM_GATEWAY || h->comm == COMM_BOTH;
+ 	if (!m->in_call || m->dst != h->dst || h->aie == 0)
+ 		m->group = group;
+ 	m->in_call = m->talking = true;
+@@ -140,6 +146,87 @@ static void short_data(tetra_dmo_t *m, uint32_t dst, uint32_t src, const uint8_t
+ 	}
+ }
+ 
++// Gateway-specific messages (EN 300 396-5 14.5, message type 11001): a radio asking the gateway for a call into the
++// network (DM-GSETUP: whom, group or not, end-to-end encrypted or not), the gateway connecting it and ending it. The
++// rest is the radios' and the gateway's own business (changeover, pre-emption, registration)
++static void gateway(tetra_dmo_t *m, const head_t *h, rd_t *r)
++{
++	unsigned subtype = rd(r, 5);
++
++	if (r->at > r->end)
++		return;
++	// A request is made on a free channel, a DM-GCONNECT confirms one: on a call that talks they change nothing, nor a
++	// DM-GCONNECT on a call that didn't come from the gateway
++	if ((subtype == DM_GSETUP && m->talking) ||
++	    (subtype == DM_GCONNECT && (m->talking || (m->in_call && !m->gw_call))))
++		return;
++	if ((subtype == DM_GSETUP || subtype == DM_GCONNECT) && h->aie != 0) {
++		// The subtype is in clear, the DM-SDU encrypted (DM-2-A, DM-2-B): a call, whose not known
++		if (subtype == DM_GSETUP || !m->in_call) {
++			m->dst = 0;
++			m->gw_caller = subtype == DM_GSETUP ? h->src : 0;
++			m->group = true;	// (group or not is in the encrypted part: shown as a hidden call)
++		}
++		if (subtype == DM_GSETUP) {
++			m->talking = false;
++			m->talker = 0;
++		}
++		m->gw_age = 0;
++		m->gw_call = m->in_call = m->enc = true;
++	} else if (subtype == DM_GSETUP) {
++		bool enc, group;
++		uint32_t called, caller = h->src;
++
++		r->at += 4 + 4 + 2;		// circuit mode type, reserved, priority (table 9)
++		enc = rd(r, 1) != 0;
++		group = rd(r, 1) != 0;
++		r->at += 2 + 4;			// reserved, request label
++		bool tsi = rd(r, 1) != 0;	// the called party with its MNI
++		called = rd(r, 24);
++		r->at += tsi ? 24u + 4u : 4u;	// the MNI, the area selection
++		if (rd(r, 1)) {			// additional addressing (EN 300 396-5 table 25)
++			unsigned type = rd(r, 4);
++
++			if (type == 1u || type == 3u || type == 5u) {	// the caller's true TSI: layer 2 has a pseudo address
++				r->at += 24;
++				caller = rd(r, 24);
++			}
++		}
++		if (r->at > r->end || !called)
++			return;
++		m->gw_setups++;
++		m->in_call = true;
++		m->talking = false;
++		m->talker = 0;
++		m->group = group;
++		m->enc = enc;
++		m->dst = called;
++		m->gw_caller = caller;
++		m->gw_age = 0;
++		m->gw_call = true;
++	} else if (subtype == DM_GCONNECT) {
++		bool enc, group;
++
++		r->at += 3 + 1 + 1 + 1 + 4 + 4;	// power class and control, reserved, encryption on the SwMI, circuit, reserved
++		enc = rd(r, 1) != 0;
++		group = rd(r, 1) != 0;
++		if (r->at > r->end)
++			return;
++		if (!m->in_call) {		// its DM-GSETUP not heard: whom it is for isn't known
++			m->dst = 0;
++			m->gw_caller = 0;
++		}
++		m->in_call = m->gw_call = true;
++		m->group = group;
++		m->enc = enc;
++		m->gw_age = 0;
++	} else if (subtype == DM_GACK) {
++		m->gw_age = 0;			// the gateway asks the radio to wait: the request goes on
++	} else if (subtype == DM_GRELEASE && (!m->in_call || m->gw_call || m->via_gw)) {
++		clear_call(m);			// (a call between the radios themselves is not the gateway's to end)
++	}
++}
++
+ static void message(tetra_dmo_t *m, const head_t *h, rd_t *r)
+ {
+ 	switch (h->msg) {
+@@ -157,6 +244,9 @@ static void message(tetra_dmo_t *m, const head_t *h, rd_t *r)
+ 	case DM_SETUP_PRES:			// a private call that asks whether the other one is there
+ 		if (!m->in_call || m->dst != h->dst)
+ 			m->enc = h->aie != 0;
++		m->gw_caller = 0;
++		m->gw_call = false;
++		m->via_gw = h->comm == COMM_GATEWAY || h->comm == COMM_BOTH;
+ 		m->in_call = true;
+ 		m->group = false;
+ 		m->dst = h->dst;
+@@ -170,6 +260,9 @@ static void message(tetra_dmo_t *m, const head_t *h, rd_t *r)
+ 	case DM_RELEASE:
+ 		clear_call(m);
+ 		break;
++	case DM_GATEWAY:
++		gateway(m, h, r);
++		break;
+ 	case DM_RESERVED: {
+ 		unsigned left;
+ 
+@@ -181,6 +274,8 @@ static void message(tetra_dmo_t *m, const head_t *h, rd_t *r)
+ 			clear_call(m);
+ 		} else if (!m->in_call) {
+ 			m->in_call = m->group = true;
++			m->gw_call = false;
++			m->via_gw = h->comm == COMM_GATEWAY || h->comm == COMM_BOTH;
+ 			m->enc = false;
+ 			m->dst = h->dst;
+ 		}
+@@ -291,13 +386,15 @@ static void sync(tetra_dmo_t *m, const tetra_burst_t *b)
+ 		}
+ 		m->frag_on = false;
+ 	}
+-	if (!frag) {
+-		message(m, &h, &r);
++	if (!frag || (h.msg == DM_GATEWAY && h.aie != 0)) {
++		message(m, &h, &r);		// (an encrypted gateway message: its subtype in clear, in the first part)
+ 		return;
+ 	}
+-	// The start of a message (only short data is longer than a burst). In clear and direct: through a repeater the
+-	// fragments come in its timeslots, which are not followed here
+-	if ((h.msg != DM_SDS_UDATA && h.msg != DM_SDS_DATA) || h.aie != 0 || h.comm != COMM_DIRECT || !slots || slots > 9)
++	// The start of a message longer than a burst: short data, or a gateway's message (EN 300 396-5 13.4.4). In clear,
++	// direct or through a gateway: through a repeater the fragments come in its timeslots, which are not followed here
++	if ((h.msg != DM_SDS_UDATA && h.msg != DM_SDS_DATA &&
++	     (h.msg != DM_GATEWAY || r.at + 5u > r.end || tetra_val(m->pdu, r.at, 5) != DM_GSETUP)) || h.aie != 0 ||
++	    (h.comm != COMM_DIRECT && h.comm != COMM_GATEWAY) || !slots || slots > 9)
+ 		return;
+ 	m->talking = false;			// its sender is the master now: what was said before is over
+ 	m->talker = 0;
+@@ -308,6 +405,8 @@ static void sync(tetra_dmo_t *m, const tetra_burst_t *b)
+ 	m->frag_age = 0;
+ 	m->frag_dst = h.dst;
+ 	m->frag_src = h.src;
++	m->frag_msg = h.msg;
++	m->frag_comm = h.comm;
+ 	m->frag_len = 0;
+ 	for (unsigned i = r.at; i < r.end; i++)
+ 		tetra_put(m->frag, m->frag_len++, tetra_get(m->pdu, i));
+@@ -340,8 +439,12 @@ static void fragment(tetra_dmo_t *m, const tetra_burst_t *b)
+ 	if (!last && m->frag_got < m->frag_left)
+ 		return;
+ 	m->frag_on = false;
+-	if (last && m->frag_got == m->frag_left)	// all its slots came: none missed unseen
+-		short_data(m, m->frag_dst, m->frag_src, m->frag, 0, m->frag_len);
++	if (last && m->frag_got == m->frag_left) {	// all its slots came: none missed unseen
++		head_t h = { .comm = m->frag_comm, .aie = 0, .msg = m->frag_msg, .dst = m->frag_dst, .src = m->frag_src };
++		rd_t r = { m->frag, 0, m->frag_len };
++
++		message(m, &h, &r);
++	}
+ }
+ 
+ // DMAC-DATA (9.2) in m->pdu, n bits. Returns whether the second half timeslot is signaling too
+@@ -425,6 +528,13 @@ void tetra_dmo_rx(tetra_dmo_t *m, const tetra_burst_t *b, int32_t slots)
+ 		if (m->repeater < 0xFF00u)
+ 			m->repeater = (uint16_t)(m->repeater + slots);
+ 	}
++	if (m->gw_call && !m->talking) {	// a gateway call with no voice in time: no call
++		uint32_t age = m->gw_age + (uint32_t)(slots > 0 ? slots : 0);
++
++		m->gw_age = (uint16_t)(age < 0xFFFFu ? age : 0xFFFFu);
++		if (m->gw_age > GW_WAIT_SLOTS)
++			clear_call(m);
++	}
+ 	if (m->frag_on) {
+ 		uint32_t age = m->frag_age + (uint32_t)(slots > 0 ? slots : 0);
+ 
+diff --git a/core/tetra/tetra_dmo.h b/core/tetra/tetra_dmo.h
+index 5457251..0b77f51 100644
+--- a/core/tetra/tetra_dmo.h
++++ b/core/tetra/tetra_dmo.h
+@@ -27,6 +27,10 @@ typedef struct {
+ 	uint32_t hidden;		// counts: signaling that is encrypted whole, addresses too
+ 	uint32_t networks;		// counts: a network's synchronization bursts, so this is no direct mode channel
+ 	uint32_t syncs, crc_good, crc_bad, traffic, sds;
++	uint32_t gw_setups, gw_caller;	// calls asked of a gateway (DM-GSETUP), and who asked for the last one
++	uint16_t gw_age;		// timeslots the request has waited for the gateway
++	bool gw_call;			// the call came from a gateway's messages: given up when no voice follows
++	bool via_gw;			// the call's own signaling comes through a gateway (communication type 2 or 3)
+ 
+ 	// Private from here on
+ 	bool timed, coded;
+@@ -41,6 +45,7 @@ typedef struct {
+ 	uint8_t frag_left, frag_got;	// SCH/F slots still to come, and come
+ 	uint16_t frag_len, frag_age;	// bits so far; timeslots since the DMAC-SYNC (its last copy)
+ 	uint32_t frag_dst, frag_src;
++	uint8_t frag_msg, frag_comm;	// its message type, and the channel's communication type
+ 	uint8_t frag[304];		// a whole one: 29 bits in the DMAC-SYNC and nine slots of 264
+ 	uint8_t seq0[27], seq[54];	// scrambling: synchronization bursts', and the call's
+ 	uint16_t surv[TETRA_CODE_SURV];	// free while on_slot runs
+diff --git a/core/tetra/tetra_rx.c b/core/tetra/tetra_rx.c
+index 57834f6..6c97f94 100644
+--- a/core/tetra/tetra_rx.c
++++ b/core/tetra/tetra_rx.c
+@@ -311,7 +311,8 @@ static void view_direct(const tetra_rx_t *m, tetra_view_t *v)
+ 	if (d->in_call && !m->ssi) {		// not heard: why
+ 		v->individual = !d->group;
+ 		v->ssi = d->group ? d->dst : 0;
+-		v->party = d->group ? d->talker : 0;
++		v->asked = !d->talking && d->gw_caller;		// a gateway call asked for, no voice yet
++		v->party = v->asked ? d->gw_caller : d->group ? d->talker : 0;
+ 		v->enc = d->enc;
+ 		v->held = !d->talking;
+ 		v->call_ms = m->now;
+diff --git a/core/tetra/tetra_rx.h b/core/tetra/tetra_rx.h
+index edb8520..d2e74e9 100644
+--- a/core/tetra/tetra_rx.h
++++ b/core/tetra/tetra_rx.h
+@@ -49,6 +49,7 @@ typedef struct {
+ 	uint32_t ssi, party, call_ms;	// ssi 0 none; call_ms when it began
+ 	bool data;			// a data call
+ 	bool playing, enc, individual;
++	bool asked;			// direct mode: the call was asked of a gateway, party asked, nobody talks yet
+ 	uint8_t calls;			// calls running on this carrier
+ 	uint32_t last_ssi, last_party, last_ms;	// the last one heard that ended, last_ssi 0 none
+ 	// The owner's (tetra_rx_view leaves them 0): what tetra_scan.h does, and the choices it goes by
+diff --git a/core/tetra/tetra_sds.c b/core/tetra/tetra_sds.c
+index cf53889..43291b1 100644
+--- a/core/tetra/tetra_sds.c
++++ b/core/tetra/tetra_sds.c
+@@ -227,14 +227,42 @@ bool tetra_sds_decode_dm(const uint8_t *b, unsigned q, unsigned end, uint32_t fr
+ 		if (!tetra_sds_fcs_ok(b, q, end))
+ 			return false;
+ 	}
+-	// Additional addressing: the calling party's TSI where layer 2 gave a pseudo address (9.7.2 to 9.7.4)
++	// Additional addressing (9.7.2 to 9.7.4; through a gateway, EN 300 396-5 table 8 and table 25): the calling party's
++	// TSI where layer 2 gave a pseudo address, then a gateway's area selection or external subscriber number (14.7.1,
++	// 14.7.6)
+ 	if (q + 1u > end)
+ 		return false;
+ 	if (tetra_get(b, q++)) {
+-		if (q + 4u > end || tetra_val(b, q, 4) != 1u || q + 52u > end)
+-			return false;		// the other types are a gateway's (EN 300 396-5)
+-		o->from = tetra_val(b, q + 28, 24);
+-		q += 52;
++		unsigned type;
++
++		if (q + 4u > end)
++			return false;
++		type = tetra_val(b, q, 4);
++		q += 4;
++		if (type < 1u || type > 5u)
++			return false;
++		if (type & 1u) {		// 1, 3, 5: with the TSI (MNI, then SSI)
++			if (q + 48u > end)
++				return false;
++			o->from = tetra_val(b, q + 24, 24);
++			q += 48;
++		}
++		if (type == 2u || type == 3u) {
++			q += 4;			// area selection
++		} else if (type >= 4u) {	// external subscriber number: how many digits, then 4 bits each (14.7.6)
++			unsigned digits;
++
++			if (q + 5u > end)
++				return false;
++			digits = tetra_val(b, q, 5);
++			q += 5;
++			if (digits > 24u || q + 4u * digits > end)
++				return false;
++			for (unsigned i = 0; i < digits; i++)
++				o->to_ext[i] = "0123456789*#+???"[tetra_val(b, q + 4u * i, 4)];
++			o->to_ext[digits] = 0;
++			q += 4u * digits;
++		}
+ 	}
+ 	if (q + 4u > end)
+ 		return false;
+diff --git a/core/tetra/tetra_sds.h b/core/tetra/tetra_sds.h
+index ed7bf10..5d3d8ea 100644
+--- a/core/tetra/tetra_sds.h
++++ b/core/tetra/tetra_sds.h
+@@ -18,6 +18,7 @@ typedef struct {
+ 	uint32_t from, to;		// the sender's SSI (0 not sent) and the address it went to
+ 	uint16_t status;		// with TETRA_SDS_STATUS: 0 is an emergency
+ 	uint8_t kind;
++	char to_ext[25];		// through a gateway: the external subscriber number it went to, "" none
+ 	char text[TETRA_SDS_TEXT + 1];	// with TETRA_SDS_MESSAGE: Latin-1, a line break as a space
+ } tetra_sds_t;
+ 
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index 92c7aff..3c90b1a 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -8378,6 +8378,11 @@ msgctxt "TETRA_STATE_DATA"
+ msgid "Data: no voice"
+ msgstr "Datos: sin voz"
+ 
++#: core/ui/ui_tetra.c
++msgctxt "TETRA_STATE_GATEWAY_FROM"
++msgid "Gateway, from "
++msgstr "Por pasarela, de "
++
+ #: core/ui/ui_tetra.c
+ msgctxt "TETRA_STATE_HELD"
+ msgid "Nobody talks now"
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index 1f89962..2a22acd 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -8378,6 +8378,11 @@ msgctxt "TETRA_STATE_DATA"
+ msgid "Data: no voice"
+ msgstr ""
+ 
++#: core/ui/ui_tetra.c
++msgctxt "TETRA_STATE_GATEWAY_FROM"
++msgid "Gateway, from "
++msgstr ""
++
+ #: core/ui/ui_tetra.c
+ msgctxt "TETRA_STATE_HELD"
+ msgid "Nobody talks now"
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index 4ce2c9d..cc025e6 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -8378,6 +8378,11 @@ msgctxt "TETRA_STATE_DATA"
+ msgid "Data: no voice"
+ msgstr ""
+ 
++#: core/ui/ui_tetra.c
++msgctxt "TETRA_STATE_GATEWAY_FROM"
++msgid "Gateway, from "
++msgstr ""
++
+ #: core/ui/ui_tetra.c
+ msgctxt "TETRA_STATE_HELD"
+ msgid "Nobody talks now"
+diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
+index fb17abc..47c8308 100644
+--- a/core/ui/lang/zh.po
++++ b/core/ui/lang/zh.po
+@@ -8380,6 +8380,11 @@ msgctxt "TETRA_STATE_DATA"
+ msgid "Data: no voice"
+ msgstr ""
+ 
++#: core/ui/ui_tetra.c
++msgctxt "TETRA_STATE_GATEWAY_FROM"
++msgid "Gateway, from "
++msgstr ""
++
+ #: core/ui/ui_tetra.c
+ msgctxt "TETRA_STATE_HELD"
+ msgid "Nobody talks now"
+diff --git a/core/ui/ui_tetra.c b/core/ui/ui_tetra.c
+index de02eaa..4faa71f 100644
+--- a/core/ui/ui_tetra.c
++++ b/core/ui/ui_tetra.c
+@@ -144,7 +144,10 @@ static bool bubble_view(const tetra_view_t *v, const char *net, const char *home
+ 		sb_str(&b, TR(TETRA_STATE_ENCRYPTED, "Encrypted: not played"));
+ 	else if (v->data)
+ 		sb_str(&b, TR(TETRA_STATE_DATA, "Data: no voice"));
+-	else if (v->held)
++	else if (v->asked) {
++		sb_str(&b, TR(TETRA_STATE_GATEWAY_FROM, "Gateway, from "));
++		sb_u32(&b, v->party, 1);
++	} else if (v->held)
+ 		sb_str(&b, TR(TETRA_STATE_HELD, "Nobody talks now"));
+ 	else if (v->playing && v->individual)
+ 		sb_pair(&b, v->party, v->ssi);
+@@ -262,7 +265,10 @@ static void draw_receiver(const char *home)
+ 				sb_talker(&b, v.party);
+ 			else if (v.enc)
+ 				sb_str(&b, TR(TETRA_STATE_ENCRYPTED, "Encrypted: not played"));
+-			else if (v.held)
++			else if (v.asked) {
++				sb_str(&b, TR(TETRA_STATE_GATEWAY_FROM, "Gateway, from "));
++				sb_u32(&b, v.party, 1);
++			} else if (v.held)
+ 				sb_str(&b, TR(TETRA_STATE_HELD, "Nobody talks now"));
+ 			else if (v.individual)
+ 				sb_str(&b, TR(TETRA_STATE_NOT_PLAYED, "Not played"));
+diff --git a/tests/host/Makefile b/tests/host/Makefile
+index d78aaa8..e394c4a 100644
+--- a/tests/host/Makefile
++++ b/tests/host/Makefile
+@@ -2319,6 +2319,7 @@ tetraSim: uiSim.c $(UIDEPS) $(TETRA_UI) $(wildcard $(CORE)/tetra/*.h) $(CORE)/ui
+ check-tetra-ui: tetraSim
+ 	@./tetraSim --geom 240x320i10x5 --script 'vfokey dlmode:ysf quick 4 expect:mode=tmo 4 expect:mode=dmo back expect:screen=home' --out /dev/null
+ 	@./tetraSim --geom 240x320i10x5 --script 'tetramsg:Hola_EA1NK expect:shows=Message_from_2141144 wait:20000 ok 2 ok expect:screen=message expect:shows=TETRA expect:shows=9001 expect:shows=Hola_EA1NK ok expect:toast=RX_only' --out /dev/null
++	@./tetraSim --geom 240x320i10x5 --script 'tetra:directgateway expect:screen=tetra expect:shows=Gateway,_from_7654321' --out /dev/null
+ 	@./tetraSim --geom 240x320i10x5 --script 'tetramsg:Uno wait:20000 tetramsg:Dos expect:shows=Message_from_2141144 expect:shows=Dos' --out /dev/null
+ 	@./tetraSim --geom 240x320i10x5 --script 'tetrastatus:0 expect:shows=Message_from_2141144 expect:shows=Emergency' --out /dev/null
+ 	@./tetraSim --geom 240x320i10x5 --script 'tetrastatus:32770 expect:hides=Message_from_2141144' --out /dev/null
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index eae917c..13d3249 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -5394,7 +5394,7 @@ bool sim_run(const char *script, char *err, size_t err_len)
+ }
+ 
+ #if CONFIG_TETRA
+-// "tetra:direct", "directcall", "directheld", "directhidden", "directnet", "idle", "call", "enc", "private", "privateplay", "novoice", "unmarked", "trying", "lost", "none": a made-up TETRA system, the groups
++// "tetra:direct", "directcall", "directheld", "directgateway", "directhidden", "directnet", "idle", "call", "enc", "private", "privateplay", "novoice", "unmarked", "trying", "lost", "none": a made-up TETRA system, the groups
+ // real core/tetra code; "tetra:mark" marks two groups and hears only those
+ static tetra_rx_t sim_tetra;
+ static tetra_view_t sim_tetra_view;
+@@ -5513,6 +5513,13 @@ static void sim_tetra_set(const char *what)
+ 			v->held = what[6] == 'h';
+ 			v->playing = !v->held;
+ 			v->party = v->held ? 0 : 1002003;
++		} else if (strcmp(what, "directgateway") == 0) {	// a call asked of a gateway, no voice yet
++			v->calls = 1;
++			v->comm = 2;
++			v->relay = 401;
++			v->ssi = 2222222;
++			v->held = v->asked = true;
++			v->party = 7654321;
+ 		} else if (strcmp(what, "directhidden") == 0) {
+ 			v->enc = true;
+ 		} else if (strcmp(what, "directnet") == 0) {
+diff --git a/tests/host/tetraDmoTest.c b/tests/host/tetraDmoTest.c
+index e21855c..8c6b664 100644
+--- a/tests/host/tetraDmoTest.c
++++ b/tests/host/tetraDmoTest.c
+@@ -636,6 +636,257 @@ static void testSds(void)
+ 	      "the second text: '%s'", got.sds[4].text);
+ }
+ 
++// ---- Through a gateway (EN 300 396-5): a call asked for into the network, then ended by the gateway ----
++
++#define GATEWAY	401u
++
++// A DMAC-SYNC in timeslot k on a gateway channel (communication type 2) from src, no destination address at layer 2
++// (type 2: the gateway's), with message type 11001 and n bits of dsdu after it; slots: SCH/F slots that follow
++static void gw_sync_any(unsigned k, uint32_t src, unsigned n, unsigned slots, unsigned aie)
++{
++	uint8_t s[60] = { 0 }, h[124] = { 0 }, *b = key(k, 0);
++	unsigned p;
++
++	bits_put(s, 0, 13, 4);
++	bits_put(s, 6, 2, 2);			// communication type: gateway
++	bits_put(s, 19, aie, 2);
++	bits_put(s, 12, k % 4, 2);
++	bits_put(s, 14, k / 4 % 18 + 1, 5);
++	p = bits_put(h, 0, GATEWAY, 10);
++	p = bits_put(h, p, 0, 1);
++	p = bits_put(h, p, slots != 0, 1);
++	if (slots)
++		p = bits_put(h, p, slots, 4);
++	p = bits_put(h, p, 0, 2);
++	p = bits_put(h, p, 2, 2);		// no destination address
++	p = bits_put(h, p, 0, 2);
++	p = bits_put(h, p, src, 24);
++	p = bits_put(h, p, MNI, 24);
++	p = bits_put(h, p, 25, 5);		// gateway-specific
++	for (unsigned i = 0; i < n && p < 124; i++)
++		h[p++] = dsdu[i];
++	if (p < 124 && !slots) {
++		h[10] = 1;
++		h[p] = 1;
++	}
++	for (unsigned i = 0; i < 80; i++)
++		b[14 + i] = i < 8 || i >= 72;
++	encode(s, 120, 11, 3, b + 94);
++	train(b + 214, 0x30673A7067ull, 38);
++	encode(h, 216, 101, 3, b + 252);
++}
++
++static void gw_sync_frag(unsigned k, uint32_t src, unsigned n, unsigned slots) { gw_sync_any(k, src, n, slots, 0); }
++static void gw_sync_aie(unsigned k, uint32_t src, unsigned n, unsigned aie) { gw_sync_any(k, src, n, 0, aie); }
++static void gw_sync(unsigned k, uint32_t src, unsigned n) { gw_sync_frag(k, src, n, 0); }
++
++// The gateway's presence signal in timeslot k (a DPRES-SYNC, EN 300 396-3 9.1.2): SCH/S only is read
++static void gw_presence(unsigned k)
++{
++	uint8_t s[60] = { 0 }, h[124] = { 0 }, *b = key(k, 0);
++
++	bits_put(s, 0, 13, 4);
++	bits_put(s, 4, 1, 2);			// DPRES-SYNC
++	bits_put(s, 6, 2, 2);			// a gateway
++	bits_put(s, 25, k % 4, 2);
++	bits_put(s, 27, k / 4 % 18 + 1, 5);
++	for (unsigned i = 0; i < 80; i++)
++		b[14 + i] = i < 8 || i >= 72;
++	encode(s, 120, 11, 3, b + 94);
++	train(b + 214, 0x30673A7067ull, 38);
++	encode(h, 216, 101, 3, b + 252);
++}
++
++// The DMAC-END of a gateway channel's message in timeslot k: bits from..to of dsdu, scrambled with the gateway's address
++// in place of the MNI (EN 300 396-5 8.2.4)
++static void gw_end(unsigned k, uint32_t src, unsigned from, unsigned to)
++{
++	uint8_t d[268] = { 0 }, c[432], *b = key(k, 0);
++	unsigned p = bits_put(d, 0, 1, 2);
++
++	p = bits_put(d, p, 1, 1);
++	p = bits_put(d, p, 0, 1);
++	for (unsigned i = from; i < to; i++)
++		d[p++] = dsdu[i];
++	d[3] = 1;
++	d[p] = 1;
++	encode(d, 432, 103, ((GATEWAY & 63u) << 24 | src) << 2 | 3u, c);
++	memcpy(b + 14, c, 216);
++	train(b + 230, 0x343A74u, 22);
++	memcpy(b + 252, c + 216, 216);
++}
++
++static void testGateway(void)
++{
++	unsigned n;
++	bool asked, ended;
++
++	clear();
++	at = 8;
++	// DM-GSETUP (table 9): ALICE asks for a group call to 2222222, end to end in clear
++	n = bits_put(dsdu, 0, 0, 5);
++	n = bits_put(dsdu, n, 0, 4 + 4 + 2);
++	n = bits_put(dsdu, n, 0, 1);		// end-to-end encryption flag
++	n = bits_put(dsdu, n, 1, 1);		// group call
++	n = bits_put(dsdu, n, 0, 2 + 4);
++	n = bits_put(dsdu, n, 0, 1);		// the called party's SSI alone
++	n = bits_put(dsdu, n, 2222222, 24);
++	n = bits_put(dsdu, n, 0, 4);		// area selection
++	n = bits_put(dsdu, n, 0, 1);
++	gw_sync(at, ALICE, n);
++	gw_sync(at + 4, ALICE, n);
++	at += 12;
++	receive(0, 0.1);
++	asked = dmo.gw_setups >= 1 && dmo.in_call && !dmo.talking && dmo.group && !dmo.enc && dmo.dst == 2222222 &&
++		dmo.gw_caller == ALICE && dmo.comm == 2 && dmo.relay == GATEWAY;
++	CHECK(asked, "the call asked of the gateway: %u, in call %d, to %u from %u", dmo.gw_setups, dmo.in_call, dmo.dst,
++	      dmo.gw_caller);
++	// DM-GRELEASE (table 12) from the gateway: over
++	n = bits_put(dsdu, 0, 3, 5);
++	n = bits_put(dsdu, n, 1, 4);		// TMO resource lost
++	gw_sync(at, GATEWAY, n);
++	at += 8;
++	receive(0, 0.1);
++	ended = !dmo.in_call && !dmo.gw_caller;
++	CHECK(ended, "released by the gateway: in call %d", dmo.in_call);
++
++	// A longer DM-GSETUP in two parts, with the caller's TSI (layer 2 has a pseudo address): its real number shown
++	clear();
++	at = 8;
++	n = bits_put(dsdu, 0, 0, 5 + 10);
++	n = bits_put(dsdu, n, 0, 1);
++	n = bits_put(dsdu, n, 1, 1);
++	n = bits_put(dsdu, n, 0, 6);
++	n = bits_put(dsdu, n, 0, 1);
++	n = bits_put(dsdu, n, 3333333, 24);
++	n = bits_put(dsdu, n, 0, 4);
++	n = bits_put(dsdu, n, 1, 1);		// additional addressing: the calling party's TSI
++	n = bits_put(dsdu, n, 1, 4);
++	n = bits_put(dsdu, n, MNI, 24);
++	n = bits_put(dsdu, n, BOB, 24);
++	gw_sync_frag(at, 9876543, 49, 1);	// a pseudo address at layer 2
++	gw_end(at + 4, 9876543, 49, n);
++	at += 12;
++	receive(0, 0.1);
++	CHECK(dmo.in_call && dmo.dst == 3333333 && dmo.gw_caller == BOB, "in two parts: to %u from %u", dmo.dst,
++	      dmo.gw_caller);
++
++	// DM-GCONNECT with its DM-GSETUP never heard: a call, whom for not known
++	clear();
++	at = 8;
++	n = bits_put(dsdu, 0, 1, 5);
++	n = bits_put(dsdu, n, 0, 14);
++	n = bits_put(dsdu, n, 0, 1);
++	n = bits_put(dsdu, n, 1, 1);
++	n = bits_put(dsdu, n, 0, 8);
++	gw_sync(at, GATEWAY, n);
++	at += 8;
++	receive(0, 0.1);
++	CHECK(dmo.in_call && dmo.group && !dmo.dst && !dmo.gw_caller, "connected, unknown: to %u from %u", dmo.dst,
++	      dmo.gw_caller);
++
++	// A request the gateway never answers, its presence signal still on the channel: no call after 4 s
++	clear();
++	at = 8;
++	n = bits_put(dsdu, 0, 0, 5 + 10);
++	n = bits_put(dsdu, n, 0, 1);
++	n = bits_put(dsdu, n, 1, 1);
++	n = bits_put(dsdu, n, 0, 7);
++	n = bits_put(dsdu, n, 2222222, 24);
++	n = bits_put(dsdu, n, 0, 5);
++	gw_sync(at, ALICE, n);
++	for (unsigned f = 1; f < 90 && at + 4 * f + 4 < SLOTS; f++)
++		gw_presence(at + 4 * f);
++	at += 4 * 90 < SLOTS - 12 ? 4 * 90 : SLOTS - 24;
++	receive(0, 0.1);
++	CHECK(dmo.gw_setups >= 1 && !dmo.in_call && !dmo.gw_caller, "not answered: in call %d", dmo.in_call);
++
++	// An encrypted request (DM-2-A): a call, encrypted, whom for not known
++	clear();
++	at = 8;
++	n = bits_put(dsdu, 0, 0, 5);
++	n = bits_put(dsdu, n, 0, 40);
++	gw_sync_aie(at, ALICE, n, 2);
++	at += 8;
++	receive(0, 0.1);
++	CHECK(dmo.in_call && dmo.enc && !dmo.dst && dmo.gw_caller == ALICE, "encrypted request: in call %d enc %d",
++	      dmo.in_call, dmo.enc);
++
++	// DM-GCONNECT alone, no voice after it, the gateway's presence still there: given up too
++	clear();
++	at = 8;
++	n = bits_put(dsdu, 0, 1, 5);
++	n = bits_put(dsdu, n, 0, 14);
++	n = bits_put(dsdu, n, 0, 1);
++	n = bits_put(dsdu, n, 1, 1);
++	n = bits_put(dsdu, n, 0, 8);
++	gw_sync(at, GATEWAY, n);
++	for (unsigned f = 1; f < 90 && at + 4 * f + 4 < SLOTS; f++)
++		gw_presence(at + 4 * f);
++	at += 4 * 90 < SLOTS - 12 ? 4 * 90 : SLOTS - 24;
++	receive(0, 0.1);
++	CHECK(!dmo.in_call, "connected, no voice: in call %d", dmo.in_call);
++
++	// A request the gateway answers with DM-GACK (wait), then connects 3 s later: the call stays
++	clear();
++	at = 8;
++	n = bits_put(dsdu, 0, 0, 5 + 10);
++	n = bits_put(dsdu, n, 0, 1);
++	n = bits_put(dsdu, n, 1, 1);
++	n = bits_put(dsdu, n, 0, 7);
++	n = bits_put(dsdu, n, 2222222, 24);
++	n = bits_put(dsdu, n, 0, 5);
++	gw_sync(at, ALICE, n);
++	for (unsigned f = 1; f < 80; f++)
++		gw_presence(at + 4 * f);
++	n = bits_put(dsdu, 0, 2, 5);		// DM-GACK (table 11): no timing change, no reservation
++	n = bits_put(dsdu, n, 0, 1 + 1 + 4 + 2 + 3);
++	gw_sync(at + 4 * 40, GATEWAY, n);
++	at += 4 * 80;
++	receive(0, 0.1);
++	CHECK(dmo.in_call && dmo.gw_caller == ALICE && dmo.dst == 2222222, "waiting after DM-GACK: in call %d",
++	      dmo.in_call);
++
++	// A DM-GCONNECT heard on a call of the radios' own (held after its over): the call keeps its group
++	clear();
++	at = 5;
++	call(alice, 12, TX_CEASED);
++	n = bits_put(dsdu, 0, 1, 5);
++	n = bits_put(dsdu, n, 0, 14);
++	n = bits_put(dsdu, n, 0, 1);
++	n = bits_put(dsdu, n, 0, 1);
++	n = bits_put(dsdu, n, 0, 8);
++	at += 4 - at % 4;
++	gw_sync(at, GATEWAY, n);
++	at += 8;
++	receive(0, 0.1);
++	CHECK(dmo.in_call && dmo.dst == GROUP && dmo.group && !dmo.gw_call, "own call kept: to %u, group %d", dmo.dst,
++	      dmo.group);
++	n = bits_put(dsdu, 0, 3, 5);		// ... and a DM-GRELEASE: not the gateway's call to end
++	n = bits_put(dsdu, n, 1, 4);
++	gw_sync(at, GATEWAY, n);
++	at += 8;
++	receive(0, 0.1);
++	CHECK(dmo.in_call && dmo.dst == GROUP, "own call not released by the gateway: in call %d", dmo.in_call);
++
++	// As the receiver shows it: the call asked of the gateway, and who asked
++	tetra_view_t v;
++
++	CHECK(tetra_rx_open(&m, 32000, 500, NULL, 0, tune, NULL) && tetra_rx_start_direct(&m, 390500000, 1000), "open");
++	clear();
++	n = bits_put(dsdu, 0, 0, 5 + 10);
++	n = bits_put(dsdu, n, 0, 1);
++	n = bits_put(dsdu, n, 1, 1);
++	n = bits_put(dsdu, n, 0, 7);
++	n = bits_put(dsdu, n, 2222222, 24);
++	n = bits_put(dsdu, n, 0, 5);
++	gw_sync(at, ALICE, n);
++	gw_sync(at + 4, ALICE, n);
++	listen(20, &v);
++	CHECK(v.asked && v.party == ALICE && v.ssi == 2222222 && v.held && !v.playing, "shown: %u asked for %u (%d)",
++	      v.party, v.ssi, v.asked);
++}
++
+ int main(void)
+ {
+ 	testCalls();
+@@ -643,6 +894,7 @@ int main(void)
+ 	testLateAndLost();
+ 	testNothing();
+ 	testSds();
++	testGateway();
+ 	testReceiver();
+ 	printf("tetraDmoTest: %d checks, %d failed\n", checks, failures);
+ 	return failures ? 1 : 0;
+diff --git a/tests/host/tetraSdsTest.c b/tests/host/tetraSdsTest.c
+index d1571b8..7bb5f43 100644
+--- a/tests/host/tetraSdsTest.c
++++ b/tests/host/tetraSdsTest.c
+@@ -350,17 +350,46 @@ static void testDirect(void)
+ 	b[(at - 1) / 8] ^= (uint8_t)(0x80u >> ((at - 1) % 8));
+ 	CHECK(!tetra_sds_decode_dm(b, 0, at, 0xABCDEu, TO, &o), "DM text with a wrong FCS");
+ 
+-	// A gateway's additional address type (EN 300 396-5) is not read
++	// Through a gateway (EN 300 396-5 tables 8 and 25): an area selection, a status
+ 	memset(b, 0, sizeof b);
+ 	at = 0;
+ 	put(0, 8);
+ 	put(1, 1);
+ 	put(2, 4);
+-	put(0, 24);
+-	put(0, 24);
++	put(15, 4);				// all areas
+ 	put(4, 4);
+ 	put(5, 16);
+-	CHECK(!tetra_sds_decode_dm(b, 0, at, FROM, TO, &o), "DM gateway addressing");
++	CHECK(tetra_sds_decode_dm(b, 0, at, FROM, TO, &o) && o.kind == TETRA_SDS_STATUS && o.status == 5 && o.from == FROM,
++	      "DM area selection: status %u", o.status);
++
++	// ... the calling party's TSI and an external number of three digits, a text
++	memset(b, 0, sizeof b);
++	at = 0;
++	put(0, 8);
++	put(1, 1);
++	put(5, 4);
++	put(0x901ABCu, 24);
++	put(3030303, 24);
++	put(3, 5);
++	put(0x123, 12);
++	put(3, 4);
++	put(16 + 16, 11);
++	put(2, 8);
++	put(0, 1);
++	put(1, 7);
++	bytes("ok", 2);
++	CHECK(tetra_sds_decode_dm(b, 0, at, FROM, TO, &o) && strcmp(o.text, "ok") == 0 && o.from == 3030303 &&
++	      strcmp(o.to_ext, "123") == 0, "DM external number and TSI: '%s' from %u to '%s'", o.text, o.from, o.to_ext);
++
++	// ... a type not defined
++	memset(b, 0, sizeof b);
++	at = 0;
++	put(0, 8);
++	put(1, 1);
++	put(6, 4);
++	put(4, 4);
++	put(5, 16);
++	CHECK(!tetra_sds_decode_dm(b, 0, at, FROM, TO, &o), "DM reserved addressing type");
+ }
+ 
+ int main(void)

@@ -1,0 +1,793 @@
+diff --git a/AGENTS.md b/AGENTS.md
+index d897355..45488d0 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -100,7 +100,10 @@ The source tree is in [README.md, Layout](README.md#layout). The layers and the
+   and run `python3 tools/i18n.py --sync`. Name the key `AREA_ROLE_MEANING` ([Key
+   names](docs/dev/translating.md#key-names)); rename one only with `tools/i18n.py --rename`. One key, one English. A
+   `tr_id_t` is opaque: pass it to `tr()` or `tr_en()`, compare it with `TR_NONE`, nothing else (it is a number in a
+-  translated build, the text itself in an English-only one); text crossing tasks travels as its `tr_id_t`. Code must
++  translated build, the text itself in an English-only one); text crossing tasks travels as its `tr_id_t`. **The
++  pointer `tr()` returns is good until the UI task's next turn** (`lang_frame()`: the text is expanded into an arena,
++  [translating.md](docs/dev/translating.md)): use it at once or copy it (`str_copy`, `sb_str`), never keep it in a
++  static or in anything that outlives the turn, and never call `tr()` from another task. Code must
+   work with any translation missing: `tr()` returns the English, a site key falls back to `en.json`; build text with
+   `sbuf_t`/`str_copy` (a translation can be longer) and never compare shown text. Translate new or rewritten strings
+   into every catalog (`core/ui/lang/*.po`, `site/i18n/*.json`) when you can; otherwise add an open task to the PR
+diff --git a/core/debuglink/debuglink_view.c b/core/debuglink/debuglink_view.c
+index dc74e5c..2908a88 100644
+--- a/core/debuglink/debuglink_view.c
++++ b/core/debuglink/debuglink_view.c
+@@ -405,6 +405,7 @@ static void link_section(dl_text_t *t)
+ 		(unsigned)u.focus, (unsigned)u.count, (unsigned)u.locked, u.unlock_key);
+ 	dl_text(t, "ui.banner=%s\nui.toast=%s\nui.query=%s\nui.draws=%u\nui.dual=%u\n", u.banner, u.toast, u.query,
+ 		(unsigned)u.draws, u.dual);
++	dl_text(t, "ui.tr_wraps=%u\n", (unsigned)lang_arena_wraps());	// UI turns whose translated text outgrew the arena (i18n.h): 0 expected
+ 	dl_text(t, "input.idle_ms=%u\nui.backlight=%u\n", (unsigned)input_idle_ms(), ui_backlight());
+ 	if (board.display != NULL && board.display->panel != NULL) {
+ 		hal_display_panel_t pi;
+diff --git a/core/ui/gfx.c b/core/ui/gfx.c
+index 52d30d7..ef157d3 100644
+--- a/core/ui/gfx.c
++++ b/core/ui/gfx.c
+@@ -4,6 +4,23 @@
+ #include <string.h>
+ #include "gfx.h"
+ #include "cjk_font.h"
++#if LANG_ARENA_POISON
++#include <stdio.h>
++#include <stdlib.h>
++// Host tests: translated text drawn after the UI turn that made it shows 0x7F (i18n.c lang_frame poisons the arena); stop
++// at once and name it, where a radio would draw a wrong word
++static void text_check(const char *s)
++{
++	for (const char *p = s; p != NULL && *p; p++)
++		if ((unsigned char)*p == 0x7F) {
++			fprintf(stderr, "gfx: translated text used after its turn (i18n.h lang_frame)\n");
++			abort();
++		}
++}
++#define TEXT_CHECK(s)	text_check(s)
++#else
++#define TEXT_CHECK(s)	((void)0)
++#endif
+ 
+ // Framebuffer drawing is single-owner; the scratch is consumed before the next glyph.
+ static uint8_t glyph_scratch[FONT_GLYPH_SCRATCH];
+@@ -679,16 +696,19 @@ static int text(const font_t *f, int x, int y, const char *s, color_t fg, bool o
+ 
+ int gfx_text(const font_t *f, int x, int y, const char *s, color_t fg)
+ {
++	TEXT_CHECK(s);
+ 	return text(f, x, y, s, fg, false, 0);
+ }
+ 
+ int gfx_text_bg(const font_t *f, int x, int y, const char *s, color_t fg, color_t bg)
+ {
++	TEXT_CHECK(s);
+ 	return text(f, x, y, s, fg, true, bg);
+ }
+ 
+ int gfx_text_width(const font_t *f, const char *s)
+ {
++	TEXT_CHECK(s);
+ #if CONFIG_LANG_ZH
+ 	char first[ALT_TEXT_MAX];
+ 	if (strchr(s, TEXT_ALT_OPEN[0])) {
+@@ -786,6 +806,7 @@ static void fit_cjk(const font_t *f, const char *s, int max_w, char *out, size_t
+ // other language has, so an English or Spanish screen looks the same in a build with the CJK face
+ void gfx_text_fit_end(const font_t *f, const char *s, int max_w, char *out, size_t out_len)
+ {
++	TEXT_CHECK(s);
+ 	if (out_len == 0)
+ 		return;
+ 	if (has_wide(s)) {
+@@ -826,6 +847,7 @@ void gfx_text_fit_end(const font_t *f, const char *s, int max_w, char *out, size
+ 
+ void gfx_text_fit(const font_t *f, const char *src, int max_w, char *out, size_t out_len)
+ {
++	TEXT_CHECK(src);
+ 	if (out_len == 0)
+ 		return;
+ 	// The longest set of alternates that fits; the last one is what gets shortened below
+diff --git a/core/ui/i18n.c b/core/ui/i18n.c
+index d295639..7b75aa8 100644
+--- a/core/ui/i18n.c
++++ b/core/ui/i18n.c
+@@ -4,7 +4,12 @@
+ // directory) and the lookup. A tr_id_t is a key's number (tr_keys.h): the keys the catalogs translate first, then the
+ // ones they never do (TRX). Each table keeps its strings in key order, NUL-terminated, "" for none, and where every
+ // LANG_STRIDE-th one starts: a lookup steps over at most LANG_STRIDE - 1 strings. The English table has every key; a
+-// language's only the translated ones, and one without a translation shows the English
++// language's only the translated ones, and one without a translation shows the English.
++// The text is pair-coded (tools/i18n.py bpe_table): a byte value no string of the table uses stands for a pair of
++// bytes, which may be pairs themselves (LANG_PAIR_DEPTH deep at most). About 40 % less flash. tr() expands a string
++// into an arena the UI task empties at the start of each of its turns (lang_frame): a pointer tr() gave is good until
++// then, which is what every screen needs, and what keeps text for longer (a toast) copies it. A string without a pair
++// code in it (a short one, or one longer than LANG_TEXT_MAX) comes straight from flash
+ #include <stddef.h>
+ #include <string.h>
+ #include "i18n.h"
+@@ -12,6 +17,7 @@
+ typedef struct {
+ 	const uint16_t *off;	// into text, for every LANG_STRIDE-th string
+ 	const char *text;	// a NUL-terminated string per hash, "" for none
++	const uint8_t (*pair)[2];	// [code] = the two symbols it stands for; [code][0] == 0: not a code
+ } lang_table_t;
+ 
+ typedef struct {
+@@ -28,6 +34,23 @@ static const lang_info_t langs[LANG_KNOWN] = LANG_LIST;
+ static uint8_t cur = LANG_DEFAULT;	// until the settings are applied
+ 
+ #if CONFIG_LANG_ANY
++#ifndef LANG_ARENA_BYTES
++#define LANG_ARENA_BYTES	1024	// the strings one UI turn expands (a list screen takes about 600)
++#endif
++static char arena[LANG_ARENA_BYTES];
++static uint16_t arena_at;
++static uint16_t arena_wraps;	// turns that needed more than the arena: their first strings were overwritten
++
++void lang_frame(void)
++{
++	arena_at = 0;
++#if LANG_ARENA_POISON
++	memset(arena, 0x7F, sizeof arena);	// host tests: a pointer kept from the turn before shows DEL, which gfx refuses
++#endif
++}
++
++uint16_t lang_arena_wraps(void) { return arena_wraps; }
++
+ static const char *lookup(const lang_table_t *t, tr_id_t id)
+ {
+ 	const char *s = t->text + t->off[id / LANG_STRIDE];
+@@ -36,13 +59,60 @@ static const char *lookup(const lang_table_t *t, tr_id_t id)
+ 	return s;
+ }
+ 
++// The coded string s expanded: itself when it holds no pair code, else a copy in the arena
++static const char *expand(const lang_table_t *t, const char *s)
++{
++	const uint8_t (*pair)[2] = t->pair;
++	const uint8_t *p = (const uint8_t *)s;
++	while (*p != 0 && pair[*p][0] == 0)
++		p++;
++	if (*p == 0)
++		return s;
++	if (arena_at + LANG_TEXT_MAX + 1u > sizeof arena) {
++		arena_at = 0;
++		arena_wraps++;
++	}
++	char *out = arena + arena_at;
++	size_t n = 0;
++	for (p = (const uint8_t *)s; *p != 0; p++) {
++		uint8_t stack[LANG_PAIR_DEPTH + 1];
++		unsigned sp = 0;
++		uint8_t sym = *p;
++		for (;;) {
++			if (pair[sym][0] != 0) {	// a pair: its right half waits while the left expands
++				stack[sp++] = pair[sym][1];
++				sym = pair[sym][0];
++				continue;
++			}
++			if (n < LANG_TEXT_MAX)
++				out[n++] = (char)sym;
++			if (sp == 0)
++				break;
++			sym = stack[--sp];
++		}
++	}
++	out[n] = 0;
++	arena_at = (uint16_t)(arena_at + n + 1u);
++	return out;
++}
++
+ const char *tr_en(tr_id_t id)
+ {
+ 	if (id == TR_NONE)
+ 		return NULL;
+ 	if (id >= TR_KEYS)
+ 		return "";	// not a key of this build: never made by a mark
+-	return lookup(&lang_en_table, id);
++	return expand(&lang_en_table, lookup(&lang_en_table, id));
++}
++
++const char *lang_text(uint8_t lang, tr_id_t id)
++{
++	if (lang == LANG_ENGLISH)
++		return id == TR_NONE || id >= TR_KEYS ? "" : tr_en(id);
++	const lang_table_t *t = lang < LANG_KNOWN ? langs[lang].table : NULL;
++	if (t == NULL || id == TR_NONE || id >= TR_TRANSLATED)
++		return "";
++	return expand(t, lookup(t, id));
+ }
+ 
+ const char *tr(tr_id_t id)
+@@ -51,7 +121,7 @@ const char *tr(tr_id_t id)
+ 	if (t != NULL && id != TR_NONE && id < TR_TRANSLATED) {
+ 		const char *s = lookup(t, id);
+ 		if (s[0])
+-			return s;
++			return expand(t, s);
+ 	}
+ 	return tr_en(id);
+ }
+diff --git a/core/ui/i18n.h b/core/ui/i18n.h
+index 9b33f42..1bf1241 100644
+--- a/core/ui/i18n.h
++++ b/core/ui/i18n.h
+@@ -33,6 +33,14 @@ typedef uint16_t tr_id_t;
+ const char *tr(tr_id_t id);
+ // The English, whatever the language (Find matches it as well as the translation); NULL for TR_NONE
+ const char *tr_en(tr_id_t id);
++// The text tr() and tr_en() hand out lives in an arena the UI task empties at the start of each of its turns, with
++// this: a pointer is good until the next lang_frame(). Text kept for longer (a toast, a banner) is copied. The arena
++// is the UI task's: tr() is not for other tasks (text crossing tasks travels as a tr_id_t)
++void lang_frame(void);
++// Turns that expanded more text than the arena holds: their first strings were overwritten (0 is the expectation)
++uint16_t lang_arena_wraps(void);
++// A language's own text for a key, "" where it has none (no English in its place); the English for LANG_ENGLISH
++const char *lang_text(uint8_t lang, tr_id_t id);
+ #else
+ typedef const char *tr_id_t;
+ #define TR_NONE		((tr_id_t)0)
+@@ -41,6 +49,9 @@ typedef const char *tr_id_t;
+ #define TRX(k, s)	(s)
+ static inline const char *tr(tr_id_t id) { return id; }
+ static inline const char *tr_en(tr_id_t id) { return id; }
++static inline void lang_frame(void) {}
++static inline uint16_t lang_arena_wraps(void) { return 0; }
++static inline const char *lang_text(uint8_t lang, tr_id_t id) { return lang == LANG_ENGLISH && id != NULL ? id : ""; }
+ #endif
+ 
+ // Every language a catalog exists for, English first, built into this image or not (Settings > Display > Language
+diff --git a/core/ui/ui.c b/core/ui/ui.c
+index e22b688..0d23cf0 100644
+--- a/core/ui/ui.c
++++ b/core/ui/ui.c
+@@ -15,6 +15,7 @@
+ #include "task.h"
+ #include "ui.h"
+ #include "ui_app.h"
++#include "i18n.h"
+ #include "ui_screens.h"
+ #include "ui_svc.h"
+ #include "input/input.h"
+@@ -155,6 +156,7 @@ static void ui_task(void *arg)
+ 		bool got = input_next(&ev, wait);
+ 		if (rests)
+ 			rested = hal_millis();
++		lang_frame();	// the translated text of the turn before is let go (i18n.h): what keeps any has copied it
+ 		// The view before the key: the radio core may have changed while this task waited (the VFO turned off from
+ 		// the host link, a scan stopping), and a key read against the old view sends the wrong request (a VFO step
+ 		// the core drops on a channel)
+diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
+index 0287fb0..ba148a0 100644
+--- a/core/ui/ui_app.c
++++ b/core/ui/ui_app.c
+@@ -125,7 +125,10 @@ void ui_focus_changed(void) { update_focus_target(); }
+ 
+ void ui_toast(const char *text)
+ {
+-	ui_st.toast = text;
++	// A copy: a toast outlives the turn that made it, and translated text does not (i18n.h lang_frame)
++	static char kept[80];
++	str_copy(kept, sizeof kept, text != NULL ? text : "");
++	ui_st.toast = kept;
+ 	toast_until = now + TOAST_MS;
+ 	dirty = true;
+ }
+diff --git a/docs/dev/contributing.md b/docs/dev/contributing.md
+index 70d3725..076c949 100644
+--- a/docs/dev/contributing.md
++++ b/docs/dev/contributing.md
+@@ -147,6 +147,11 @@ The radio and the site are translated ([Translating](translating.md)). Text a us
+ and the code works when its translation is missing: the English shows.
+ 
+ - Mark new text, run `python3 tools/i18n.py --sync`, and commit the catalogs with the code.
++- The pointer `tr()` returns is good until the UI task's next turn (`lang_frame()`; the text is expanded into an
++  arena, [Translating](translating.md)): use it at once or copy it with `str_copy` or `sb_str`. Never keep it in a
++  static or in a struct that outlives the turn (a toast copies for that reason), and never call `tr()` from another
++  task: text crossing tasks travels as its `tr_id_t`. The host UI tests poison the arena every turn, so a pointer
++  kept too long fails `uiFlowTest`.
+ - Translate new and rewritten strings into every language when you can (radio `core/ui/lang/*.po`, site
+   `site/i18n/*.json`). When you can't, list them as an open task in the pull request
+   (`- [ ] translations: es, it`); CI fails on a missing translation, and they are done before the merge.
+diff --git a/docs/dev/translating.md b/docs/dev/translating.md
+index 7914a29..cf36ff3 100644
+--- a/docs/dev/translating.md
++++ b/docs/dev/translating.md
+@@ -86,11 +86,23 @@ meaning, so say how.
+ A `tr_id_t` is opaque. Code passes it to `tr()` or `tr_en()`, or compares it with `TR_NONE` (none: zero, so a field
+ left out of an initializer is none), and nothing else. With a language built it is the key's number (`TR_<KEY>` in
+ the generated `tr_keys.h`), and `tr()` reads it from a table: no search. With every language switched off it is the
+-English text itself and costs nothing. Code compiles the same either way.
++English text itself and costs nothing. Code compiles the same either way. What `tr()` returns is good until the UI
++task's next turn (below): use it at once or copy it; a toast, a banner or anything else that lives longer keeps a
++copy, and nothing holds it in a static.
+ 
+ `tools/i18n.py` reads the marks, keeps the catalogs in step and turns them into the tables the build links in: the
+ English of every key, and each language's translations by key.
+ 
++The tables are pair-coded (`bpe_table` in `tools/i18n.py`): a byte value none of a table's strings uses stands for
++a pair of bytes, which may be pairs themselves, and the table of 256 pairs goes with the text; about 40 % less flash on
++a Latin-1 catalog, a third on a UTF-8 one. `tr()` expands a string into an arena of 1 KB that the UI task empties at the
++start of each of its turns (`lang_frame()`): the pointer it returns is good until then, which is what a screen needs
++(its title, rows and hint are drawn in one turn), and text kept for longer, a toast, is copied. A string without a
++pair code in it (short, or longer than `LANG_TEXT_MAX`) comes from flash as before. `tr()` is the UI task's: text
++crossing tasks travels as its `tr_id_t`. The host tests poison the arena at every turn and the text drawer refuses
++the poison, so text used past its turn fails `uiFlowTest` instead of showing a wrong word on a radio; `i18nTest`
++checks the decoder against a CRC of every table's text, and `uiFlowTest` that no screen outgrows the arena.
++
+ ### Adding a language
+ 
+ 1. Start the catalog: `python3 tools/i18n.py --new <code> <name>`. `<code>` is the ISO 639-1 code (`fr`), `<name>`
+diff --git a/docs/spec/debuglink.md b/docs/spec/debuglink.md
+index 62cbae9..4a44e75 100644
+--- a/docs/spec/debuglink.md
++++ b/docs/spec/debuglink.md
+@@ -337,7 +337,7 @@ short. View 5: the `cps.*` and `cpsf.*` keys moved from `storage` to `cps` (27),
+ | 3 | `dmr_call` | `call.src call.dst call.group call.to_us call.encrypted call.emergency call.pi_header call.src_name call.dst_name call.late_entry call.alias_complete call.fid call.svc call.pi_alg call.pi_key call.alias call.rssi_dbm call.ms`, the same with `last.` (`src` to `dst_name`) and `last.ms`. Why received calls ended and what the filters dropped: `call.rx_end_term call.rx_end_sync call.rx_end_fade` (terminator, sync lost, faded), `call.rx_ts_dropped call.rx_cc_dropped` (wrong slot, wrong color code). The reverse channel heard while sending ([dmr-modem.md](dmr-modem.md)): `call.rc_good call.rc_bad call.rc_ceased call.rc_last`, here because `dmr_stats` fills a reply. The caller's ETSI GPS Info ([dmr-voice.md](dmr-voice.md) GPS Info): `call.gps_valid` (and `last.`), when 1 `call.gps_lat call.gps_lon` (degrees, 7 decimals) `call.gps_err` (position error code 0-7), when our own position is known `call.gps_dist_m call.gps_bearing` (degrees from north) |
+ | 4 | `dmr_stats` | call stack (`call.rx_calls rx_calls_played rx_late_entries rx_calls_resumed rx_voice_bursts rx_lost_frames rx_dup_dropped rx_enc_dropped rx_term_dropped rx_sfr_dup rx_sfr_direct rx_sfr_held rx_sfr_fixed tx_calls tx_denied tx_underruns evq_overflows rx_private_calls rx_emergency_calls rx_encrypted_calls rx_pi_headers rx_alias_complete tx_alias_lcs rx_gps tx_gps_lcs`), AMBE voice (`voice.rx_in rx_frames rx_concealed rx_silence rx_calls rx_queue_max rx_bad rx_lost rx_underruns rx_underrun_at rx_overflows rx_bit_errors tx_frames tx_overflows rx_peak rx_repeats tx_repeats`; `rx_underrun_at`: frames the call had played at its latest underrun; `rx_peak`: the largest decoded sample of the latest call that played, near 0 when the decoder is fed the wrong bits; `rx_repeats`: good frames equal to the call's previous good frame, near `rx_in` when the modem hands over the same stale voice bytes every burst; `tx_repeats`: encoded frames equal to the transmission's previous one (a stuck encoder, or a silent mic: the vocoder's silence frame again and again)). The vocoder's TX state is in the `dmr` section (2), as these counters fill most of a reply: `voice.tx_mic_peak`, the largest mic sample the board delivered in the latest transmission, 0 when the mic path gives nothing; `voice.tx_test`, RADIO op 33's test signal on; the encode options (`voice.enc_options` in force and `voice.enc_supported`, `VOCODER_OPT_*` bits in hex: 0x1 noise reduction, 0x2 tone frames, 0x4 AGC; `voice.enc_flags`, the flags word the codec was last given, only on boards that report it (the options reach the codec before the next frame it encodes, so after a change the word follows `voice.enc_options` from the next transmission), e.g. 0x1840 on the AMBE+2 hosts with both on; `dmr-voice.md` 6) |
+ | 5 | `hotspot` | `hostlink` (idle / hotspot / cps), `hostlink.left` (why hotspot mode was last left: none / user / closed = DTR dropped / gone / idle), `hostlink.noise` (0xE0 starts that never opened an MMDVM session: line noise, counted since boot), `hs.running hs.transmitting hs.receiving hs.rx_hz hs.tx_hz hs.cc hs.src hs.dst hs.group hs.from_net` and the engine counters `hs.net_frames ... hs.enter_attempts hs.starts hs.stops` (counted since boot, across sessions); USB network builds `usb.network usb.net_up` and with the IP gateway `usb.boot_network` and `net.*` (`docs/spec/usb-network.md` 3, 5.4: `net.passthrough net.passthrough_active net.fixed_link net.link_ip net.link_in_force` among them, and `net.netif`, 1 when the board has a host netif) (the SFR keys moved to section 19 in view version 2, the PPP keys to section 26 in view version 4) |
+-| 6 | `link` | `uptime_ms ui.screen` (the screen's name, `docs/spec/ui.md` 2) `ui.depth ui.focus ui.count ui.locked` (`ui.unlock_key`: the key held to unlock, `quick`, `back` or `none`, a key map with neither, where auto lock never locks) `ui.banner ui.toast ui.query ui.draws` (`ui.dual`: 1 while the UI runs dual watch; it takes over one the debug link started, but not within 0.5 s of its own last watch ending) `input.idle_ms ui.backlight` (on a board whose display reports its panel, `hal_display_t.panel`: `display.panel_raw`, the factory's panel byte in hex or `none`; `display.panel_type`, the controller type in use; where the board has them, `display.panel_controller`, the controller family it recognized or `unknown`, `display.panel_source`, what chose the type (`id`, `factory`, `default`, `build`), and `display.panel_id` / `display.panel_id_reg`, the controller's ID bytes in hex from MIPI DCS 0x04 and from 0xDA-0xDC) `input.long_ms input.source input.raw_keys input.injected input.encoder_total input.enc_detents input.enc_transitions input.enc_illegal input.enc_reversals input.enc_steps` (on a board whose platform watches the encoder interrupt for a lost one: `input.enc_irqs`, interrupts taken, and `input.enc_stalls`, interrupts found lost and served by the scan) `input.enc_deferred input.ptt_downs` (where the platform has the record, `hal_system_t.irq_unhandled`: `irq.unhandled`, interrupts the fallback handler took and masked for good, 0 when all is well, and once above 0 `irq.unhandled_src`, the last such source) `dl.frames dl.bad_crc dl.too_long dl.timeouts` (last, so a full reply drops only these: after the first encoder stall, its state: `input.enc_stall_ms`, the uptime then, `input.enc_stall_handler`, 1 if the source's vector still pointed at the board's handler, `input.enc_stall_pic`, the interrupt controller's two mask words and request record, and `input.enc_stall_gpio`, the GPIO bank's pending, enabled and masked bits, three hex words each) |
++| 6 | `link` | `uptime_ms ui.screen` (the screen's name, `docs/spec/ui.md` 2) `ui.depth ui.focus ui.count ui.locked` (`ui.unlock_key`: the key held to unlock, `quick`, `back` or `none`, a key map with neither, where auto lock never locks) `ui.banner ui.toast ui.query ui.draws` `ui.tr_wraps` (UI turns whose translated text outgrew the translation arena, `core/ui/i18n.h` lang_frame: 0 is the expectation, a count names a screen to look at) (`ui.dual`: 1 while the UI runs dual watch; it takes over one the debug link started, but not within 0.5 s of its own last watch ending) `input.idle_ms ui.backlight` (on a board whose display reports its panel, `hal_display_t.panel`: `display.panel_raw`, the factory's panel byte in hex or `none`; `display.panel_type`, the controller type in use; where the board has them, `display.panel_controller`, the controller family it recognized or `unknown`, `display.panel_source`, what chose the type (`id`, `factory`, `default`, `build`), and `display.panel_id` / `display.panel_id_reg`, the controller's ID bytes in hex from MIPI DCS 0x04 and from 0xDA-0xDC) `input.long_ms input.source input.raw_keys input.injected input.encoder_total input.enc_detents input.enc_transitions input.enc_illegal input.enc_reversals input.enc_steps` (on a board whose platform watches the encoder interrupt for a lost one: `input.enc_irqs`, interrupts taken, and `input.enc_stalls`, interrupts found lost and served by the scan) `input.enc_deferred input.ptt_downs` (where the platform has the record, `hal_system_t.irq_unhandled`: `irq.unhandled`, interrupts the fallback handler took and masked for good, 0 when all is well, and once above 0 `irq.unhandled_src`, the last such source) `dl.frames dl.bad_crc dl.too_long dl.timeouts` (last, so a full reply drops only these: after the first encoder stall, its state: `input.enc_stall_ms`, the uptime then, `input.enc_stall_handler`, 1 if the source's vector still pointed at the board's handler, `input.enc_stall_pic`, the interrupt controller's two mask words and request record, and `input.enc_stall_gpio`, the GPIO bank's pending, enabled and masked bits, three hex words each) |
+ | 7 | `features` | `scan.built scan` (off, zone, vfo, dual) `scan_phase` (listen, probe, hold, resume, paused) `scan_skipped scan_probes scan_synced`, `dual.a dual.b` (the dual watch channels: `vfo` or `vfo2` for the second VFO, or zone index:position; `-` while it is off) `dual.built dual.sel` (`a`, `b`; `-` off) `dual.at` (the one the receiver is on now: `a`, `b`, or `-`) `dual.receivers` (1: one receiver alternates; 2: a second receiver, `hal_rx2.h`) `dual.both` (1: the second receiver has the channel not selected now, and `dual.at` stays on the selected one; `radio-features.md` 2.1) `dual.busy` (bit 0 A, bit 1 B: a look in the wait after a call on the other channel found a signal there) `dual.stops` (dual watch stops asked for with SCAN, op 20), `tot_warning tone_burst roger vox_keyed vox_on vox.mic` (1: the radio reads its mic level, so VOX can work) `vox.level` (the mic level now, 0-100 on the VOX scale, `radio-features.md` 3.4; read from the board's hook on FM channels outside hotspot mode, with VOX on or off, else 0; an HR_C7000 radio's meter starts on the first read, which gives 0) `rx_sleeping rx_save.hw` (1: the radio driver can switch the receiver off for battery save) `battery` (ok, low, critical; `none` on a board without a battery, with `battery_pct` and `battery_mv` 0) `battery_pct battery_mv power_off` (a board that measures its DC input, `hal_power_t.supply_mv`, has `supply_mv` in place of `battery_pct` and `battery_mv`), `volume.soft` (1: no volume knob, the stored step is in force) `volume.sent` (percent last given to the board, -1 = none yet) `volume.src` (`none`, `knob`, `soft`, `override`) `volume.max` (16) `volume.step` (the stored step) `volume.override` (the debug link's step over the knob, -1 = none; `radio-features.md` 4.2), `beep.built beep.played beep.no_stream beep.blocks beep.stalls beep.busy`, `vibe.built vibe.motor` (1: the board has a vibration motor) `vibe.played vibe.busy` (`radio-features.md` 4.1), and the radio settings `set.tot_s set.tot_warn_s set.bcl set.roger_beep set.tx_inhibit set.scan_resume set.scan_hold_s set.scan_delay_ms set.scan_dwell_ms set.scan_priority set.beep_level set.key_beep set.dual_delay_ms set.vox set.vox_level set.vox_tail_ms set.rx_save set.rx_save_idle_s set.battery_off_s set.reply_s` (a number, or `codeplug` for the hang times; `docs/spec/radio-features.md`), `set.mic_gain` (the Mic gain step in effect, 0-10) `set.mic_gain_board` (1: the board sets it in its audio path for FM and DMR, `radio-features.md` 3.6) |
+ | 8 | `dmr_data` | `data.built data.busy data.sms_state data.signal_state data.signal_kind data.signal_dst data.ars_state data.ars_attempts data.ars_last_ms data.ars_next_ms data.tx_last_kind data.tx_last_ms data.inbox_count data.inbox_unread data.serial data.event data.event_serial data.event_id data.ars_server data.radio_check_reply data.call_alert_ack data.lrrp_reply data.has_gps data.lrrp_triggers`; the counters are in section 11 (meanings: `core/dmr/dmrDataService.h` dmrDataStats_t). States: `idle queued sending ok failed`; ARS `off registering registered refused no_answer`; `data.event` the last event's name (`sms_received`, `call_alert`, `radio_check_answered`, ...), `data.event_id` its radio ID. `data.ars_attempts` registrations sent since the last change of channel, ID or server, `data.ars_last_ms` the last one on air, `data.ars_next_ms` when the next is due (0 none); `data.tx_last_kind` what the last data list was for (`ars sms signal reply emergency ip udp other`, `none`) and `data.tx_last_ms` when it began; a counter reset (RESET_COUNTERS) keeps all five |
+ | 9 | `storage` | settings store (`settings.load` ram / defaults / loaded / upgraded, `settings.dirty seq saves erases failures sector slot skipped`), flash journal (`storage.sector_writes sector_skips replays errors`), `codeplug.source codeplug.serial`, `codeplug.foreign` (1: the open-firmware area holds another firmware's codeplug, shown as none) `codeplug.accepted` (1: the user chose Use anyway for the codeplug stored now, so `codeplug.foreign` is 0 though the evidence says foreign) `codeplug.evidence` (`good,bad`: the records that rule counted; [codeplug-native.md](codeplug-native.md) 2), the zone writes (`zone.edits`, the zone edits written since start-up; `zone.edit_last`, the last one's `zone_edit_result_t`, 0 = OK; [ui.md](ui.md) 2.2), the UI settings (`settings.auto_lock_s long_press_ms repeat_ms mic_gain theme ui_flags updown_home low_batt_pct auto_off_min audio_flags`, `settings.lang` (the UI language's code, `en` for English, the build's default when none was picked; [ui.md](ui.md) 2.5), `settings.privacy_type` of key slot 1 and `settings.privacy_active`; never the key), `settings.zone_scan_dwell_25ms` (the stored zone scan dwell in units of 25 ms, 0 uses the default), `settings.ref_trim` (the stored reference trim, ppb) and `ref_trim` (the trim in effect, set by the UI or the SETTING op; `-` on a radio without one; `radio-features.md` 6.1), `storage.job_busy` (a save to channel, permanent talk target, zone edit or factory reset pending on the housekeeping task), foreign region guard (`storage.region` none / ours / foreign, `storage.journal` none / ok / foreign, `storage.foreign_slots foreign_refusals claim_pending`; `settings.load` also `foreign`) (the CPS keys moved to section 27 in view version 5) |
+diff --git a/tests/host/Makefile b/tests/host/Makefile
+index 1c82a51..b7eb4b3 100644
+--- a/tests/host/Makefile
++++ b/tests/host/Makefile
+@@ -902,9 +902,9 @@ gfxTestZh: gfxTest.c $(UI) $(CJK) $(CORE)/radio/radio_am.c $(CORE)/radio/radio_b
+ TESTS   += i18nTest i18nTestNoLang i18nTestDefault
+ I18N    := $(CORE)/ui/i18n.c $(CORE)/ui/fonts.c
+ i18nTest: i18nTest.c $(I18N) $(LANG_H) $(wildcard $(CORE)/ui/*.h $(CORE)/ui/fonts/*.inc)
+-	$(CC) $(CFLAGS) -Iout/gen -Wshadow -DCONFIG_FONT_XL=1 -DFONT_BOTH -o $@ i18nTest.c $(I18N)
++	$(CC) $(CFLAGS) -Iout/gen -Wshadow -DCONFIG_FONT_XL=1 -DFONT_BOTH -DLANG_ARENA_POISON=1 -o $@ i18nTest.c $(I18N) -lz
+ i18nTestNoLang: i18nTest.c $(I18N) $(LANG_H) $(wildcard $(CORE)/ui/*.h $(CORE)/ui/fonts/*.inc)
+-	$(CC) $(CFLAGS) -Iout/gen -Wshadow -DCONFIG_FONT_XL=1 -DFONT_BOTH -DCONFIG_LANG_ES=0 -o $@ i18nTest.c $(I18N)
++	$(CC) $(CFLAGS) -Iout/gen -Wshadow -DCONFIG_FONT_XL=1 -DFONT_BOTH -DCONFIG_LANG_ES=0 -DLANG_ARENA_POISON=1 -o $@ i18nTest.c $(I18N) -lz
+ i18nTestDefault: i18nTest.c $(I18N) $(LANG_H) $(wildcard $(CORE)/ui/*.h $(CORE)/ui/fonts/*.inc)
+ 	$(CC) $(CFLAGS) -Iout/gen -Wshadow -DCONFIG_FONT_XL=1 -DFONT_BOTH -DCONFIG_LANG_DEFAULT_ES=1 -o $@ i18nTest.c $(I18N)
+ 
+@@ -921,7 +921,7 @@ UIAPP   := $(UI) $(CORE)/ui/ui_app.c $(CORE)/ui/ui_menus.c $(CORE)/ui/ui_find.c
+ # The About page's data header, as the firmware build makes it (tools/gen_about.py; the STM32F4 list stands in)
+ ABOUT_H := out/gen/rfoundry_about.h
+ $(shell python3 $(ROOT)/tools/gen_about.py $(ROOT)/AUTHORS $(ROOT)/platform/stm32f4/THIRD_PARTY $(ABOUT_H) >/dev/null)
+-UIFLAGS := -std=gnu99 -Wall -Wextra -Wno-unused-parameter -Wshadow -g $(COVFLAGS) $(SANFLAGS) -I$(CORE) -I$(ROOT)/hal -I. -Iout/gen \
++UIFLAGS := -std=gnu99 -Wall -Wextra -Wno-unused-parameter -Wshadow -g $(COVFLAGS) $(SANFLAGS) -I$(CORE) -I$(ROOT)/hal -I. -Iout/gen -DLANG_ARENA_POISON=1 \
+            '-DGFX_FB_BYTES=(320u*320u*2u)' -DGFX_MAX_ROWS=320 -DCONFIG_FONT_XL=1 -DFONT_BOTH -DGFX_INDEXED=1 -DGFX_FIT_TRACE
+ UIDEPS  := $(UIAPP) $(ABOUT_H) $(LANG_H) $(wildcard $(CORE)/ui/*.h $(CORE)/ui/fonts/*.inc sim/ui_sim.h)
+ uiFlowTest: UIFLAGS += -DCONFIG_M17=1 -DCONFIG_SMART_NAV=1 -DCONFIG_NXDN_STATUS=1
+diff --git a/tests/host/i18nTest.c b/tests/host/i18nTest.c
+index 8ee2730..09c4c04 100644
+--- a/tests/host/i18nTest.c
++++ b/tests/host/i18nTest.c
+@@ -12,6 +12,23 @@
+ static int fails;
+ #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
+ 
++#if CONFIG_LANG_ANY
++#include <zlib.h>
++// The CRC-32 tools/i18n.py took of a table's strings, NUL-separated, from the decoder's output
++static uint32_t table_crc(uint8_t lang, tr_id_t last)
++{
++	uint32_t crc = (uint32_t)crc32(0, NULL, 0);
++	for (tr_id_t id = 0; id < last; id++) {
++		lang_frame();	// each string its own turn: the arena never wraps here
++		const char *s = id == TR_NONE ? "" : lang_text(lang, id);
++		crc = (uint32_t)crc32(crc, (const Bytef *)s, (uInt)strlen(s));
++		if (id + 1 < last)
++			crc = (uint32_t)crc32(crc, (const Bytef *)"", 1);
++	}
++	return crc;
++}
++#endif
++
+ static bool same_glyph(const font_t *f, uint8_t a, uint8_t b)
+ {
+ 	int ta, ra, tb, rb;
+@@ -86,8 +103,24 @@ int main(void)
+ 		CHECK(tr_en(id) != NULL && tr_en(id)[0] != 0);
+ 		CHECK(tr(id) != NULL && tr(id)[0] != 0);
+ 	}
++	// The pair-coded tables decode to the text tools/i18n.py started from: every string of each, by CRC
++	CHECK(table_crc(LANG_ENGLISH, TR_KEYS) == LANG_EN_CRC);
++	CHECK(table_crc(es, TR_TRANSLATED) == LANG_ES_CRC);
++	CHECK(strcmp(lang_text(es, settings), "Ajustes") == 0 && strcmp(lang_text(LANG_ENGLISH, settings), "Settings") == 0);
++	CHECK(lang_text(es, TR_NONE)[0] == 0 && lang_text(es, TR_KEYS)[0] == 0 && lang_text(200, settings)[0] == 0);
++	// The arena: a turn's pointers all stay good through the turn (a list screen's title, hint and rows), and the
++	// turn after gets the space back. The poison (LANG_ARENA_POISON) shows DEL in what the turn before handed out
++	lang_frame();
++	uint16_t wraps = lang_arena_wraps();
++	const char *first = TR(SET_ROW_POWER_SAVING, "Power saving");
++	for (tr_id_t id = 1; id < 40; id++)
++		(void)tr(id);
++	CHECK(strcmp(first, "Ahorro de energ\xED" "a") == 0 && lang_arena_wraps() == wraps);
++	lang_frame();
++	CHECK(first[0] == 0x7F || first[0] == 'A');	// poisoned (the host build), or the flash text itself
++	CHECK(strcmp(TR(SET_ROW_POWER_SAVING, "Power saving"), "Ahorro de energ\xED" "a") == 0);
+ 	CHECK(lang_set(LANG_ENGLISH) && strcmp(TR(TITLE_SETTINGS, "Settings"), "Settings") == 0);
+-	CHECK(tr(settings) == tr_en(settings));
++	CHECK(strcmp(tr(settings), tr_en(settings)) == 0);	// the same text; each call expands into its own arena slot
+ #else
+ 	CHECK(!lang_built(es) && !lang_set(es) && lang_current() == LANG_ENGLISH);
+ 	// Without a translation built a mark is its English itself: no table, no lookup
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index 9914722..ec985b9 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -110,6 +110,8 @@
+ #endif
+ #if CONFIG_DMR_TRUNK
+ #include "dmr/trunk/t3_ms.h"
++
++unsigned sim_arena_wraps;	// UI turns whose text outgrew the translation arena (uiFlowTest fails on any)
+ #endif
+ 
+ #define TICK_MS		50
+@@ -3389,6 +3391,7 @@ static void step(void)
+ 	if (ptt_up_at && now_ms >= ptt_up_at) {
+ 		ptt_up_at = 0;
+ 		input_event_t ev = { ACT_PTT, GESTURE_UP, 0, false };
++		lang_frame();
+ 		ui_app_key(&ev);
+ 		ptt(false);
+ 	}
+@@ -3424,8 +3427,16 @@ static void step(void)
+ 	view.rssi_sample_ms = now_ms;
+ 	view.rssi_sample_dbm = view.rssi_dbm;
+ #endif
++	lang_frame();
++	uint16_t wraps = lang_arena_wraps();
+ 	if (ui_app_tick(&view, now_ms))
+ 		ui_app_draw();
++	if (lang_arena_wraps() != wraps) {	// a turn that expanded more text than the arena holds (i18n.h lang_frame)
++		ui_app_status_t st;
++		ui_app_status(&st);
++		fprintf(stderr, "ui_sim: the translation arena wrapped drawing %s\n", st.screen);
++		sim_arena_wraps++;
++	}
+ 	if (tick_hook != NULL)
+ 		tick_hook(now_ms);
+ }
+@@ -3716,6 +3727,7 @@ static bool press(const char *name, bool lng, char *err, size_t len)
+ 		}
+ 		input_event_t ev = { ACT_ENC_STEP, GESTURE_DOWN, (int8_t)(name[3] == '+' ? 1 : -1), false };
+ 		presses++;
++		lang_frame();
+ 		ui_app_key(&ev);
+ 		advance(PRESS_MS);
+ 		return true;
+@@ -3730,7 +3742,8 @@ static bool press(const char *name, bool lng, char *err, size_t len)
+ 					     (uint8_t)(lng ? GESTURE_LONG : GESTURE_PRESS), 0, false };
+ 			presses++;
+ 			advance(lng ? LONG_MS : PRESS_MS / 2);
+-			ui_app_key(&ev);
++			lang_frame();
++		ui_app_key(&ev);
+ 			advance(PRESS_MS / 2);
+ 			return true;
+ 		}
+@@ -3750,15 +3763,18 @@ static bool press(const char *name, bool lng, char *err, size_t len)
+ 			input_event_t ev = { ACT_MONITOR, GESTURE_DOWN, 0, false };
+ 			// Keep the firmware's radio -> UI event order; reversing it hides the toast's view inversion.
+ 			radio_req_monitor(true);
+-			ui_app_key(&ev);
++			lang_frame();
++		ui_app_key(&ev);
+ 			advance(lng ? LONG_MS : PRESS_MS);
+ 			ev.gesture = GESTURE_UP;
+ 			radio_req_monitor(false);
+-			ui_app_key(&ev);
++			lang_frame();
++		ui_app_key(&ev);
+ 			return true;
+ 		}
+ 		input_event_t ev = { a, (uint8_t)(lng ? GESTURE_LONG : GESTURE_PRESS), 0, false };
+ 		advance(lng ? LONG_MS : PRESS_MS / 2);
++		lang_frame();
+ 		ui_app_key(&ev);
+ 		advance(PRESS_MS / 2);
+ 		return true;
+@@ -4099,7 +4115,8 @@ static bool run_token(char *t, char *err, size_t len)
+ 				continue;
+ 			input_event_t ev = { keys[i].action, GESTURE_LONG, 1, false };
+ 			presses++;
+-			ui_app_key(&ev);
++			lang_frame();
++		ui_app_key(&ev);
+ 			advance(PRESS_MS);
+ 			return true;
+ 		}
+@@ -4113,6 +4130,7 @@ static bool run_token(char *t, char *err, size_t len)
+ 		}
+ 		presses++;
+ 		input_event_t ev = { ACT_PTT, GESTURE_DOWN, 0, false };
++		lang_frame();
+ 		ui_app_key(&ev);
+ 		if (!ptt_blocked)
+ 			ptt(true);
+@@ -4213,6 +4231,7 @@ static bool run_token(char *t, char *err, size_t len)
+ 	if (strcmp(t, "pttdown") == 0) {	// PTT held until pttup (for a look at the TX screen)
+ 		presses++;
+ 		input_event_t ev = { ACT_PTT, GESTURE_DOWN, 0, false };
++		lang_frame();
+ 		ui_app_key(&ev);
+ 		if (!ptt_blocked)
+ 			ptt(true);
+@@ -4274,6 +4293,7 @@ static bool run_token(char *t, char *err, size_t len)
+ #endif
+ 	if (strcmp(t, "pttup") == 0) {
+ 		input_event_t ev = { ACT_PTT, GESTURE_UP, 0, false };
++		lang_frame();
+ 		ui_app_key(&ev);
+ 		ptt(false);
+ 		advance(200);
+@@ -4346,6 +4366,7 @@ static bool run_token(char *t, char *err, size_t len)
+ 			presses++;
+ 		input_event_t ev = { ACT_MONITOR, down ? GESTURE_DOWN : GESTURE_UP, 0, false };
+ 		radio_req_monitor(down);
++		lang_frame();
+ 		ui_app_key(&ev);
+ 		advance(200);
+ 		return true;
+diff --git a/tests/host/sim/ui_sim.h b/tests/host/sim/ui_sim.h
+index bd72200..c5ae1b3 100644
+--- a/tests/host/sim/ui_sim.h
++++ b/tests/host/sim/ui_sim.h
+@@ -37,6 +37,7 @@ typedef struct {
+ // alone, S side keys only
+ typedef enum { SIM_MAP_K, SIM_MAP_M, SIM_MAP_V, SIM_MAP_F, SIM_MAP_P, SIM_MAP_S, SIM_MAP_COUNT } sim_map_t;
+ 
++extern unsigned sim_arena_wraps;	// UI turns whose translated text outgrew the arena (core/ui/i18n.c)
+ extern const sim_geom_t sim_geoms[];
+ extern const int sim_geom_count;
+ // Also "WxH", "WxHiN" (inset N all round), "WxHiNxM" (N left and right, M top and bottom), "WxHm" (mono)
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index 285161a..c6fa58a 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -4144,6 +4144,11 @@ int main(int argc, char **argv)
+ 	crawl(gf, SIM_MAP_F, "F few keys");
+ 	crawl(sim_geom_find("128x64"), SIM_MAP_P, "P MD-9600 panel");
+ 
++	// The translation arena (i18n.h lang_frame) held every screen's text of every language: no turn wrote past its end
++	if (sim_arena_wraps != 0) {
++		printf("FAIL: the translation arena wrapped in %u UI turns (LANG_ARENA_BYTES in core/ui/i18n.c)\n", sim_arena_wraps);
++		fails++;
++	}
+ 	printf(fails ? "# FAILED uiFlowTest: %d\n" : "# PASSED uiFlowTest\n", fails);
+ 	return fails != 0;
+ }
+diff --git a/tools/i18n.py b/tools/i18n.py
+index 99efaaf..6d49536 100755
+--- a/tools/i18n.py
++++ b/tools/i18n.py
+@@ -29,6 +29,8 @@ import glob
+ import os
+ import re
+ import sys
++import zlib
++from collections import Counter
+ 
+ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ LANG_DIR = os.path.join(ROOT, "core", "ui", "lang")
+@@ -732,24 +734,83 @@ def c_bytes(b):
+ 
+ 
+ LANG_STRIDE = 8     # an offset for every this many strings; a lookup steps over the rest
++LANG_TEXT_MAX = 128     # the longest string pair-coded; longer ones stay as they are (core/ui/i18n.c decodes into a buffer this big)
++PAIR_DEPTH_MAX = 24     # how deep a pair may nest (the decoder's stack)
++PAIR_MIN_COUNT = 3      # a pair is made for this many occurrences at least
++
++
++def bpe_table(strings, cap=LANG_TEXT_MAX):
++    """Byte-pair coding of one table's strings (core/ui/i18n.c): again and again, the most frequent adjacent pair of
++    bytes becomes one byte, a value none of the strings uses, and the pair is kept in a table of 256 entries the
++    decoder expands recursively. About 40 % less text on a Latin-1 catalog, a third on a UTF-8 one. Strings longer
++    than cap are left as they are: without a pair code in them, the decoder hands them out from flash. Returns (the
++    coded strings, {code: (a, b)}, the deepest nesting)"""
++    used = set(b"".join(strings))
++    free = [c for c in range(1, 256) if c not in used]
++    coded = [bytes(s) if len(s) <= cap else None for s in strings]
++    pairs, depth = {}, {}
++    for code in free:
++        count = Counter()
++        for e in coded:
++            if e:
++                count.update(zip(e, e[1:]))
++        best = None
++        for (a, b), c in sorted(count.items(), key=lambda kv: (-kv[1], kv[0])):
++            if c < PAIR_MIN_COUNT:
++                break
++            d = 1 + max(depth.get(a, 0), depth.get(b, 0))
++            if d <= PAIR_DEPTH_MAX:
++                best = (a, b, d)
++                break
++        if best is None:
++            break
++        a, b, d = best
++        pat, rep = bytes((a, b)), bytes((code,))
++        coded = [e.replace(pat, rep) if e else e for e in coded]
++        pairs[code] = (a, b)
++        depth[code] = d
++    out = [e if e is not None else bytes(s) for e, s in zip(coded, strings)]
++    return out, pairs, max(depth.values(), default=0)
++
++
++def decode(pairs, coded):
++    """The bytes a pair-coded string stands for, as core/ui/i18n.c expands it"""
++    out = bytearray()
++    for v in coded:
++        stack = [v]
++        while stack:
++            sym = stack.pop()
++            if sym in pairs:
++                a, b = pairs[sym]
++                stack.append(b)
++                stack.append(a)
++            else:
++                out.append(sym)
++    return bytes(out)
+ 
+ 
+ def string_table(strings):
+-    """(text, offsets) of one language: the strings NUL-terminated in id order, where every LANG_STRIDE-th starts"""
++    """(text, offsets, pairs, depth, crc, plain size) of one language: the strings pair-coded (bpe_table), NUL-terminated in id
++    order, where every LANG_STRIDE-th starts, and the CRC-32 of the strings themselves, NUL-separated, for the tests"""
++    coded, pairs, depth = bpe_table(strings)
+     blob, offs = bytearray(), []
+-    for i, b in enumerate(strings):
++    for i, b in enumerate(coded):
+         if i % LANG_STRIDE == 0:
+             offs.append(len(blob))
+         blob += b + b"\0"
+-    return bytes(blob), offs
++    for s, e in zip(strings, coded):
++        if decode(pairs, e) != s:
++            raise I18nError("pair coding does not decode back: %r" % s)
++    return bytes(blob), offs, pairs, depth, zlib.crc32(b"\0".join(strings)), sum(len(x) + 1 for x in strings)
+ 
+ 
+ def tables(found=None, omit=()):
+     """What core/ui/i18n.c reads. Every key has a number: 0 none, then the keys the catalogs translate (TR, TRN), by
+     name, then the TRX ones, by name. The English table has every key's text; each language the translated keys', ""
+     where it has none (or the English itself). Flash per string: the text and its NUL per language, plus 2 bytes per
+-    LANG_STRIDE strings. Returns (ids {key: number}, translated (the first TRX number), english (text, offsets),
+-    [(code, name, name in this build, latin name, switch, {number: translation}, text, offsets, wide)])"""
++    LANG_STRIDE strings, and the text is pair-coded (bpe_table: 512 bytes of pair table per language). Returns (ids
++    {key: number}, translated (the first TRX number), english (text, offsets, pairs, depth, crc, plain size), [(code, name,
++    name in this build, latin name, switch, {number: translation}, text, offsets, wide, pairs, depth, crc, plain size)])"""
+     source, trx = extract(found)
+     source = [entry for entry in source if not entry[0].startswith(omit)]
+     trx = [(key, text) for key, text in trx if not key.startswith(omit)]
+@@ -761,7 +822,7 @@ def tables(found=None, omit=()):
+     ids = {k: i for i, k in enumerate(order) if k is not None}
+     translated = len(source) + 1
+     en_bytes = [b""] + [text_to_bytes(english[k], k) for k in order[1:]]
+-    en_blob, en_offs = string_table(en_bytes)
++    en_blob, en_offs, en_pairs, en_depth, en_crc, en_plain = string_table(en_bytes)
+     if len(en_blob) > 0xFFFF:
+         raise I18nError("more than 64 KB of English text")
+     out = []
+@@ -791,32 +852,38 @@ def tables(found=None, omit=()):
+             if tr == en_bytes[ids[key]]:
+                 continue    # the English is shown anyway
+             pairs[ids[key]] = tr
+-        blob, offs = string_table([pairs.get(i, b"") for i in range(translated)])
++        blob, offs, coded_pairs, depth, crc, plain = string_table([pairs.get(i, b"") for i in range(translated)])
+         if len(blob) > 0xFFFF:
+             raise I18nError("%s: more than 64 KB of text" % code)
+-        out.append((code, name, wide_name, latin_name, "CONFIG_LANG_" + code.upper(), pairs, blob, offs, wide))
+-    return ids, translated, (en_blob, en_offs), out
++        out.append((code, name, wide_name, latin_name, "CONFIG_LANG_" + code.upper(), pairs, blob, offs, wide,
++                    coded_pairs, depth, crc, plain))
++    return ids, translated, (en_blob, en_offs, en_pairs, en_depth, en_crc, en_plain), out
+ 
+ 
+-def lookup(blob, offs, i):
+-    """The string at number i of one language's table, as core/ui/i18n.c finds it"""
++def lookup(blob, offs, pairs, i):
++    """The string at number i of one language's table, as core/ui/i18n.c finds and decodes it"""
+     s = offs[i // LANG_STRIDE]
+     for _ in range(i % LANG_STRIDE):
+         s = blob.index(b"\0", s) + 1
+-    return blob[s:blob.index(b"\0", s)]
++    return decode(pairs, blob[s:blob.index(b"\0", s)])
+ 
+ 
+ def tr(ids, translated, english, lang, key):
+     """tr() in core/ui/i18n.c: the bytes key shows in a language (one entry of tables(), or None for English)"""
+     i = ids[key]
+     if lang is not None and i < translated:
+-        s = lookup(lang[6], lang[7], i)
++        s = lookup(lang[6], lang[7], lang[9], i)
+         if s:
+             return s
+-    return lookup(english[0], english[1], i)
++    return lookup(english[0], english[1], english[2], i)
+ 
+ 
+-def emit_table(lines, code, blob, offs):
++def emit_table(lines, code, blob, offs, pairs):
++    lines.append("static const uint8_t lang_%s_pair[256][2] = {" % code)
++    items = ["[0x%02X] = { 0x%02X, 0x%02X }," % (c, a, b) for c, (a, b) in sorted(pairs.items())]
++    for i in range(0, len(items), 4):
++        lines.append("\t" + " ".join(items[i:i + 4]))
++    lines.append("};")
+     lines.append("static const uint16_t lang_%s_off[] = {" % code)
+     for i in range(0, len(offs), 12):
+         lines.append("\t" + " ".join("%d," % o for o in offs[i:i + 12]))
+@@ -828,7 +895,7 @@ def emit_table(lines, code, blob, offs):
+         lines.append("\t%s \"\\0\"" % c_bytes(blob[p:e]))
+         p = e + 1
+     lines.append("\t;")
+-    lines.append("static const lang_table_t lang_%s_table = { lang_%s_off, lang_%s_text };" % (code, code, code))
++    lines.append("static const lang_table_t lang_%s_table = { lang_%s_off, lang_%s_text, lang_%s_pair };" % (code, code, code, code))
+ 
+ 
+ def write_if_changed(path, text):
+@@ -858,26 +925,37 @@ def generate(out_path, found=None, omit=()):
+     for k, i in sorted(ids.items(), key=lambda kv: kv[1]):
+         keys.append("\tTR_%s = %d," % (k, i))
+     keys += ["};", "#define TR_TRANSLATED\t%d\t// the first TRX key" % translated,
+-             "#define TR_KEYS\t\t%d" % (len(ids) + 1), "", "#endif"]
++             "#define TR_KEYS\t\t%d" % (len(ids) + 1), "",
++             "// CRC-32 of each table's strings, NUL-separated, in key order: English every key's, a language its translated",
++             "// keys' with \"\" where the English shows (lang_text); the decoder is checked against them (i18nTest)",
++             "#define LANG_EN_CRC\t0x%08Xu" % english[4]]
++    for code, _, _, _, sw, pairs, _, _, _, _, _, crc, _ in built:
++        if pairs:
++            keys += ["#if %s" % sw, "#define LANG_%s_CRC\t0x%08Xu" % (code.upper(), crc), "#endif"]
++    keys += ["", "#endif"]
+     write_if_changed(os.path.join(os.path.dirname(os.path.abspath(out_path)), KEYS_HEADER), "\n".join(keys) + "\n")
+ 
+     lines = ["// Generated by tools/i18n.py from the marks in core/ and core/ui/lang/*.po; do not edit", ""]
+-    langs = [(code, name, wide_name, sw) for code, name, wide_name, _, sw, _, _, _, _ in built]
++    langs = [(code, name, wide_name, sw) for code, name, wide_name, _, sw, _, _, _, _, _, _, _, _ in built]
+     lines.append("#define LANG_STRIDE\t%d" % LANG_STRIDE)
++    lines.append("// The text is pair-coded (tools/i18n.py bpe_table): a string decodes into at most LANG_TEXT_MAX bytes, a pair nests")
++    lines.append("// at most LANG_PAIR_DEPTH deep")
++    lines.append("#define LANG_TEXT_MAX\t%d" % LANG_TEXT_MAX)
++    lines.append("#define LANG_PAIR_DEPTH\t%d" % max([english[3]] + [b[10] for b in built]))
+     lines.append("#if CONFIG_LANG_ANY")
+-    lines.append("// English: %d keys, %d bytes of text" % (len(ids), len(english[0])))
+-    emit_table(lines, "en", english[0], english[1])
++    lines.append("// English: %d keys, %d bytes of text, %d coded with %d pairs" % (len(ids), english[5], len(english[0]), len(english[2])))
++    emit_table(lines, "en", english[0], english[1], english[2])
+     lines.append("#endif")
+     lines.append("")
+-    for code, name, wide_name, latin_name, sw, pairs, blob, offs, wide in built:
++    for code, name, wide_name, latin_name, sw, pairs, blob, offs, wide, coded_pairs, depth, crc, plain in built:
+         if not pairs:
+             lines.append("// %s: no translations, every lookup the English" % name)
+             lines.append("#define LANG_%s_TABLE\tNULL" % code.upper())
+             lines.append("")
+             continue
+         lines.append("#if %s" % sw)
+-        lines.append("// %s: %d strings, %d bytes of text" % (name, len(pairs), len(blob)))
+-        emit_table(lines, code, blob, offs)
++        lines.append("// %s: %d strings, %d bytes of text, %d coded with %d pairs" % (name, len(pairs), plain, len(blob), len(coded_pairs)))
++        emit_table(lines, code, blob, offs, coded_pairs)
+         lines.append("#define LANG_%s_TABLE\t(&lang_%s_table)" % (code.upper(), code))
+         lines.append("#else")
+         lines.append("#define LANG_%s_TABLE\tNULL" % code.upper())
+@@ -885,7 +963,7 @@ def generate(out_path, found=None, omit=()):
+         lines.append("")
+     # A CJK language names itself in its own script; a build without the CJK face would draw those bytes as boxes in
+     # Settings > Display > Language, so it lists the Latin name instead
+-    for code, name, wide_name, latin_name, sw, pairs, blob, offs, wide in built:
++    for code, name, wide_name, latin_name, sw, pairs, blob, offs, wide, coded_pairs, depth, crc, plain in built:
+         if not wide:
+             continue
+         lines.append("#if %s" % sw)
+@@ -897,7 +975,7 @@ def generate(out_path, found=None, omit=()):
+     lines.append("#define LANG_KNOWN\t%d" % (len(langs) + 1))
+     lines.append("#define LANG_LIST\t{ \\")
+     lines.append("\t{ \"en\", \"English\", true, false, NULL }, \\")
+-    for code, name, wide_name, latin_name, sw, pairs, blob, offs, wide in built:
++    for code, name, wide_name, latin_name, sw, pairs, blob, offs, wide, coded_pairs, depth, crc, plain in built:
+         lines.append("\t{ \"%s\", %s, %s, %s, LANG_%s_TABLE }, \\" % (
+             code, "LANG_%s_NAME" % code.upper() if wide else c_bytes(wide_name), sw,
+             "true" if wide else "false", code.upper()))

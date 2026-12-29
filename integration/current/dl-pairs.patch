@@ -1,0 +1,296 @@
+diff --git a/Makefile b/Makefile
+index 11abc8a..06024bd 100644
+--- a/Makefile
++++ b/Makefile
+@@ -335,6 +335,11 @@ BIN_SECTIONS ?= .isr_vector .text .rodata .ARM.extab .ARM .preinit_array .init_a
+ APP_OBJ := $(APP_SRC:%.c=$(BUILD)/%.o) $(APP_ASM:%.S=$(BUILD)/%.o)
+ TP_OBJ := $(patsubst %.c,$(BUILD)/%.o,$(filter %.c,$(PLATFORM_3P_SRC))) $(patsubst %.s,$(BUILD)/%.o,$(filter %.s,$(PLATFORM_3P_SRC)))
+ OBJ := $(APP_OBJ) $(TP_OBJ)
++# The debug link's sources are compiled from copies whose format strings tools/dlstr.py pair-coded (about half their
++# flash), plus the table of pairs it writes; the sources stay as written (the host tests use them)
++DL_CODED_SRC := $(filter core/debuglink/%.c,$(APP_SRC))
++DL_GEN := $(BUILD)/gen/debuglink
++OBJ += $(BUILD)/core/debuglink/dl_pairs.o
+ # Codec 2 for M17 voice (core/codec2, vendored LGPL code; its README.md): the third-party flags, only its 3200 bit/s
+ # mode, and its allocations sent to the arena of core/m17/m17_voice.c
+ ifeq ($(CONFIG_M17),y)
+@@ -443,9 +448,19 @@ ifneq ($(BOOT_STAGE),)
+ include boot/boot.mk
+ endif
+ 
+-$(filter %.o,$(APP_SRC:%.c=$(BUILD)/%.o)): $(BUILD)/%.o: %.c
++$(filter-out $(DL_CODED_SRC:%.c=$(BUILD)/%.o),$(filter %.o,$(APP_SRC:%.c=$(BUILD)/%.o))): $(BUILD)/%.o: %.c
+ 	@mkdir -p $(dir $@)
+ 	$(CC) $(CFLAGS_APP) -c $< -o $@
++$(DL_GEN)/.stamp: $(DL_CODED_SRC) tools/dlstr.py tools/i18n.py
++	@mkdir -p $(DL_GEN)
++	python3 tools/dlstr.py --out $(DL_GEN) $(DL_CODED_SRC)
++	@touch $@
++$(DL_CODED_SRC:%.c=$(BUILD)/%.o): $(BUILD)/core/debuglink/%.o: $(DL_GEN)/.stamp $(wildcard core/debuglink/*.h)
++	@mkdir -p $(dir $@)
++	$(CC) $(CFLAGS_APP) -Icore/debuglink -c $(DL_GEN)/$*.c -o $@
++$(BUILD)/core/debuglink/dl_pairs.o: $(DL_GEN)/.stamp
++	@mkdir -p $(dir $@)
++	$(CC) $(CFLAGS_APP) -c $(DL_GEN)/dl_pairs.c -o $@
+ $(BUILD)/core/codec2/%.o: core/codec2/%.c
+ 	@mkdir -p $(dir $@)
+ 	$(CC) $(CFLAGS_3P) -c $< -o $@
+diff --git a/core/debuglink/dl_fmt.c b/core/debuglink/dl_fmt.c
+index 5d4ed48..d498571 100644
+--- a/core/debuglink/dl_fmt.c
++++ b/core/debuglink/dl_fmt.c
+@@ -15,6 +15,32 @@ static void put_c(out_t *o, char c)
+ 	}
+ }
+ 
++// Pair-coded formats (tools/dlstr.py, the firmware build): a byte value no format uses stands for two symbols, which may
++// be pairs themselves, never a '%' or its conversion. The table is the generated dl_pairs.c's; this one, all zero,
++// stands in where nothing is coded (the host tests)
++const uint8_t dl_fmt_pair[256][2];
++#pragma weak dl_fmt_pair	// a pragma: the host tests define __attribute__ away
++enum { DL_PAIR_DEPTH = 16 };
++
++static void put_sym(out_t *o, uint8_t sym)
++{
++	uint8_t stack[DL_PAIR_DEPTH];
++	unsigned sp = 0;
++
++	for (;;) {
++		if (dl_fmt_pair[sym][0] != 0 && sp < DL_PAIR_DEPTH) {	// a pair: its right half waits while the left expands
++			stack[sp++] = dl_fmt_pair[sym][1];
++			sym = dl_fmt_pair[sym][0];
++			continue;
++		}
++		put_c(o, (char)sym);
++		if (sp == 0) {
++			break;
++		}
++		sym = stack[--sp];
++	}
++}
++
+ static void put_num(out_t *o, uint32_t v, bool neg, unsigned base, bool upper, char pad, int width)
+ {
+ 	const char *digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
+@@ -49,7 +75,7 @@ size_t dl_vfmt(char *buf, size_t cap, const char *fmt, va_list ap)
+ 
+ 	for (const char *f = fmt; *f != '\0'; f++) {
+ 		if (*f != '%') {
+-			put_c(&o, *f);
++			put_sym(&o, (uint8_t)*f);
+ 			continue;
+ 		}
+ 		f++;
+diff --git a/core/debuglink/dl_fmt.h b/core/debuglink/dl_fmt.h
+index 1e6dc6a..8bd6bba 100644
+--- a/core/debuglink/dl_fmt.h
++++ b/core/debuglink/dl_fmt.h
+@@ -31,6 +31,8 @@ typedef struct {
+ 
+ void dl_text_init(dl_text_t *t, char *buf, size_t cap);
+ // Append one formatted piece; a piece that does not fit whole is dropped and full set
++// In the firmware the format strings these take are pair-coded by tools/dlstr.py (dl_fmt.c dl_fmt_pair); the sources
++// keep them as written, and the host tests compile those
+ void dl_text(dl_text_t *t, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+ // key=value\n with a string value; control characters and '\n' in the value become '?'
+ void dl_text_kv_str(dl_text_t *t, const char *key, const char *value);
+diff --git a/docs/dev/debug-link.md b/docs/dev/debug-link.md
+index 1281ed9..841f9b6 100644
+--- a/docs/dev/debug-link.md
++++ b/docs/dev/debug-link.md
+@@ -57,6 +57,16 @@ Injected PTT ends after 10 s at most, and the radio's own transmit checks still
+ each held at most 10 s, 40 ms apart. Radio requests are rate limited. Nothing in the debug link writes internal flash
+ or option bytes. See [debuglink.md](../spec/debuglink.md) section 4.
+ 
++## Format strings
++
++The firmware compiles the debug link's sources from copies in which `tools/dlstr.py` has pair-coded every format
++string a `dl_text()` or `dl_fmt()` call passes (the catalogs' coding, `tools/i18n.py` bpe_table): a byte value no
++format uses stands for two symbols, which may be pairs themselves, and `dl_vfmt()` expands them as it prints, with the
++table `dl_pairs.c` the generator writes. A `%` and its conversion are never coded, so the compiler's format check and
++the formatter see them as written. About half the formats' flash, no RAM. The sources stay as written and the host
++tests compile them; there the table is empty and nothing is coded. Write formats as before: a string literal in the
++call (a macro or a variable in its place is printed as is, uncoded).
++
+ ## Adding a command
+ 
+ 1. Add the number to `core/debuglink/debuglink_proto.h`.
+diff --git a/tests/host/debuglinkTest.c b/tests/host/debuglinkTest.c
+index e798440..d290f3a 100644
+--- a/tests/host/debuglinkTest.c
++++ b/tests/host/debuglinkTest.c
+@@ -111,6 +111,21 @@ static void reset_out(void)
+ 
+ // --- tests ---
+ 
++// The pair table tools/dlstr.py writes for the firmware; here one of our own, over dl_fmt.c's empty weak one
++const uint8_t dl_fmt_pair[256][2] = { [0x80] = { 'a', 'b' }, [0x81] = { 0x80, 'c' }, [0x82] = { 0x81, 0x81 } };
++
++static void test_pairs(void)
++{
++	char b[64];
++
++	dl_fmt(b, sizeof(b), "\x80=%u \x81\n", 7u);
++	CHECK(strcmp(b, "ab=7 abc\n") == 0, "pairs: %s", b);
++	dl_fmt(b, sizeof(b), "[\x82]%s", "x");
++	CHECK(strcmp(b, "[abcabc]x") == 0, "nested pairs: %s", b);
++	dl_fmt(b, 5, "\x82");
++	CHECK(strcmp(b, "abca") == 0, "a pair cut by the room: %s", b);
++}
++
+ static void test_fmt(void)
+ {
+ 	char b[64];
+@@ -459,6 +474,7 @@ static void test_chip(void)
+ int main(void)
+ {
+ 	test_fmt();
++	test_pairs();
+ 	test_crc();
+ 	test_parser();
+ 	test_dlog();
+diff --git a/tools/dlstr.py b/tools/dlstr.py
+new file mode 100644
+index 0000000..0529bf2
+--- /dev/null
++++ b/tools/dlstr.py
+@@ -0,0 +1,139 @@
++#!/usr/bin/env python3
++# SPDX-License-Identifier: MIT
++# Copyright (c) 2026 The RadioFoundry Authors
++"""Pair-coded debug link formats: copies of core/debuglink/*.c for the firmware build in which every format string a
++dl_text() or dl_fmt() call passes is byte-pair coded (tools/i18n.py bpe_table, the catalogs' coding), and dl_pairs.c with
++the table of pairs dl_vfmt() expands them with. A '%' and its conversion are never coded (the compiler's format check
++and the formatter see them as written), only the text between. About half the formats' flash. The sources themselves
++are untouched: the host tests compile them, and there the table is empty and nothing is coded.
++
++    python3 tools/dlstr.py --out BUILD/gen/debuglink core/debuglink/*.c
++"""
++import argparse
++import os
++import re
++import sys
++
++sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
++import i18n  # noqa: E402  (bpe_table, decode, c_bytes)
++
++CALL = re.compile(r'\b(dl_text|dl_fmt)\s*\(([^"()]*?,)\s*((?:"(?:[^"\\]|\\.)*"\s*)+)')
++SPEC = re.compile(rb'%[-0 #+]*[0-9]*(?:l|ll|h|hh|z)?[a-zA-Z%]|%(?=\0)')
++PAIR_DEPTH_MAX = 15     # dl_fmt.c's stack
++
++
++def unescape(lit):
++    """The bytes of a C string literal sequence ("a" "b\\n")"""
++    out = bytearray()
++    for part in re.findall(r'"((?:[^"\\]|\\.)*)"', lit):
++        i = 0
++        while i < len(part):
++            c = part[i]
++            if c != "\\":
++                out += c.encode("latin-1")
++                i += 1
++                continue
++            n = part[i + 1]
++            i += 2
++            if n in "01234567":
++                j = i
++                while j < len(part) and j - i < 2 and part[j] in "01234567":
++                    j += 1
++                out.append(int(part[i - 1:j], 8))
++                i = j
++            elif n == "x":
++                j = i
++                while j < len(part) and part[j] in "0123456789abcdefABCDEF":
++                    j += 1
++                out.append(int(part[i:j], 16) & 0xFF)
++                i = j
++            else:
++                out.append({"n": 10, "t": 9, "r": 13, "a": 7, "b": 8, "f": 12, "v": 11, "e": 27}.get(n, ord(n)))
++    return bytes(out)
++
++
++def runs(fmt):
++    """[(text, is_spec)]: the format split into the text between conversions and the conversions themselves"""
++    out, at = [], 0
++    for m in SPEC.finditer(fmt):
++        if m.start() > at:
++            out.append((fmt[at:m.start()], False))
++        out.append((m.group(0), True))
++        at = m.end()
++    if at < len(fmt):
++        out.append((fmt[at:], False))
++    return out
++
++
++def main():
++    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
++    ap.add_argument("--out", required=True, help="the directory for the copies and dl_pairs.c")
++    ap.add_argument("sources", nargs="+")
++    a = ap.parse_args()
++    files = []
++    texts, specs = [], bytearray()
++    for path in a.sources:
++        with open(path, encoding="utf-8") as f:
++            src = f.read()
++        calls = []
++        for m in CALL.finditer(src):
++            fmt = unescape(m.group(3))
++            if b"\0" in fmt or b"\x7f" in fmt:
++                continue    # a NUL ends a string; DEL is the host tests' poison
++            parts = runs(fmt)
++            calls.append((m, parts))
++            for text, is_spec in parts:
++                if is_spec:
++                    specs += text
++                else:
++                    texts.append(text)
++        files.append((path, src, calls))
++    # One table for every file: the pairs come from the text between conversions, and a code is a byte value that no
++    # format uses anywhere, conversions included (the last pseudo-string carries their bytes and is dropped)
++    coded, pairs, depth = i18n.bpe_table(texts + [bytes(specs) or b"%"], cap=1 << 30)
++    coded = coded[:-1]
++    if depth > PAIR_DEPTH_MAX:
++        raise SystemExit("dlstr: a pair nests %d deep, dl_fmt.c expands %d at most" % (depth, PAIR_DEPTH_MAX))
++    for text, code in zip(texts, coded):
++        if i18n.decode(pairs, code) != text:
++            raise SystemExit("dlstr: pair coding does not decode back: %r" % text)
++    os.makedirs(a.out, exist_ok=True)
++    it = iter(coded)
++    before = after = 0
++    for path, src, calls in files:
++        out, at = [], 0
++        for m, parts in calls:
++            new = bytearray()
++            for text, is_spec in parts:
++                new += text if is_spec else next(it)
++            full = b"".join(text for text, _ in parts)
++            before += len(full) + 1
++            after += len(new) + 1
++            out.append(src[at:m.start(3)])
++            out.append(i18n.c_bytes(bytes(new)))
++            at = m.end(3)
++        out.append(src[at:])
++        text = "".join(out)
++        dst = os.path.join(a.out, os.path.basename(path))
++        if not (os.path.exists(dst) and open(dst, encoding="utf-8").read() == text):
++            with open(dst, "w", encoding="utf-8", newline="\n") as f:
++                f.write(text)
++    lines = ["// Generated by tools/dlstr.py: the pairs the debug link's formats are coded with (dl_fmt.c dl_vfmt); do not edit",
++             "// %d formats, %d bytes of text coded into %d with %d pairs (%d deep at most)" % (
++                 sum(len(c) for _, _, c in files), before, after, len(pairs), depth),
++             "#include <stdint.h>", "const uint8_t dl_fmt_pair[256][2] = {"]
++    items = ["[0x%02X] = { 0x%02X, 0x%02X }," % (c, p[0], p[1]) for c, p in sorted(pairs.items())]
++    for i in range(0, len(items), 4):
++        lines.append("\t" + " ".join(items[i:i + 4]))
++    lines += ["};", ""]
++    dst = os.path.join(a.out, "dl_pairs.c")
++    text = "\n".join(lines)
++    if not (os.path.exists(dst) and open(dst, encoding="utf-8").read() == text):
++        with open(dst, "w", encoding="utf-8", newline="\n") as f:
++            f.write(text)
++    print("dlstr: %d formats, %d -> %d bytes, %d pairs" % (sum(len(c) for _, _, c in files), before, after, len(pairs)))
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())

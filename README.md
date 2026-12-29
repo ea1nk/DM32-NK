@@ -45,7 +45,7 @@ to be tried is written down, not hidden. Development happens in a work repositor
 | How a change is checked | – | Host tests and bring-up records on each radio | RadioFoundry's tests | The same tests, plus **the published standard** of each mode, and **the transmitter measured on the air** with a HackRF, with the results [published](docs/mediciones/README.md) |
 | TETRA | – | – | A separate receive-only profile | **EU image**: TETRA receive in place of P25, every other mode kept |
 | Data receive (besides APRS, AM and broadcast FM) | – | – | ACARS | ACARS, **AIS, POCSAG, FLEX, ERMES**, VDL2 ([beta](docs/vdl2-limits.md)); RDS with traffic news and AF; **POCSAG pages sent** too |
-| Messages | DMR SMS | DMR SMS, APRS | DMR, APRS | Also **Yaesu (YSF) messages**, Group Monitor, NXDN status, call alert and texts, D-STAR TX messages, M17 text |
+| Messages | DMR SMS | DMR SMS, APRS | DMR, APRS | Also **Yaesu (YSF) messages**, Group Monitor, NXDN status, call alert and texts, D-STAR TX messages, M17 text, **POCSAG pages**, TETRA statuses and texts (EU image) |
 | D-STAR | – | – | DV | Also the **Icom ID-92's functions**: calls heard, quick reply, DSQL, CSQL, pocket beep, EMR, BK |
 | Languages | Factory | English and Spanish by default; Italian, French, Portuguese and Chinese can be built | Several | **English and Spanish**, and **two styles** (Classic Refined, Cards), to make room for the rest |
 | Releases | Baofeng | From its project | Every commit | **By hand**, once a change is tested on the radio |
@@ -105,7 +105,7 @@ Add them on your own computer, for your own radio:
 | D-STAR | DV in the VFO and memories, the ID-92's functions | JARL STD 6.0 (the header flags 4.1.1, the code squelch 6.5) |
 | M17 | Voice with Codec 2, text and position | M17 specification |
 | dPMR | Mode 1 voice, receive and transmit | ETSI TS 102 490 (with the transmit filter, 12.2.2) and TS 102 658 |
-| TETRA (EU image) | TMO and DMO receive, voice with ETSI's tables, statuses and text messages; no transmit ([why](docs/tetra-tx-limits.md)) | ETSI EN 300 392-2, EN 300 396-2 and -3, EN 300 395-2, TS 100 392-15 |
+| TETRA (EU image) | TMO and DMO receive, voice with ETSI's tables, statuses and text messages, direct mode through a gateway; no transmit ([why](docs/tetra-tx-limits.md)) | ETSI EN 300 392-2, EN 300 396-2, -3 and -5, EN 300 395-2, TS 100 392-15 |
 | POCSAG | Receive and transmit, 512, 1200 and 2400 bit/s; pages to your RIC in Messages, answered there ([measurements](docs/pocsag-tx.md), Spanish) | ITU-R M.584-2 |
 | FLEX | Receive, its four speeds | No public standard: checked with real recordings and test signals |
 | ERMES | Receive | ETSI ETS 300 133-2 and -4 |
@@ -195,6 +195,7 @@ The digital modes were compared with their published standards (ETSI, ITU, TIA, 
 | YSF | Shows the repeater or hotspot a call comes through and, in DN, the caller's distance or position | Yaesu's specification; the position, from [RadioFoundry's notes](https://radiofoundry.org/docs/spec/ysf-app) |
 | TETRA (EU image) | The access assignment (AACH) is decoded by syndrome and corrects up to three wrong bits; the majority vote it had missed one in five single errors | ETSI EN 300 392-2, the Reed-Muller (30,14) code |
 | TETRA (EU image) | **Statuses and text messages (SDS)** on a network and in direct mode, to Messages: simple and SDS-TL text in the 7-bit alphabet, Latin-1 or UCS-2; the frame check sequence checked; fragmented messages put back together. Checked on the radio with test signals | ETSI EN 300 392-2 14.7.1.10/11 and clause 29, EN 300 396-3 9.5.15/16 and 8.5.4 |
+| TETRA (EU image) | **Direct mode through a gateway**: calls a radio asks of the gateway (DM-GSETUP, DM-GCONNECT, DM-GRELEASE), shown with who asked; short data with the gateway's addressing; messages longer than a burst put together on a gateway channel. Checked on the radio with test signals | ETSI EN 300 396-5 14.5, 14.7 |
 | TETRA (EU image) | Stored TETRA channels from 380 to 400 MHz tune with RX past bands off: before, the radio refused the frequency and the channel never started. Checked on the radio | ETSI EN 300 392-2 |
 | TETRA (EU image) | The search measures every 12.5 kHz, so cells 12.5 kHz off the 25 kHz raster are found: seven on the air where it found none | ETSI EN 300 392-2 and TS 100 392-15, the channel offsets |
 | YSF | Group Monitor: the beacons and texts of Yaesu radios, with and without position, and our own beacon, as an FT1D sends them | [RadioFoundry's YSF notes](https://radiofoundry.org/docs/spec/ysf-app) 2-4 and captures of an FT1D |
@@ -340,6 +341,7 @@ plus the patches in `integration/current/`.
 - [User guide](docs/user-guide.md) · [Usage guide](docs/usage-guide.md)
 - [AIS](docs/ais.md) · [TETRA receive](docs/tetra-receive.md) · [Why TETRA can't be transmitted](docs/tetra-tx-limits.md) · [dPMR transmit filter](docs/dpmr-tx-filter.md) · [The radio as a hotspot](docs/radio-as-hotspot.md)
 - [Measurements with a HackRF](docs/mediciones/README.md) · [VDL2: why it does not decode yet](docs/vdl2-limits.md)
+- [POCSAG pages from the radio](docs/pocsag-tx.md) (Spanish) · [Flash and RAM of each change on 2026-12-29](docs/tamanos-2026-12-29.md) (Spanish): the language tables and the debug link's formats byte-pair coded, 31 KB less
 - [Building](docs/build.md) · [Recovery](docs/recovery.md) · [Licenses and provenance](docs/licenses.md)
 
 ## Credits and license

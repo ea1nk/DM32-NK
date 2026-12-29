@@ -36,7 +36,12 @@ the filter, all arrive. The same message repeated within a minute is kept once, 
 the place of another TETRA one or of one already read: it never pushes out an unread message of yours, and a status
 never pushes out an unread text or emergency. Encrypted messages,
 delivery reports and other applications' data (location, for example) are not shown. In direct mode the DM-SDS UDATA and DATA are read,
-short or fragmented (fragmented ones without a repeater or gateway); one missing a fragment is not shown.
+short or fragmented (fragmented ones without a repeater or gateway); one missing a fragment is not shown. With a DMO gateway, SDS with the gateway's addressing (area, external number) are
+read too, and so are the calls a radio asks of the gateway: the screen shows the group or number called and "Gateway, from"
+whoever asked, until the voice starts; if the gateway doesn't answer within 4 s, or ends it, it goes.
+
+<img src="capturas/en/tetra-gateway.png" width="240" alt="A call asked of a DMO gateway: the group called and who asked"> <img src="capturas/en/tetra-gateway-sds.png" width="240" alt="A TETRA status in Messages">
+
 
 ## Building and tests
 

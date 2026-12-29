@@ -1,0 +1,186 @@
+diff --git a/config/features.mk b/config/features.mk
+index fc96054..b45177b 100644
+--- a/config/features.mk
++++ b/config/features.mk
+@@ -435,7 +435,7 @@ FEATURES += RECENT_ALL_MODES
+ # Tools > RSSI graph: a time history for the tuned receive frequency.
+ CONFIG_RSSI_GRAPH ?= n
+ FEATURES += RSSI_GRAPH UI_STYLES_ALL UI_BUBBLES UI_BUBBLE_FONT
+-FEATURES += MONITOR_SCAN CW AUTO_DIGITAL POCSAG_TX
++FEATURES += MONITOR_SCAN CW AUTO_DIGITAL POCSAG_TX VDL2
+ CONFIG_AUTO_DIGITAL = $(CONFIG_MONITOR_SCAN)
+ 
+ # Optional TLE storage and tracking (docs/spec/satellite.md); requires DEBUGLINK.
+@@ -467,6 +467,11 @@ endif
+ # POCSAG pages sent from the radio (ITU-R M.584-2; core/radio/radio_pocsag.c): with the pager receiver (CW), the
+ # Messages list (APRS_RX) and the FM sample path dPMR and D-STAR transmit through (DSTAR_TX_GMSK)
+ CONFIG_POCSAG_TX ?= $(CONFIG_CW)
++# VDL Mode 2 reception in Signal tools (experimental/vdl2): with the data receivers (CW). Off where the flash is short
++CONFIG_VDL2 ?= $(CONFIG_CW)
++ifeq ($(call feature_on,CW),)
++  override CONFIG_VDL2 := n
++endif
+ ifneq ($(call feature_on,POCSAG_TX),)
+   ifeq ($(and $(call feature_on,CW),$(call feature_on,APRS_RX),$(call feature_on,DSTAR_TX_GMSK)),)
+     override CONFIG_POCSAG_TX := n
+diff --git a/core/config.h b/core/config.h
+index 445db88..9e1dfb4 100644
+--- a/core/config.h
++++ b/core/config.h
+@@ -28,6 +28,9 @@
+ #ifndef CONFIG_TONE_SCAN
+ #define CONFIG_TONE_SCAN		CONFIG_SUBTONE
+ #endif
++#ifndef CONFIG_VDL2
++#define CONFIG_VDL2 CONFIG_CW	// VDL Mode 2 reception in Signal tools (core/radio/vdl2_rx.h)
++#endif
+ #ifndef CONFIG_POCSAG_TX
+ #define CONFIG_POCSAG_TX 0	// POCSAG pages sent from the radio (core/radio/radio_pocsag.c), on the FM sample path
+ #endif
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index 6bfc16c..b6a3ea8 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -11806,7 +11806,9 @@ static void monitor_tick(radio_sm_t *sm, uint32_t now_ms)
+ #pragma GCC diagnostic ignored "-Wunused-function"
+ #include "radio/acars_rx.h"
+ #include "radio/pocsag_rx.h"
++#if CONFIG_VDL2
+ #include "radio/vdl2_rx.h"
++#endif
+ #include "radio/flex_rx.h"
+ #include "radio/ermes_rx.h"
+ #pragma GCC diagnostic pop
+@@ -11834,8 +11836,10 @@ static void data_rx_reset(radio_sm_t *sm)
+ 		ais_reset(sm->data_rx);
+ 	else if (sm->view.cw.data_mode == RADIO_DATA_POCSAG)
+ 		pocsag_reset(sm->data_rx);
++#if CONFIG_VDL2
+ 	else if (sm->view.cw.data_mode == RADIO_DATA_VDL2)
+ 		vdl2_reset(sm->data_rx);
++#endif
+ 	else if (sm->view.cw.data_mode == RADIO_DATA_FLEX)
+ 		flex_reset(sm->data_rx);
+ 	else if (sm->view.cw.data_mode == RADIO_DATA_ERMES)
+@@ -12095,6 +12099,7 @@ static void ermes_feed(radio_sm_t *sm, ermes_rx_t *r, const int16_t *pcm, unsign
+ 	sm->view.cw.data_bad += (uint16_t)(r->bad_msgs - bad);
+ }
+ 
++#if CONFIG_VDL2
+ // VDL2: a frame with a right FCS read; its ACARS kept as ACARS's, the rest (link frames, other protocols) only counted
+ static void vdl2_feed(radio_sm_t *sm, vdl2_rx_t *r, const int16_t *pcm, unsigned n, uint32_t now_ms)
+ {
+@@ -12114,12 +12119,15 @@ static void vdl2_feed(radio_sm_t *sm, vdl2_rx_t *r, const int16_t *pcm, unsigned
+ 	sm->view.cw.data_bad += (uint16_t)(r->bad - bad);
+ 	changed(sm);
+ }
++#endif
+ 
+ typedef union {		// one at a time
+ 	acars_rx_t acars;
+ 	ais_rx_t ais;
+ 	pocsag_rx_t pocsag;
++#if CONFIG_VDL2
+ 	vdl2_rx_t vdl2;
++#endif
+ 	flex_rx_t flex;
+ 	ermes_rx_t ermes;
+ } data_scratch_t;
+@@ -12286,7 +12294,7 @@ static void cw_tool_request(radio_sm_t *sm, uint32_t control, uint32_t now_ms)
+ {
+ 	uint8_t action = (uint8_t)control;
+ 	unsigned mode = action == CW_RX_ACARS ? RADIO_DATA_ACARS : action == CW_RX_AIS ? RADIO_DATA_AIS :
+-			action == CW_RX_POCSAG ? RADIO_DATA_POCSAG : action == CW_RX_VDL2 ? RADIO_DATA_VDL2 :
++			action == CW_RX_POCSAG ? RADIO_DATA_POCSAG : (CONFIG_VDL2 && action == CW_RX_VDL2) ? RADIO_DATA_VDL2 :
+ 			action == CW_RX_FLEX ? RADIO_DATA_FLEX : action == CW_RX_ERMES ? RADIO_DATA_ERMES : RADIO_DATA_OFF;
+ 	if (sm->data_rx && action != CW_CANCEL && action != CW_RX_STOP)
+ 		return;
+@@ -12489,10 +12497,12 @@ static void cw_receive_audio(radio_sm_t *sm, uint32_t now_ms)
+ 			pocsag_feed(sm, sm->data_rx, samples, n, now_ms);
+ 			continue;
+ 		}
++#if CONFIG_VDL2
+ 		if (sm->data_rx && sm->view.cw.data_mode == RADIO_DATA_VDL2) {
+ 			vdl2_feed(sm, sm->data_rx, samples, n, now_ms);
+ 			continue;
+ 		}
++#endif
+ 		if (sm->data_rx && sm->view.cw.data_mode == RADIO_DATA_FLEX) {
+ 			flex_feed(sm, sm->data_rx, samples, n, now_ms);
+ 			continue;
+diff --git a/core/ui/ui_find.c b/core/ui/ui_find.c
+index 74ba8af..99482a0 100644
+--- a/core/ui/ui_find.c
++++ b/core/ui/ui_find.c
+@@ -47,7 +47,9 @@ static const struct {
+ 	{ TRX(ACARS_TITLE, "ACARS"), "aircraft airband data messages", SCR_ACARS },
+ 	{ TRX(AIS_TITLE, "AIS"), "ships marine vessels mmsi", SCR_AIS },
+ 	{ TRX(POCSAG_TITLE, "POCSAG"), "pager paging dapnet messages", SCR_POCSAG },
++#if CONFIG_VDL2
+ 	{ TRX(VDL2_TITLE, "VDL2"), "vdl2 vdl mode 2 airband aircraft acars data", SCR_VDL2 },
++#endif
+ 	{ TRN(MORSE_TOOL_TITLE, "Morse"), "cw telegraph practice", SCR_MORSE },
+ #endif
+ 	{ TRX(WORD_VFO, "VFO"), NULL, SCR_ZONES },
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index 492ce65..c548637 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -10441,6 +10441,7 @@ static const ui_scr_def_t pocsag_msg_screen = {
+ 	.count = acars_msg_count, .item = acars_msg_item,
+ };
+ 
++#if CONFIG_VDL2
+ // --- VDL2 (VDL Mode 2 on the airband, its ACARS): on while the screen is open ---
+ // The ACARS messages VDL2 carries, kept, listed and opened as ACARS's. 1-4 tune the channels used in Europe, 0 keeps or
+ // drops the messages without text
+@@ -10509,6 +10510,7 @@ static const ui_scr_def_t vdl2_msg_screen = {
+ 	.empty = TRN(ACARS_NO_TEXT, "No text"), .title = acars_msg_title, .body = acars_msg_body,
+ 	.count = acars_msg_count, .item = acars_msg_item,
+ };
++#endif
+ 
+ static const ui_scr_def_t morse_screen = {
+ 	.name = "morse", .flags = SF_LIST | SF_FIELD, .prefix = TRN(MORSE_TOOL_TITLE, "Morse"),
+@@ -10521,9 +10523,9 @@ static const ui_scr_def_t morse_screen = {
+ static uint16_t signal_tools_count(void)
+ {
+ #if CONFIG_MONITOR_SCAN && CONFIG_CW
+-	return 6;
++	return CONFIG_VDL2 ? 6 : 5;
+ #elif CONFIG_CW
+-	return 5;
++	return CONFIG_VDL2 ? 5 : 4;
+ #else
+ 	return 1;
+ #endif
+@@ -10539,6 +10541,8 @@ static void signal_tools_item(uint16_t i, ui_item_t *it)
+ #endif
+ #if CONFIG_CW
+ 	i = (uint16_t)(signal_tools_count() - i);
++	if (!CONFIG_VDL2 && i >= 3)
++		i++;				// (no VDL2 in this build: the rows after it move up)
+ 	str_copy(it->label, sizeof it->label, i == 1 ? "POCSAG" : i == 2 ? "AIS" : i == 3 ? "VDL2" : i == 4 ? "ACARS" :
+ 		TR(MORSE_TOOL_TITLE, "Morse"));
+ #endif
+@@ -10555,6 +10559,8 @@ static void signal_tools_select(uint16_t i, bool hold)
+ #endif
+ #if CONFIG_CW
+ 	i = (uint16_t)(signal_tools_count() - i);
++	if (!CONFIG_VDL2 && i >= 3)
++		i++;
+ 	ui_push(i == 1 ? SCR_POCSAG : i == 2 ? SCR_AIS : i == 3 ? SCR_VDL2 : i == 4 ? SCR_ACARS : SCR_MORSE, 0);
+ #endif
+ }
+@@ -13747,9 +13753,11 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
+ 	[SCR_AIS_SHIP] = &ais_ship_screen,
+ 	[SCR_POCSAG] = &pocsag_screen,
+ 	[SCR_POCSAG_MSG] = &pocsag_msg_screen,
++#if CONFIG_VDL2
+ 	[SCR_VDL2] = &vdl2_screen,
+ 	[SCR_VDL2_MSG] = &vdl2_msg_screen,
+ #endif
++#endif
+ #if CONFIG_MONITOR_SCAN || CONFIG_CW
+ 	[SCR_SIGNAL_TOOLS] = &signal_tools_screen,
+ #endif

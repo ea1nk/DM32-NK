@@ -1036,11 +1036,35 @@ def main():
 	# The EU image's Messages (tetra-sds.patch) and its test tree differ: its own copy of the patch
 	if not args.p25_phase2:
 		run('git', 'apply', '--binary', PATCH_DIR / ('pocsag-tx-eu.patch' if args.eu else 'pocsag-tx.patch'), cwd=tree)
+		# The UI simulators' ui_svc_pocsag_text whatever RADIO_POCSAG_TX is: ui_menus.c names it behind a constant
+		# condition, so an unoptimized host build (uiFlowTest, tetraSim) failed to link without it
+		run('git', 'apply', '--binary', PATCH_DIR / 'ui-sim-pocsag-stub.patch', cwd=tree)
 		run('python3', tree / 'tools/i18n.py', '--sync', cwd=tree)
 	# Task stacks sized to make stack-check's deepest paths plus about 300 bytes (2026-12-29): the audio, GPS, input and
 	# RF burst tasks and the interrupt stack in both images, the radio, UI and modem tasks in the EU image, and the
 	# RTOS heap smaller by the same bytes: 3.2 KB of RAM back on the normal image, 4.2 KB on the EU one
-	run('git', 'apply', '--binary', PATCH_DIR / 'dm32-stack-trim.patch', cwd=tree)
+	# Measured on the full normal and EU images only: the other profiles keep the stacks they had
+	if not (args.tetra or args.p25_phase2 or args.with_modules or args.without or args.variant != 'full'):
+		run('git', 'apply', '--binary', PATCH_DIR / 'dm32-stack-trim.patch', cwd=tree)
+	# Pair-coded language tables (tools/i18n.py bpe_table, core/ui/i18n.c): about 40 % less flash for the catalogs, 11 KB
+	# each for English and Spanish; tr() expands into a 1 KB arena the UI task empties every turn (lang_frame), toasts
+	# copy their text, the host tests poison the arena to catch text kept past its turn (2026-12-29)
+	run('git', 'apply', '--binary', PATCH_DIR / 'i18n-pairs.patch', cwd=tree)
+	# The debug link's format strings pair-coded the same way (tools/dlstr.py writes coded copies of core/debuglink/*.c for
+	# the build, dl_vfmt expands as it prints): 8.5 KB less flash, no RAM; the sources and the host tests unchanged
+	run('git', 'apply', '--binary', PATCH_DIR / 'dl-pairs.patch', cwd=tree)
+	# The TETRA receiver's statistics (radio_tetra_stats: voice frames decoded, the audio queue, CPU share, its stack) in
+	# the debug link's core view, to see on the radio what tetraDmoTest sees on the PC (2026-12-29)
+	run('git', 'apply', '--binary', PATCH_DIR / 'tetra-stats-view.patch', cwd=tree)
+	# CONFIG_VDL2: VDL Mode 2 reception behind its own switch (on wherever CW is), so an image short of flash can leave
+	# out its decoder and screens
+	run('git', 'apply', '--binary', PATCH_DIR / 'vdl2-switch.patch', cwd=tree)
+	if args.eu:
+		# Direct mode through a gateway (EN 300 396-5): a call asked of the gateway (DM-GSETUP: who, to whom, group or
+		# not, the caller's true TSI), its connection and end (DM-GCONNECT, DM-GRELEASE), and messages longer than a
+		# burst on a gateway channel put together, short data with a gateway's addressing too. Last: it touches the
+		# TETRA screen and the catalogs as every patch before it left them
+		run('git', 'apply', '--binary', PATCH_DIR / 'tetra-dmo-gateway.patch', cwd=tree)
 	version = out('git', 'rev-parse', '--short=8', 'HEAD', cwd=ROOT)
 	git_time = out('git', 'log', '-1', '--format=%ct', 'HEAD', cwd=ROOT)
 	p25_phase2_options = ()

@@ -1,0 +1,27 @@
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index c578826c..13d3249a 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -2813,17 +2813,20 @@ bool ui_svc_nxdn_text(const char *to, const char *text)
+ 	return true;
+ }
+ 
+-#if RADIO_POCSAG_TX
++// Defined whatever RADIO_POCSAG_TX is: ui_menus.c names it behind a constant condition, which an unoptimized build keeps
+ unsigned sim_pocsag_texts;
+ char sim_pocsag_to[16];
+ bool ui_svc_pocsag_text(const char *to, const char *text)
+ {
+ 	str_copy(sim_pocsag_to, sizeof sim_pocsag_to, to);
++#if RADIO_POCSAG_TX
+ 	str_copy(sim_pocsag_text, sizeof sim_pocsag_text, text);
++#else
++	(void)text;
++#endif
+ 	sim_pocsag_texts++;
+ 	return true;
+ }
+-#endif
+ 
+ #if CONFIG_M17
+ static char sim_m17_text[UI_M17_TEXT_MAX + 1];
