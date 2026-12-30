@@ -1067,6 +1067,10 @@ def main():
 		# burst on a gateway channel put together, short data with a gateway's addressing too. Last: it touches the
 		# TETRA screen and the catalogs as every patch before it left them
 		run('git', 'apply', '--binary', PATCH_DIR / 'tetra-dmo-gateway.patch', cwd=tree)
+	# Tools > APRS > Digipeater: off, fill-in (WIDE1-1) or wide (WIDE2-N too), the engine's own digipeater
+	# (aprs_igate.c, docs/spec/aprs.md 9) that no menu could turn on; off by default. After the gateway: both add to
+	# the catalogs
+	run('git', 'apply', '--binary', PATCH_DIR / 'aprs-digi-menu.patch', cwd=tree)
 	version = out('git', 'rev-parse', '--short=8', 'HEAD', cwd=ROOT)
 	git_time = out('git', 'log', '-1', '--format=%ct', 'HEAD', cwd=ROOT)
 	p25_phase2_options = ()
