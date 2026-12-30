@@ -1091,6 +1091,12 @@ def main():
 	# seconds, hide clock, FM busy, TMO cell lock, quick messages), to their own block 0x3000-0x30FF; values at the old
 	# keys move once at start-up when they have DM32-NK's layout (codeplug_nk_migrate, docs/spec/codeplug-settings.md)
 	run('git', 'apply', '--binary', PATCH_DIR / 'nk-key-range.patch', cwd=tree)
+	# RadioFoundry #2368: the name cache holds the five names one DMR view shows, so digital monitor beside a call on the
+	# other slot no longer reads the contact list on every view change (watchdog restarts on a slow flash bus)
+	run('git', 'apply', '--binary', PATCH_DIR / 'rf-backport-2368.patch', cwd=tree)
+	# RadioFoundry #2472: HR_C7000, a direct-mode reply 25 to 125 ms after our key-up is heard (the receive slot sync is
+	# released as the last burst goes on air); its gotcha note goes to docs/spec/gotchas.md, a single file here
+	run('git', 'apply', '--binary', PATCH_DIR / 'rf-backport-2472.patch', cwd=tree)
 	version = out('git', 'rev-parse', '--short=8', 'HEAD', cwd=ROOT)
 	git_time = out('git', 'log', '-1', '--format=%ct', 'HEAD', cwd=ROOT)
 	p25_phase2_options = ()
