@@ -1056,6 +1056,9 @@ def main():
 	# The TETRA receiver's statistics (radio_tetra_stats: voice frames decoded, the audio queue, CPU share, its stack) in
 	# the debug link's core view, to see on the radio what tetraDmoTest sees on the PC (2026-12-29)
 	run('git', 'apply', '--binary', PATCH_DIR / 'tetra-stats-view.patch', cwd=tree)
+	# GPS > Status: the fix word on its own line and, on a tall panel, the locator on the line below, instead of both on
+	# one line where "3D fijado" ran under the locator (seen on the radio, 2026-12-30)
+	run('git', 'apply', '--binary', PATCH_DIR / 'gps-status-lines.patch', cwd=tree)
 	# CONFIG_VDL2: VDL Mode 2 reception behind its own switch, off in every image (below)
 	run('git', 'apply', '--binary', PATCH_DIR / 'vdl2-switch.patch', cwd=tree)
 	if args.eu:
