@@ -36,27 +36,28 @@ index 11abc8a..06024bd 100644
  	@mkdir -p $(dir $@)
  	$(CC) $(CFLAGS_3P) -c $< -o $@
 diff --git a/core/debuglink/dl_fmt.c b/core/debuglink/dl_fmt.c
-index 5d4ed48..d498571 100644
+index 5d4ed48..5c55a40 100644
 --- a/core/debuglink/dl_fmt.c
 +++ b/core/debuglink/dl_fmt.c
-@@ -15,6 +15,32 @@ static void put_c(out_t *o, char c)
+@@ -15,6 +15,33 @@ static void put_c(out_t *o, char c)
  	}
  }
  
-+// Pair-coded formats (tools/dlstr.py, the firmware build): a byte value no format uses stands for two symbols, which may
-+// be pairs themselves, never a '%' or its conversion. The table is the generated dl_pairs.c's; this one, all zero,
-+// stands in where nothing is coded (the host tests)
++// Pair-coded formats (tools/dlstr.py, the firmware build): a byte value no coded format uses stands for two symbols,
++// which may be pairs themselves, never a '%' or its conversion. Only a format that begins with DL_FMT_CODED is expanded:
++// the formats of code the tool does not see (dlog() callers, crash.c, the network services) hold any byte. The table is
++// the generated dl_pairs.c's; this one, all zero, stands in where nothing is coded (the host tests)
 +const uint8_t dl_fmt_pair[256][2];
 +#pragma weak dl_fmt_pair	// a pragma: the host tests define __attribute__ away
 +enum { DL_PAIR_DEPTH = 16 };
 +
-+static void put_sym(out_t *o, uint8_t sym)
++static void put_sym(out_t *o, uint8_t sym, bool coded)
 +{
 +	uint8_t stack[DL_PAIR_DEPTH];
 +	unsigned sp = 0;
 +
 +	for (;;) {
-+		if (dl_fmt_pair[sym][0] != 0 && sp < DL_PAIR_DEPTH) {	// a pair: its right half waits while the left expands
++		if (coded && dl_fmt_pair[sym][0] != 0 && sp < DL_PAIR_DEPTH) {	// a pair: its right half waits while the left expands
 +			stack[sp++] = dl_fmt_pair[sym][1];
 +			sym = dl_fmt_pair[sym][0];
 +			continue;
@@ -72,25 +73,41 @@ index 5d4ed48..d498571 100644
  static void put_num(out_t *o, uint32_t v, bool neg, unsigned base, bool upper, char pad, int width)
  {
  	const char *digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
-@@ -49,7 +75,7 @@ size_t dl_vfmt(char *buf, size_t cap, const char *fmt, va_list ap)
+@@ -46,10 +73,14 @@ size_t dl_vfmt(char *buf, size_t cap, const char *fmt, va_list ap)
+ 		return 0;
+ 	}
+ 	out_t o = { buf, buf + cap - 1 };
++	bool coded = (uint8_t)*fmt == DL_FMT_CODED;
  
++	if (coded) {
++		fmt++;
++	}
  	for (const char *f = fmt; *f != '\0'; f++) {
  		if (*f != '%') {
 -			put_c(&o, *f);
-+			put_sym(&o, (uint8_t)*f);
++			put_sym(&o, (uint8_t)*f, coded);
  			continue;
  		}
  		f++;
 diff --git a/core/debuglink/dl_fmt.h b/core/debuglink/dl_fmt.h
-index 1e6dc6a..8bd6bba 100644
+index 1e6dc6a..04aae5b 100644
 --- a/core/debuglink/dl_fmt.h
 +++ b/core/debuglink/dl_fmt.h
-@@ -31,6 +31,8 @@ typedef struct {
+@@ -17,6 +17,7 @@
+ 
+ // Format into buf (cap bytes, always NUL terminated when cap > 0). Returns the characters written (no NUL),
+ // truncated to cap - 1
++#define DL_FMT_CODED	0x01	// the first byte of a pair-coded format (tools/dlstr.py keeps it out of the pairs)
+ size_t dl_vfmt(char *buf, size_t cap, const char *fmt, va_list ap);
+ size_t dl_fmt(char *buf, size_t cap, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+ 
+@@ -31,6 +32,9 @@ typedef struct {
  
  void dl_text_init(dl_text_t *t, char *buf, size_t cap);
  // Append one formatted piece; a piece that does not fit whole is dropped and full set
 +// In the firmware the format strings these take are pair-coded by tools/dlstr.py (dl_fmt.c dl_fmt_pair); the sources
-+// keep them as written, and the host tests compile those
++// keep them as written, and the host tests compile those. A coded format begins with DL_FMT_CODED; one without it, from
++// code dlstr.py does not see (dlog() callers, crash.c, the network services), is taken as written
  void dl_text(dl_text_t *t, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
  // key=value\n with a string value; control characters and '\n' in the value become '?'
  void dl_text_kv_str(dl_text_t *t, const char *key, const char *value);
@@ -116,10 +133,10 @@ index 1281ed9..841f9b6 100644
  
  1. Add the number to `core/debuglink/debuglink_proto.h`.
 diff --git a/tests/host/debuglinkTest.c b/tests/host/debuglinkTest.c
-index e798440..d290f3a 100644
+index e798440..9bb14c6 100644
 --- a/tests/host/debuglinkTest.c
 +++ b/tests/host/debuglinkTest.c
-@@ -111,6 +111,21 @@ static void reset_out(void)
+@@ -111,6 +111,25 @@ static void reset_out(void)
  
  // --- tests ---
  
@@ -130,18 +147,22 @@ index e798440..d290f3a 100644
 +{
 +	char b[64];
 +
-+	dl_fmt(b, sizeof(b), "\x80=%u \x81\n", 7u);
++	dl_fmt(b, sizeof(b), "\x01\x80=%u \x81\n", 7u);
 +	CHECK(strcmp(b, "ab=7 abc\n") == 0, "pairs: %s", b);
-+	dl_fmt(b, sizeof(b), "[\x82]%s", "x");
++	dl_fmt(b, sizeof(b), "\x01[\x82]%s", "x");
 +	CHECK(strcmp(b, "[abcabc]x") == 0, "nested pairs: %s", b);
-+	dl_fmt(b, 5, "\x82");
++	dl_fmt(b, 5, "\x01\x82");
 +	CHECK(strcmp(b, "abca") == 0, "a pair cut by the room: %s", b);
++	dl_fmt(b, sizeof(b), "\x80=%u \x82", 7u);	// not coded (no marker): the pairs' bytes stand for themselves
++	CHECK(strcmp(b, "\x80=7 \x82") == 0, "an uncoded format with a pair's byte: %s", b);
++	dl_fmt(b, sizeof(b), "%s", "\x01\x80");	// an argument is never expanded
++	CHECK(strcmp(b, "\x01\x80") == 0, "a pair's byte in an argument: %s", b);
 +}
 +
  static void test_fmt(void)
  {
  	char b[64];
-@@ -459,6 +474,7 @@ static void test_chip(void)
+@@ -459,6 +478,7 @@ static void test_chip(void)
  int main(void)
  {
  	test_fmt();
@@ -151,10 +172,10 @@ index e798440..d290f3a 100644
  	test_dlog();
 diff --git a/tools/dlstr.py b/tools/dlstr.py
 new file mode 100644
-index 0000000..0529bf2
+index 0000000..6add256
 --- /dev/null
 +++ b/tools/dlstr.py
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,146 @@
 +#!/usr/bin/env python3
 +# SPDX-License-Identifier: MIT
 +# Copyright (c) 2026 The RadioFoundry Authors
@@ -162,7 +183,9 @@ index 0000000..0529bf2
 +dl_text() or dl_fmt() call passes is byte-pair coded (tools/i18n.py bpe_table, the catalogs' coding), and dl_pairs.c with
 +the table of pairs dl_vfmt() expands them with. A '%' and its conversion are never coded (the compiler's format check
 +and the formatter see them as written), only the text between. About half the formats' flash. The sources themselves
-+are untouched: the host tests compile them, and there the table is empty and nothing is coded.
++are untouched: the host tests compile them, and there the table is empty and nothing is coded. A coded format begins
++with DL_FMT_CODED (dl_fmt.h, 0x01), the byte dl_vfmt() expands pairs after; a format from code this tool does not see
++(dlog() callers, crash.c, the network services) has no marker and is taken as written, whatever bytes it holds.
 +
 +    python3 tools/dlstr.py --out BUILD/gen/debuglink core/debuglink/*.c
 +"""
@@ -177,6 +200,7 @@ index 0000000..0529bf2
 +CALL = re.compile(r'\b(dl_text|dl_fmt)\s*\(([^"()]*?,)\s*((?:"(?:[^"\\]|\\.)*"\s*)+)')
 +SPEC = re.compile(rb'%[-0 #+]*[0-9]*(?:l|ll|h|hh|z)?[a-zA-Z%]|%(?=\0)')
 +PAIR_DEPTH_MAX = 15     # dl_fmt.c's stack
++CODED = b"\x01"         # dl_fmt.h DL_FMT_CODED: never a pair, and the first byte of every coded format
 +
 +
 +def unescape(lit):
@@ -237,6 +261,8 @@ index 0000000..0529bf2
 +            fmt = unescape(m.group(3))
 +            if b"\0" in fmt or b"\x7f" in fmt:
 +                continue    # a NUL ends a string; DEL is the host tests' poison
++            if fmt[:1] == CODED:
++                raise SystemExit("dlstr: %s: a format begins with the coded marker 0x01" % path)
 +            parts = runs(fmt)
 +            calls.append((m, parts))
 +            for text, is_spec in parts:
@@ -247,7 +273,7 @@ index 0000000..0529bf2
 +        files.append((path, src, calls))
 +    # One table for every file: the pairs come from the text between conversions, and a code is a byte value that no
 +    # format uses anywhere, conversions included (the last pseudo-string carries their bytes and is dropped)
-+    coded, pairs, depth = i18n.bpe_table(texts + [bytes(specs) or b"%"], cap=1 << 30)
++    coded, pairs, depth = i18n.bpe_table(texts + [bytes(specs) + CODED], cap=1 << 30)
 +    coded = coded[:-1]
 +    if depth > PAIR_DEPTH_MAX:
 +        raise SystemExit("dlstr: a pair nests %d deep, dl_fmt.c expands %d at most" % (depth, PAIR_DEPTH_MAX))
@@ -264,6 +290,8 @@ index 0000000..0529bf2
 +            for text, is_spec in parts:
 +                new += text if is_spec else next(it)
 +            full = b"".join(text for text, _ in parts)
++            if new != full:
++                new = CODED + new
 +            before += len(full) + 1
 +            after += len(new) + 1
 +            out.append(src[at:m.start(3)])

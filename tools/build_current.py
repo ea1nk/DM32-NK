@@ -1067,6 +1067,8 @@ def main():
 		# burst on a gateway channel put together, short data with a gateway's addressing too. Last: it touches the
 		# TETRA screen and the catalogs as every patch before it left them
 		run('git', 'apply', '--binary', PATCH_DIR / 'tetra-dmo-gateway.patch', cwd=tree)
+		# radio_tetra_stats under the receiver's lock, and the direct mode's counters in it (review, 2026-12-30)
+		run('git', 'apply', '--binary', PATCH_DIR / 'tetra-stats-lock.patch', cwd=tree)
 	# Tools > APRS > Digipeater: off, fill-in (WIDE1-1) or wide (WIDE2-N too), the engine's own digipeater
 	# (aprs_igate.c, docs/spec/aprs.md 9) that no menu could turn on; off by default. After the gateway: both add to
 	# the catalogs

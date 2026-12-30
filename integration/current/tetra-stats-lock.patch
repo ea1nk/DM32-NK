@@ -1,0 +1,41 @@
+SPDX-License-Identifier: GPL-3.0-or-later
+Copyright (c) 2026 EA1NK
+
+radio_tetra_stats (the debug link's core view, from the host task) under the receiver's lock: radio_tetra_end, on the
+radio task, took the codec window away between its test of mem and the reads (review, 2026-12-30). The direct mode's
+CRC counters and lock in it too, which only the network's branch filled. EU images (CONFIG_TETRA), after every TETRA patch.
+
+diff --git a/core/radio/radio_tetra.c b/core/radio/radio_tetra.c
+index 833a1ce..2856700 100644
+--- a/core/radio/radio_tetra.c
++++ b/core/radio/radio_tetra.c
+@@ -553,14 +553,24 @@ void radio_tetra_end(void)
+ 
+ void radio_tetra_stats(radio_tetra_stats_t *out)
+ {
++	// From the debug link's task: the lock keeps radio_tetra_end (the radio task) from taking the window away between
++	// the test of mem and the reads
++	xSemaphoreTake(lock, portMAX_DELAY);
+ 	*out = st;
+ 	out->running = mem != NULL;
+-	if (mem != NULL && !mem->rx.direct) {
+-		out->crc_good = mem->rx.dl.crc_good;
+-		out->crc_bad = mem->rx.dl.crc_bad;
+-		out->err_deg = tetra_fm_err_deg(&mem->rx.fm);
+-		out->locked = mem->rx.fm.locked;
++	if (mem != NULL) {
++		if (!mem->rx.direct) {
++			out->crc_good = mem->rx.dl.crc_good;
++			out->crc_bad = mem->rx.dl.crc_bad;
++			out->err_deg = tetra_fm_err_deg(&mem->rx.fm);
++			out->locked = mem->rx.fm.locked;
++		} else {
++			out->crc_good = mem->rx.d.dmo.crc_good;
++			out->crc_bad = mem->rx.d.dmo.crc_bad;
++			out->locked = mem->rx.d.burst.locked;
++		}
+ 	}
++	xSemaphoreGive(lock);
+ }
+ 
+ // --- The screens' calls (ui_svc.h), from the UI's task ---

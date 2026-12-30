@@ -335,10 +335,10 @@ index 62cbae9..4a44e75 100644
  | 8 | `dmr_data` | `data.built data.busy data.sms_state data.signal_state data.signal_kind data.signal_dst data.ars_state data.ars_attempts data.ars_last_ms data.ars_next_ms data.tx_last_kind data.tx_last_ms data.inbox_count data.inbox_unread data.serial data.event data.event_serial data.event_id data.ars_server data.radio_check_reply data.call_alert_ack data.lrrp_reply data.has_gps data.lrrp_triggers`; the counters are in section 11 (meanings: `core/dmr/dmrDataService.h` dmrDataStats_t). States: `idle queued sending ok failed`; ARS `off registering registered refused no_answer`; `data.event` the last event's name (`sms_received`, `call_alert`, `radio_check_answered`, ...), `data.event_id` its radio ID. `data.ars_attempts` registrations sent since the last change of channel, ID or server, `data.ars_last_ms` the last one on air, `data.ars_next_ms` when the next is due (0 none); `data.tx_last_kind` what the last data list was for (`ars sms signal reply emergency ip udp other`, `none`) and `data.tx_last_ms` when it began; a counter reset (RESET_COUNTERS) keeps all five |
  | 9 | `storage` | settings store (`settings.load` ram / defaults / loaded / upgraded, `settings.dirty seq saves erases failures sector slot skipped`), flash journal (`storage.sector_writes sector_skips replays errors`), `codeplug.source codeplug.serial`, `codeplug.foreign` (1: the open-firmware area holds another firmware's codeplug, shown as none) `codeplug.accepted` (1: the user chose Use anyway for the codeplug stored now, so `codeplug.foreign` is 0 though the evidence says foreign) `codeplug.evidence` (`good,bad`: the records that rule counted; [codeplug-native.md](codeplug-native.md) 2), the zone writes (`zone.edits`, the zone edits written since start-up; `zone.edit_last`, the last one's `zone_edit_result_t`, 0 = OK; [ui.md](ui.md) 2.2), the UI settings (`settings.auto_lock_s long_press_ms repeat_ms mic_gain theme ui_flags updown_home low_batt_pct auto_off_min audio_flags`, `settings.lang` (the UI language's code, `en` for English, the build's default when none was picked; [ui.md](ui.md) 2.5), `settings.privacy_type` of key slot 1 and `settings.privacy_active`; never the key), `settings.zone_scan_dwell_25ms` (the stored zone scan dwell in units of 25 ms, 0 uses the default), `settings.ref_trim` (the stored reference trim, ppb) and `ref_trim` (the trim in effect, set by the UI or the SETTING op; `-` on a radio without one; `radio-features.md` 6.1), `storage.job_busy` (a save to channel, permanent talk target, zone edit or factory reset pending on the housekeeping task), foreign region guard (`storage.region` none / ours / foreign, `storage.journal` none / ok / foreign, `storage.foreign_slots foreign_refusals claim_pending`; `settings.load` also `foreign`) (the CPS keys moved to section 27 in view version 5) |
 diff --git a/tests/host/Makefile b/tests/host/Makefile
-index 1c82a51..b7eb4b3 100644
+index 1c82a51..8e96817 100644
 --- a/tests/host/Makefile
 +++ b/tests/host/Makefile
-@@ -902,9 +902,9 @@ gfxTestZh: gfxTest.c $(UI) $(CJK) $(CORE)/radio/radio_am.c $(CORE)/radio/radio_b
+@@ -902,11 +902,11 @@ gfxTestZh: gfxTest.c $(UI) $(CJK) $(CORE)/radio/radio_am.c $(CORE)/radio/radio_b
  TESTS   += i18nTest i18nTestNoLang i18nTestDefault
  I18N    := $(CORE)/ui/i18n.c $(CORE)/ui/fonts.c
  i18nTest: i18nTest.c $(I18N) $(LANG_H) $(wildcard $(CORE)/ui/*.h $(CORE)/ui/fonts/*.inc)
@@ -348,8 +348,11 @@ index 1c82a51..b7eb4b3 100644
 -	$(CC) $(CFLAGS) -Iout/gen -Wshadow -DCONFIG_FONT_XL=1 -DFONT_BOTH -DCONFIG_LANG_ES=0 -o $@ i18nTest.c $(I18N)
 +	$(CC) $(CFLAGS) -Iout/gen -Wshadow -DCONFIG_FONT_XL=1 -DFONT_BOTH -DCONFIG_LANG_ES=0 -DLANG_ARENA_POISON=1 -o $@ i18nTest.c $(I18N) -lz
  i18nTestDefault: i18nTest.c $(I18N) $(LANG_H) $(wildcard $(CORE)/ui/*.h $(CORE)/ui/fonts/*.inc)
- 	$(CC) $(CFLAGS) -Iout/gen -Wshadow -DCONFIG_FONT_XL=1 -DFONT_BOTH -DCONFIG_LANG_DEFAULT_ES=1 -o $@ i18nTest.c $(I18N)
+-	$(CC) $(CFLAGS) -Iout/gen -Wshadow -DCONFIG_FONT_XL=1 -DFONT_BOTH -DCONFIG_LANG_DEFAULT_ES=1 -o $@ i18nTest.c $(I18N)
++	$(CC) $(CFLAGS) -Iout/gen -Wshadow -DCONFIG_FONT_XL=1 -DFONT_BOTH -DCONFIG_LANG_DEFAULT_ES=1 -o $@ i18nTest.c $(I18N) -lz
  
+ # The UI host simulator (tests/host/sim/ui_sim.c): the whole of core/ui against a simulated radio, codeplug and
+ # board at any display geometry and key map. uiFlowTest runs the task flows of docs/ux/task-flows.md against their
 @@ -921,7 +921,7 @@ UIAPP   := $(UI) $(CORE)/ui/ui_app.c $(CORE)/ui/ui_menus.c $(CORE)/ui/ui_find.c
  # The About page's data header, as the firmware build makes it (tools/gen_about.py; the STM32F4 list stands in)
  ABOUT_H := out/gen/rfoundry_about.h
@@ -414,19 +417,19 @@ index 8ee2730..09c4c04 100644
  	CHECK(!lang_built(es) && !lang_set(es) && lang_current() == LANG_ENGLISH);
  	// Without a translation built a mark is its English itself: no table, no lookup
 diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
-index 9914722..ec985b9 100644
+index da68400..175f27e 100644
 --- a/tests/host/sim/ui_sim.c
 +++ b/tests/host/sim/ui_sim.c
-@@ -110,6 +110,8 @@
- #endif
- #if CONFIG_DMR_TRUNK
+@@ -112,6 +112,8 @@
  #include "dmr/trunk/t3_ms.h"
-+
-+unsigned sim_arena_wraps;	// UI turns whose text outgrew the translation arena (uiFlowTest fails on any)
  #endif
  
++unsigned sim_arena_wraps;	// UI turns whose text outgrew the translation arena (uiFlowTest fails on any)
++
  #define TICK_MS		50
-@@ -3389,6 +3391,7 @@ static void step(void)
+ #define PRESS_MS	150
+ #define LONG_MS		700
+@@ -3392,6 +3394,7 @@ static void step(void)
  	if (ptt_up_at && now_ms >= ptt_up_at) {
  		ptt_up_at = 0;
  		input_event_t ev = { ACT_PTT, GESTURE_UP, 0, false };
@@ -434,7 +437,7 @@ index 9914722..ec985b9 100644
  		ui_app_key(&ev);
  		ptt(false);
  	}
-@@ -3424,8 +3427,16 @@ static void step(void)
+@@ -3427,8 +3430,16 @@ static void step(void)
  	view.rssi_sample_ms = now_ms;
  	view.rssi_sample_dbm = view.rssi_dbm;
  #endif
@@ -451,7 +454,7 @@ index 9914722..ec985b9 100644
  	if (tick_hook != NULL)
  		tick_hook(now_ms);
  }
-@@ -3716,6 +3727,7 @@ static bool press(const char *name, bool lng, char *err, size_t len)
+@@ -3719,6 +3730,7 @@ static bool press(const char *name, bool lng, char *err, size_t len)
  		}
  		input_event_t ev = { ACT_ENC_STEP, GESTURE_DOWN, (int8_t)(name[3] == '+' ? 1 : -1), false };
  		presses++;
@@ -459,7 +462,7 @@ index 9914722..ec985b9 100644
  		ui_app_key(&ev);
  		advance(PRESS_MS);
  		return true;
-@@ -3730,7 +3742,8 @@ static bool press(const char *name, bool lng, char *err, size_t len)
+@@ -3733,7 +3745,8 @@ static bool press(const char *name, bool lng, char *err, size_t len)
  					     (uint8_t)(lng ? GESTURE_LONG : GESTURE_PRESS), 0, false };
  			presses++;
  			advance(lng ? LONG_MS : PRESS_MS / 2);
@@ -469,7 +472,7 @@ index 9914722..ec985b9 100644
  			advance(PRESS_MS / 2);
  			return true;
  		}
-@@ -3750,15 +3763,18 @@ static bool press(const char *name, bool lng, char *err, size_t len)
+@@ -3753,15 +3766,18 @@ static bool press(const char *name, bool lng, char *err, size_t len)
  			input_event_t ev = { ACT_MONITOR, GESTURE_DOWN, 0, false };
  			// Keep the firmware's radio -> UI event order; reversing it hides the toast's view inversion.
  			radio_req_monitor(true);
@@ -490,7 +493,7 @@ index 9914722..ec985b9 100644
  		ui_app_key(&ev);
  		advance(PRESS_MS / 2);
  		return true;
-@@ -4099,7 +4115,8 @@ static bool run_token(char *t, char *err, size_t len)
+@@ -4102,7 +4118,8 @@ static bool run_token(char *t, char *err, size_t len)
  				continue;
  			input_event_t ev = { keys[i].action, GESTURE_LONG, 1, false };
  			presses++;
@@ -500,7 +503,7 @@ index 9914722..ec985b9 100644
  			advance(PRESS_MS);
  			return true;
  		}
-@@ -4113,6 +4130,7 @@ static bool run_token(char *t, char *err, size_t len)
+@@ -4116,6 +4133,7 @@ static bool run_token(char *t, char *err, size_t len)
  		}
  		presses++;
  		input_event_t ev = { ACT_PTT, GESTURE_DOWN, 0, false };
@@ -508,7 +511,7 @@ index 9914722..ec985b9 100644
  		ui_app_key(&ev);
  		if (!ptt_blocked)
  			ptt(true);
-@@ -4213,6 +4231,7 @@ static bool run_token(char *t, char *err, size_t len)
+@@ -4216,6 +4234,7 @@ static bool run_token(char *t, char *err, size_t len)
  	if (strcmp(t, "pttdown") == 0) {	// PTT held until pttup (for a look at the TX screen)
  		presses++;
  		input_event_t ev = { ACT_PTT, GESTURE_DOWN, 0, false };
@@ -516,7 +519,7 @@ index 9914722..ec985b9 100644
  		ui_app_key(&ev);
  		if (!ptt_blocked)
  			ptt(true);
-@@ -4274,6 +4293,7 @@ static bool run_token(char *t, char *err, size_t len)
+@@ -4277,6 +4296,7 @@ static bool run_token(char *t, char *err, size_t len)
  #endif
  	if (strcmp(t, "pttup") == 0) {
  		input_event_t ev = { ACT_PTT, GESTURE_UP, 0, false };
@@ -524,7 +527,7 @@ index 9914722..ec985b9 100644
  		ui_app_key(&ev);
  		ptt(false);
  		advance(200);
-@@ -4346,6 +4366,7 @@ static bool run_token(char *t, char *err, size_t len)
+@@ -4349,6 +4369,7 @@ static bool run_token(char *t, char *err, size_t len)
  			presses++;
  		input_event_t ev = { ACT_MONITOR, down ? GESTURE_DOWN : GESTURE_UP, 0, false };
  		radio_req_monitor(down);

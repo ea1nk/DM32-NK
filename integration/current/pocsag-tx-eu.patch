@@ -27,7 +27,7 @@ index 1c3f876..fc96054 100644
    ifeq ($(call feature_on,FM),)
      $(error CONFIG_SUBTONE=y needs CONFIG_FM=y)
 diff --git a/core/aprs/aprs.h b/core/aprs/aprs.h
-index 0467bc1..64cd6dc 100644
+index 0467bc1..48d7357 100644
 --- a/core/aprs/aprs.h
 +++ b/core/aprs/aprs.h
 @@ -148,6 +148,7 @@ typedef struct {
@@ -38,6 +38,24 @@ index 0467bc1..64cd6dc 100644
  } aprs_msg_t;
  
  // --- The radio task ---
+@@ -184,7 +185,8 @@ bool aprs_rf_take(aprs_rf_job_t *job, uint32_t now_ms);
+ // The tone buffer of an RF job, lent while no job has it (the radio is not on an APRS transmission: aprs_rf_take
+ // fills it, and the job's end frees it): a few bytes of tones for another signaling burst, without their own RAM
+ uint8_t *aprs_rf_scratch(void);
+-#if CONFIG_APRS_RX
++#endif
++#if CONFIG_APRS_RX	// (MDC-1200, and the pager's transmitter: RADIO_POCSAG_TX)
+ // The same for receive, for a decoder of another signaling on an FM channel APRS doesn't listen on: the board has one
+ // receive audio path (hal_afsk_t rx) and APRS comes first.
+ // APRS receive is set to listen on this RX frequency (listening now or about to): the audio path is its own
+@@ -193,7 +195,6 @@ bool aprs_rx_claims(uint32_t rx_hz);
+ void *aprs_rx_scratch(size_t *size);
+ int16_t *aprs_rx_samples(uint16_t *n);
+ #endif
+-#endif
+ // It went out, or not: a busy channel, or a failure (aprs_rf_result_t)
+ void aprs_rf_done(aprs_rf_result_t r, uint32_t now_ms);
+ // Seconds a pending job may wait for a clear channel before it is dropped
 @@ -345,5 +346,7 @@ void aprs_msg_add_ysf(const char *from, const char *from_id, const char *to, con
  void aprs_msg_add_nxdn(const char *from, const char *from_id, const char *to, const char *text, uint32_t now_ms);
  // ... a text or a pre-coded status heard on a TETRA network (from and to: the addresses as numbers)
@@ -47,9 +65,18 @@ index 0467bc1..64cd6dc 100644
  
  #endif
 diff --git a/core/aprs/aprs_ax25.c b/core/aprs/aprs_ax25.c
-index 36a38fd..bb56f11 100644
+index 36a38fd..d161c1a 100644
 --- a/core/aprs/aprs_ax25.c
 +++ b/core/aprs/aprs_ax25.c
+@@ -1154,7 +1154,7 @@ void aprs_rx_stats(aprs_rx_stats_t *out)
+ }
+ #endif
+ 
+-#if CONFIG_MDC1200 && CONFIG_APRS_RX
++#if CONFIG_APRS_RX	// (as aprs.h declares them: MDC-1200 and the pager's transmitter, RADIO_POCSAG_TX, borrow the path)
+ bool aprs_rx_claims(uint32_t rx_hz)
+ {
+ 	return aprs_s.rx_running || (aprs_s.cfg.rx_on && rx_hz != 0 && rx_hz == aprs_cfg_freq(&aprs_s.cfg));
 @@ -1532,6 +1532,27 @@ void aprs_msg_add_tetra(const char *from, const char *to, const char *text, bool
  	msg_add_digital(from, "", to, text, now_ms, status ? 3 : 2);
  }
@@ -405,7 +432,7 @@ index 0000000..880e363
 +
 +#endif
 diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
-index 98d4de3..6bfc16c 100644
+index 98d4de3..4495a20 100644
 --- a/core/radio/radio_sm.c
 +++ b/core/radio/radio_sm.c
 @@ -998,6 +998,11 @@ static void dmr_end_keep(radio_sm_t *sm, bool keep);
@@ -463,17 +490,18 @@ index 98d4de3..6bfc16c 100644
  #if CONFIG_DSTAR
  	if (dstar_now(sm))
  		return sm->view.dstar.rx || sm->view.dstar.played;
-@@ -8200,6 +8220,9 @@ static void air_stop(radio_sm_t *sm)
+@@ -8200,6 +8220,10 @@ static void air_stop(radio_sm_t *sm)
  #if CONFIG_DSTAR
  	radio_dstar_end();
  	memset(&sm->view.dstar, 0, sizeof(sm->view.dstar));
 +#endif
 +#if RADIO_POCSAG_TX
 +	radio_pocsag_end();	// a page cut short is reported as not sent
++	sm->pocsag_resume = 0;	// and brings no receiver back
  #endif
  	if (sm->air_keyed) {
  		sm->air_keyed = false;
-@@ -8350,6 +8373,10 @@ static void air_key(radio_sm_t *sm, uint32_t now_ms, uint32_t hz)
+@@ -8350,6 +8374,10 @@ static void air_key(radio_sm_t *sm, uint32_t now_ms, uint32_t hz)
  // The settings sent while it transmitted (RREQ_P25_SET, RREQ_NXDN_SET, RREQ_YSF_SET): the engine takes them now
  static void air_apply(radio_sm_t *sm)
  {
@@ -484,7 +512,7 @@ index 98d4de3..6bfc16c 100644
  #if CONFIG_DSTAR
  	if (dstar_now(sm))
  		return;
-@@ -8486,6 +8513,88 @@ static void __attribute__((noinline)) p25t_tick(radio_sm_t *sm, const trunk_ops_
+@@ -8486,6 +8514,88 @@ static void __attribute__((noinline)) p25t_tick(radio_sm_t *sm, const trunk_ops_
  
  #if CONFIG_AIR
  // Every tick while an air mode's engine runs: its view, the end of a transmission, the receive state
@@ -573,7 +601,7 @@ index 98d4de3..6bfc16c 100644
  static __attribute__((noinline)) void air_tick(radio_sm_t *sm, uint32_t now_ms)	// (not on the deepest chain's frames)
  {
  	const radio_air_ops_t *o = air_ops(sm);
-@@ -8558,6 +8667,10 @@ static __attribute__((noinline)) void air_tick(radio_sm_t *sm, uint32_t now_ms)
+@@ -8558,6 +8668,10 @@ static __attribute__((noinline)) void air_tick(radio_sm_t *sm, uint32_t now_ms)
  				ptt_down(sm, now_ms);
  			}
  		}
@@ -584,7 +612,20 @@ index 98d4de3..6bfc16c 100644
  		changed(sm);
  	}
  #if AIR_TRUNK
-@@ -10322,6 +10435,9 @@ void radio_sm_init(radio_sm_t *sm, uint32_t now_ms)
+@@ -8707,6 +8821,12 @@ static void ptt_down(radio_sm_t *sm, uint32_t now_ms)
+ 	if (sm->ptt) {
+ 		return;
+ 	}
++#if RADIO_POCSAG_TX
++	if (radio_pocsag_running()) {
++		beep(sm, BEEP_TX_DENY);	// a page of ours is going out on the FM channel: it ends first (air_tick), then PTT again
++		return;
++	}
++#endif
+ #if CONFIG_SCAN && CONFIG_DUAL_WATCH && (CONFIG_P25 || CONFIG_YSF)
+ 	if (mixed_dual_busy(sm)) {
+ 		beep(sm, BEEP_TX_DENY);
+@@ -10322,6 +10442,9 @@ void radio_sm_init(radio_sm_t *sm, uint32_t now_ms)
  #if CONFIG_NXDN
  	radio_nxdn_init();
  #endif
@@ -594,7 +635,7 @@ index 98d4de3..6bfc16c 100644
  #if CONFIG_YSF
  	radio_ysf_init();
  #endif
-@@ -11928,8 +12044,18 @@ static void pocsag_feed(radio_sm_t *sm, pocsag_rx_t *r, const int16_t *pcm, unsi
+@@ -11928,8 +12051,18 @@ static void pocsag_feed(radio_sm_t *sm, pocsag_rx_t *r, const int16_t *pcm, unsi
  	for (unsigned i = 0; i < n; i++) {
  		uint8_t sequence = r->last.sequence;
  		pocsag_sample(r, pcm[i]);
@@ -615,7 +656,7 @@ index 98d4de3..6bfc16c 100644
  	}
  	sm->view.cw.data_ok += (uint16_t)(r->good - good);
  	sm->view.cw.data_bad += (uint16_t)(r->bad - bad);
-@@ -12550,6 +12676,11 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
+@@ -12550,6 +12683,11 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
  	// receiver before handing it to a scanner or changing channels.
  	if (sm->data_rx && req->type == RREQ_PTT)
  		return;
@@ -627,7 +668,22 @@ index 98d4de3..6bfc16c 100644
  #if CONFIG_MONITOR_SCAN
  	if (sm->data_rx && req->type == RREQ_MONITOR_SCAN)
  		cw_tool_stop(sm, now_ms);
-@@ -13468,6 +13599,11 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
+@@ -12567,8 +12705,13 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
+ 			return;
+ 		}
+ 		bool navigate = sm->view.monitor_scan.auto_digital && radio_auto_navigation(req->type);
+-		if (!navigate && req->type != RREQ_POWER_OFF && req->type != RREQ_STANDBY)
++		if (!navigate && req->type != RREQ_POWER_OFF && req->type != RREQ_STANDBY) {
++#if RADIO_POCSAG_TX
++			if (req->type == RREQ_POCSAG_SEND)
++				radio_pocsag_refused();	// the composer waits for the answer
++#endif
+ 			return; // discard retunes and every pending TX producer under RX ownership
++		}
+ 		if (!monitor_stop(sm, now_ms))
+ 			return;
+ 	}
+@@ -13468,6 +13611,11 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
  		changed(sm);
  		break;
  #endif

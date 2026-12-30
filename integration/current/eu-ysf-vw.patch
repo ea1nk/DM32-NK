@@ -112,7 +112,7 @@ index d7679f6..2322ec1 100644
  #endif
  #if CONFIG_M17
 diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
-index 6d1bf3e..8ad33cd 100644
+index 57777d4..11f8d51 100644
 --- a/core/radio/radio_sm.c
 +++ b/core/radio/radio_sm.c
 @@ -54,9 +54,9 @@
@@ -137,7 +137,7 @@ index 6d1bf3e..8ad33cd 100644
  #endif
  #if CONFIG_M17
 diff --git a/core/radio/radio_ysf.c b/core/radio/radio_ysf.c
-index c27872a..7043707 100644
+index c27872a..9480e6b 100644
 --- a/core/radio/radio_ysf.c
 +++ b/core/radio/radio_ysf.c
 @@ -19,7 +19,7 @@
@@ -176,7 +176,29 @@ index c27872a..7043707 100644
  // VW and AMBE+2 are exclusive on the DM-32UV: the IMBE voice path borrows the AMBE vocoder's state memory.
  static p25_voice_mem_t *vw_mem_get(void)
  {
-@@ -699,14 +699,14 @@ static const ysf_engine_hooks_t voice_hooks = {
+@@ -367,7 +367,7 @@ static p25_voice_mem_t *vw_mem_get(void)
+ #ifdef HAL_VOCODER_LEND_BYTES
+ 	_Static_assert(sizeof(p25_voice_mem_t) <= HAL_VOCODER_LEND_BYTES, "VW voice exceeds vocoder memory");
+ 	void *m = board.vocoder != NULL && board.vocoder->lend != NULL ? board.vocoder->lend(&len) : NULL;
+-#else
++#elif CONFIG_P25
+ 	size_t offset = (sizeof(ysf_engine_t) + 7u) & ~(size_t)7u;
+ 	void *m = radio_p25_idle_mem(&len);
+ 
+@@ -375,6 +375,12 @@ static p25_voice_mem_t *vw_mem_get(void)
+ 		return NULL;
+ 	m = (uint8_t *)m + offset;
+ 	len -= offset;
++#else
++	static _Alignas(8) p25_voice_mem_t own_vw;	// no vocoder window to borrow and no P25 memory to share (a host
++							// build with IMBE for VW alone): its own
++	void *m = &own_vw;
++
++	len = sizeof own_vw;
+ #endif
+ 	return m != NULL && len >= sizeof(p25_voice_mem_t) && ((uintptr_t)m & 7u) == 0 ? m : NULL;
+ }
+@@ -699,14 +705,14 @@ static const ysf_engine_hooks_t voice_hooks = {
  	.rx_text = text_message,
  	.rx_fr = wx_frame,
  	.rx_start = v_start, .rx_voice = v_voice, .rx_end = v_end, .tx_voice = v_tx,
@@ -193,7 +215,7 @@ index c27872a..7043707 100644
  	if (vw) {
  		p25VoiceEnd();
  		return;
-@@ -719,7 +719,7 @@ static void voice_end(bool vw)
+@@ -719,7 +725,7 @@ static void voice_end(bool vw)
  
  static uint8_t configured_path(void)
  {
@@ -202,7 +224,7 @@ index c27872a..7043707 100644
  	if (eng->cfg.dt == YSF_DT_VOICE_FR)
  		return YSF_PATH_VW;
  #endif
-@@ -728,7 +728,7 @@ static uint8_t configured_path(void)
+@@ -728,7 +734,7 @@ static uint8_t configured_path(void)
  
  static bool voice_start(uint8_t path)
  {
@@ -211,7 +233,7 @@ index c27872a..7043707 100644
  	if (path == YSF_PATH_VW) {
  		p25_voice_mem_t *mem = vw_mem_get();
  
-@@ -760,7 +760,7 @@ static void voice_poll(void)
+@@ -760,7 +766,7 @@ static void voice_poll(void)
  			const dmr_voice_sink_t *s = ambeVoiceSink();
  			s->end(s->ctx);
  		}
@@ -220,7 +242,7 @@ index c27872a..7043707 100644
  		else if (active == YSF_PATH_VW) {
  			p25VoiceHooks()->rx_end(NULL);
  		}
-@@ -785,14 +785,14 @@ static void voice_poll(void)
+@@ -785,14 +791,14 @@ static void voice_poll(void)
  			const dmr_voice_sink_t *s = ambeVoiceSink();
  			s->begin(NULL, s->ctx);
  		}
@@ -237,7 +259,7 @@ index c27872a..7043707 100644
  	if (__atomic_load_n(&voice_path, __ATOMIC_ACQUIRE) == YSF_PATH_VW)
  		p25VoicePoll();
  #endif
-@@ -829,7 +829,7 @@ bool radio_ysf_begin(const channel_t *ch, uint16_t number)
+@@ -829,7 +835,7 @@ bool radio_ysf_begin(const channel_t *ch, uint16_t number)
  	uint8_t path = YSF_PATH_AMBE;
  
  	if (vw) {
@@ -246,7 +268,7 @@ index c27872a..7043707 100644
  		path = YSF_PATH_VW;
  		cfg.silence_vw = imbe_silence;
  #else
-@@ -876,7 +876,7 @@ void radio_ysf_end(void)
+@@ -876,7 +882,7 @@ void radio_ysf_end(void)
  		const dmr_voice_sink_t *s = ambeVoiceSink();
  		s->end(s->ctx);
  	}
@@ -255,7 +277,7 @@ index c27872a..7043707 100644
  	else if (active == YSF_PATH_VW) {
  		p25VoiceHooks()->rx_end(NULL);
  	}
-@@ -1096,7 +1096,7 @@ static bool ysf_tx_prepare(void)
+@@ -1096,7 +1102,7 @@ static bool ysf_tx_prepare(void)
  			ysf_engine_tx_prepare_data(eng, wx.unit);
  		if (wx.transmitting && ambe_mode())
  			ambeVoiceStop();
@@ -264,7 +286,7 @@ index c27872a..7043707 100644
  		else if (wx.transmitting && eng->cfg.dt == YSF_DT_VOICE_FR)
  			p25VoicePause();
  #endif
-@@ -1115,7 +1115,7 @@ static bool ysf_tx_prepare(void)
+@@ -1115,7 +1121,7 @@ static bool ysf_tx_prepare(void)
  		// Close the RX audio stream while the modem still owns the RX PCM path.
  		ambeVoiceStop();
  	}
@@ -273,7 +295,7 @@ index c27872a..7043707 100644
  	else if (eng->cfg.dt == YSF_DT_VOICE_FR) {
  		p25VoicePause();
  	}
-@@ -1147,7 +1147,7 @@ static bool ysf_tx_go(void)
+@@ -1147,7 +1153,7 @@ static bool ysf_tx_go(void)
  		}
  		__atomic_store_n(&tx_ambe_ready, true, __ATOMIC_RELEASE);
  	}
