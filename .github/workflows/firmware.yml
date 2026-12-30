@@ -34,6 +34,8 @@ jobs:
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the history and the tags: the release notes list every commit since the last release
 
       - name: Build dependencies
         run: |
@@ -81,8 +83,16 @@ jobs:
           # The TETRA voice tools: ETSI's tables go into the EU image on the user's own computer
           cp build/eu/tools/tetra_tables.py tools/fork/tetra_voice.py dist/
           (cd dist && sha256sum *.bin *.json *.py > SHA256SUMS)
+          # The changelog: every commit since the last release's tag (the last commit alone if there is none)
+          PREV="$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_SHA^" 2>/dev/null || true)"
           {
-            git log -1 --format='%B' "$GITHUB_SHA"
+            if [ -n "$PREV" ]; then
+              echo "## Changes since $PREV"
+              echo
+              git log --no-merges --format='- %s' "$PREV..$GITHUB_SHA"
+            else
+              git log -1 --format='%B' "$GITHUB_SHA"
+            fi
             echo
             echo "---"
             echo "Two images for the Baofeng DM-32UV, built from ${GITHUB_SHA::8}, without the AMBE codec:"
