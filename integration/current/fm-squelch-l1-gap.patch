@@ -1,0 +1,37 @@
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index cd4b2713e..f01ba2d85 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -14282,6 +14282,11 @@ void radio_sm_poll(radio_sm_t *sm, uint32_t now_ms)
+ 	uint8_t threshold = radio_sm_squelch_open_below(sq);
+ 	unsigned open_below = threshold + fm_squelch_open_margin(sm, sq);
+ 	unsigned close_below = threshold + RADIO_SQL_HYST_DB;
++	// A board's level-1 opening margin can use up the whole hysteresis (DM-32UV: open below raw 42, close from 42),
++	// so a carrier read at 41, 42, 41... opened and closed on a strong signal. Keep one noise count between the
++	// two lines without moving the opening one
++	if (sq == 1 && close_below <= open_below)
++		close_below = open_below + 1u;
+ 	bool listening = bcast_listening(sm);
+ 	bool opens = (listening || (sm->view.tone_ok && (sq == 0 || st.noise < open_below))) && !dual_peeking(sm) &&
+ 		     !parked(&sm->view.ch) && !sm->view.am_unavailable;
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index 05a3d3bd0..ef7a9572b 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -1627,8 +1627,14 @@ static void test_fm_squelch_noise_spikes(void)
+ 				CHECK(sm.view.state == RS_RX && hw.audio && sm.close_count == 0);
+ 			}
+ 
+-			// Real carrier loss still closes on the second sample, even at the ordinary close line.
+-			rx_signal(threshold + RADIO_SQL_HYST_DB, true);
++			// Raw 42 can't open level 1, but no longer closes it after raw 41 either (no chatter between them)
++			if (level == 1) {
++				rx_signal(fd6818_noise(42), true);
++				poll_for(4 * RADIO_POLL_MS);
++				CHECK(sm.view.state == RS_RX && hw.audio && sm.close_count == 0);
++			}
++			// Real carrier loss still closes on the second sample, on either band.
++			rx_signal(level == 1 ? fd6818_noise(43) : threshold + RADIO_SQL_HYST_DB, true);
+ 			poll_for(RADIO_POLL_MS);
+ 			CHECK(sm.view.state == RS_RX && hw.audio);
+ 			poll_for(RADIO_POLL_MS);
