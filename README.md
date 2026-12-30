@@ -157,7 +157,7 @@ Also:
 - **NXDN status calls:** **Settings > Modes > NXDN** sends a radio check or your status (0-255) to a unit, and says whether it answered ("In range, status N" or "No answer" after 4 s). A radio check or status received shows on the screen, and **Answer radio check** (off by default, since the radio then transmits by itself) answers on its own. Data calls now go out as the standard asks: UDCH frames, then the release in FACCH2. Tested on the radio: a radio check and a status received from a generated signal, answered on its own, and its own radio check sent and decoded on the PC (request and release, CRC good). Not yet against a real Icom or Kenwood.
 - **NXDN call alert and text messages:** **Call alert** in Settings > Modes > NXDN sends the paging status (0xD0) to the unit; one received rings and vibrates like a DMR call alert, and an emergency status is announced. Text messages of up to 80 characters go out as a data call; received ones land in **Messages** beside APRS and Yaesu ones (as NX and the unit), answered from there or with **New NXDN message** on an NXDN channel. Tested on the radio: an alert and a message received from generated signals, and its own alert and message sent and decoded on the PC. The standard leaves the text format to each maker, so how an Icom or Kenwood shows them is still to be seen.
 - **Every way to write, in Messages:** besides APRS, Yaesu and NXDN, **New DMR message** on a DMR channel (a contact, then Message) and **D-STAR TX message** on a D-STAR channel (the text every transmission carries). **M17 TX text** (Settings > Modes > M17) goes with every M17 call, in the stream's metadata, up to 52 characters. Tested on the radio: the rows open where they should, and an M17 call recorded with the HackRF carries the text in its LSF.
-- **POCSAG pages from the radio:** on an FM channel, **Messages > New POCSAG page** sends a page (ITU-R M.584-2) to the RIC you choose, at 512, 1200 or 2400 bit/s; **Settings > Modes > POCSAG** keeps your RIC, the destination, the rate and the function. Pages to your RIC also reach **Messages** and are answered there. Measured on the air (2026-12-29): ±4.5 kHz, the three rates decoded on a PC, a page sent to the radio received and answered: [the measurements](docs/pocsag-tx.md) (Spanish). Not yet read by a real pager.
+- **POCSAG pages from the radio:** on an FM channel, **Messages > New POCSAG page** sends a page (ITU-R M.584-2) to the RIC you choose, at 512, 1200 or 2400 bit/s; **Settings > Modes > POCSAG** keeps your RIC, the destination, the rate and the function. Pages to your RIC also reach **Messages** and are answered there; PTT while a page goes out is refused with a beep. Measured on the air (2026-12-29): ±4.5 kHz, the three rates decoded on a PC, a page sent to the radio received and answered: [the measurements](docs/pocsag-tx.md) (Spanish). Not yet read by a real pager.
 - **FM rows in Settings > Modes > FM:** **CTCSS RX**, **CTCSS TX**, **DCS RX** and **DCS TX** (typed as in the channel editor: 885 = 88.5 Hz, 023 = D023N), **Width** (12.5/25 kHz) and **Talkaround**, for the channel or VFO in use, as Quick settings does; another channel takes its own again. The rows are on the radio; changing each value tested on the PC.
 - **MDC-1200 PTT ID checked on air:** the burst at the start of a transmission, captured with the HackRF and decoded by an independent decoder and by the firmware's: sync, unit ID, CRC and parity all correct, 1200/1800 Hz, 173 ms. Peak deviation 786 Hz on 12.5 kHz: low, still to try with another MDC radio.
 - **220-230 MHz is receive only:** the FM VFO no longer transmits there (outside the factory rating; DAB in Europe).
@@ -167,6 +167,13 @@ Also:
 - **Faster display:** a full screen in about 18 ms instead of 133 ms (HenriVSL's work).
 - **P1 and P2 reach the VFO**, the GPS pages and the APRS stations heard, past the last zone.
 - **APRS symbol and comment** set on the radio, in **Tools > APRS**.
+- **APRS digipeater:** **Tools > APRS > Digipeater** turns on the digipeater already in the firmware: **Fill-in** repeats
+  WIDE1-1, **Wide** also WIDE2-N. It puts your callsign in the path, drops duplicates heard within 30 s and never
+  repeats your own frames. Off by default; the row stays dimmed without a callsign or APRS receive. Tested on the radio
+  (2026-12-30) with frames sent from a HackRF, each repeat decoded on the PC. **An unattended digipeater needs its own
+  authorization in many countries, Spain included.**
+- **FM squelch at level 1 no longer chatters** on a signal right at its threshold: one noise count now lies between
+  opening and closing, where the DM-32UV had none (lyra's fix, issue #648). Same sensitivity.
 - **AUTO shows the call it receives**: who calls, whom, and the rest of the mode's data, also in DMR and dPMR.
 - **AUTO fixed:** beeps, alerts and volume work while it listens, and it resumes by itself after a change of frequency.
 - **P25 trunking:** a call without voice ends properly and keeps the hold on the talkgroup.
@@ -341,7 +348,8 @@ plus the patches in `integration/current/`.
 - [User guide](docs/user-guide.md) · [Usage guide](docs/usage-guide.md)
 - [AIS](docs/ais.md) · [TETRA receive](docs/tetra-receive.md) · [Why TETRA can't be transmitted](docs/tetra-tx-limits.md) · [dPMR transmit filter](docs/dpmr-tx-filter.md) · [The radio as a hotspot](docs/radio-as-hotspot.md)
 - [Measurements with a HackRF](docs/mediciones/README.md) · [VDL2: why it does not decode on this radio](docs/vdl2-limits.md)
-- [POCSAG pages from the radio](docs/pocsag-tx.md) (Spanish) · [Flash and RAM of each change on 2026-12-29](docs/tamanos-2026-12-29.md) (Spanish): the language tables and the debug link's formats byte-pair coded, 31 KB less
+- [POCSAG pages from the radio](docs/pocsag-tx.md) (Spanish) · [Flash and RAM of each change on 2026-12-29](docs/tamanos-2026-12-29.md) (Spanish): the language tables and the debug link's formats byte-pair coded, 31 KB less; the 2026-12-30 code review
+- [Visual styles](docs/estilos/README.md) (Spanish)
 - [Building](docs/build.md) · [Recovery](docs/recovery.md) · [Licenses and provenance](docs/licenses.md)
 
 ## Credits and license
