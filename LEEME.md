@@ -4,6 +4,8 @@
 
 Firmware abierto para el **Baofeng DM-32UV**, de **EA1NK**.
 
+**Flashéalo desde la web: [flasher web de DM32-NK](https://ea1nk.github.io/DM32-NK-CPS/flash/)** · [editor de codeplug](https://ea1nk.github.io/DM32-NK-CPS/codeplug/) · [web](https://ea1nk.github.io/DM32-NK-CPS/)
+
 - **Voz:** DMR, NXDN, YSF, M17, D-STAR, dPMR y FM, y P25 en la imagen normal. **Solo recepción:** TETRA en la imagen EU,
   AM y FM comercial con RDS.
 - **Datos:** ACARS (aviones), AIS (barcos), y POCSAG, FLEX y ERMES (buscas), en recepción; **avisos POCSAG enviados** desde la radio ([medido en el aire](docs/pocsag-tx.md)).
@@ -76,6 +78,9 @@ imagen EU recibe la señalización, los grupos y las celdas de TETRA, y reproduc
 
 Añádelas en tu propio ordenador, para tu propia radio:
 
+- **En el flasher web:** en el [flasher web de DM32-NK](https://ea1nk.github.io/DM32-NK-CPS/flash/), elige
+  **EU · TETRA**, abre **Voz TETRA (opcional)** y elige el ZIP de ETSI. Las tablas entran en la imagen en tu
+  navegador: no se sube nada y el resultado va directo a la radio.
 - **Desde la release, sin compilar:** descarga de la release la imagen EU (su `.bin` y su `.json`), `tetra_tables.py` y
   `tetra_voice.py`, y de la web de ETSI el ZIP de **EN 300 395-2 V1.3.3** (`en_30039502v010303p0.zip`; lee antes sus
   condiciones). Pon los cinco archivos en una carpeta y ejecuta allí `python3 tetra_voice.py`. Crea `con-voz/` con la
@@ -318,18 +323,24 @@ Datos de Kenwood y Hytera: [Kenwood NX-3220/3320](https://www.kenwood.com/ca/com
 
 ## Instalar
 
-1. Descarga la imagen de tu región de las [versiones publicadas](../../releases), normal o EU (su `.bin` y su `.json`), o compílala (abajo).
-2. Pon la radio en modo actualización: apagada, mantén **PTT + SK1** al encenderla (LED verde).
-3. Abre el [flasher web](https://donttellmeimcute.github.io/dm32-web-cps-flasher/) en Chrome o Edge y elige **Usar mi
-   propia compilación del firmware** (*Use my own firmware build*), con el `.bin` y su `.json`.
-4. Al terminar, apaga y enciende la radio.
+1. Pon la radio en modo actualización: apagada, mantén **PTT + SK1** al encenderla (LED verde).
+2. Abre el **[flasher web de DM32-NK](https://ea1nk.github.io/DM32-NK-CPS/flash/)** en Chrome o Edge y elige
+   **Instalar** (o **Actualizar** si la radio ya lo lleva). Ofrece las imágenes de la última
+   [versión publicada](../../releases), **Normal · P25** o **EU · TETRA**, y comprueba su tamaño y su SHA-256 antes de
+   escribir.
+3. Al terminar, apaga y enciende la radio.
+
+Una imagen que compilaste tú, o la de una versión anterior: en el mismo flasher, **Usar mi propia compilación del
+firmware**, con el `.bin` y su `.json`.
 
 El flasher hace un respaldo y toma el códec AMBE+2 (la voz de DMR, NXDN, dPMR y YSF DN) **de tu propia radio**. Ese códec es
 de DVSI y Baofeng, y **no se distribuye aquí**. Sin él funcionan FM, AM, P25, YSF VW, D-STAR y M17.
 
-**Canales y contactos:** se programan con el
-[editor de codeplug web](https://donttellmeimcute.github.io/dm32-web-cps-flasher/codeplug/). Esta línea mantiene la
-compatibilidad con él, y las pruebas del protocolo forman parte de cada comprobación.
+**Canales, contactos y ajustes:** se programan con el
+**[editor de codeplug de DM32-NK](https://ea1nk.github.io/DM32-NK-CPS/codeplug/)**, que edita también lo propio de
+DM32-NK: los canales dPMR y los ajustes de cada modo (POCSAG, estados NXDN, D-STAR, M17, dPMR). Esta línea mantiene
+también la compatibilidad con el [editor de codeplug de lyra](https://donttellmeimcute.github.io/dm32-web-cps-flasher/codeplug/),
+y las pruebas del protocolo forman parte de cada comprobación.
 
 ## Compilar
 
