@@ -6,17 +6,19 @@ radio task, took the codec window away between its test of mem and the reads (re
 CRC counters and lock in it too, which only the network's branch filled. EU images (CONFIG_TETRA), after every TETRA patch.
 
 diff --git a/core/radio/radio_tetra.c b/core/radio/radio_tetra.c
-index 833a1ce..2856700 100644
+index 833a1ce..cf11c1c 100644
 --- a/core/radio/radio_tetra.c
 +++ b/core/radio/radio_tetra.c
-@@ -553,14 +553,24 @@ void radio_tetra_end(void)
- 
+@@ -554,13 +554,26 @@ void radio_tetra_end(void)
  void radio_tetra_stats(radio_tetra_stats_t *out)
  {
+ 	*out = st;
++	out->running = false;
++	if (lock == NULL)
++		return;		// the receiver never ran on this boot: no lock yet and nothing to read
 +	// From the debug link's task: the lock keeps radio_tetra_end (the radio task) from taking the window away between
 +	// the test of mem and the reads
 +	xSemaphoreTake(lock, portMAX_DELAY);
- 	*out = st;
  	out->running = mem != NULL;
 -	if (mem != NULL && !mem->rx.direct) {
 -		out->crc_good = mem->rx.dl.crc_good;

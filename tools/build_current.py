@@ -15,6 +15,7 @@ import os
 import shutil
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import shlex
 
@@ -621,6 +622,16 @@ def main():
 	if args.no_mdc1200 or 'aprs' in disabled:
 		disabled.add('mdc1200')
 	dstar = 'dstar' not in disabled
+	# POCSAG transmit rides on D-STAR's FM sample path (CONFIG_DSTAR_TX_GMSK) and on APRS receive's memory, and
+	# config/features.mk switches it off by itself without them: say so, since nothing else does (docs/pocsag-tx.md)
+	if 'cw' not in disabled and (not dstar or 'aprs' in disabled):
+		cause = ('--without aprs takes APRS receive' if 'aprs' in disabled else
+		         '--no-dstar takes D-STAR' if not args.dstar else
+		         '--variant %s has no D-STAR' % args.variant if args.variant != 'full' else
+		         '--with satellite takes D-STAR' if 'satellite' in args.with_modules else
+		         '--without p25 takes D-STAR along')
+		print('build_current: POCSAG transmit is left out of this image: it needs D-STAR\'s FM sample path and APRS '
+		      'receive, and %s (the pager still receives)' % cause, file=sys.stderr)
 	if args.voice_agc and (args.tetra_board != 'dm32' or (not dstar and 'm17' in disabled)):
 		ap.error('--voice-agc needs DM32 with M17 or D-STAR')
 	if args.dstar_tx_gmsk and not dstar:

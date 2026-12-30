@@ -114,4 +114,5 @@ make -C build/current/tests/host hrc7000AirTest radioCoreTestPocsagTx uiSignalTo
 ```
 
 La función `CONFIG_POCSAG_TX` va con `CONFIG_CW` (los receptores de datos), `CONFIG_APRS_RX` (la lista de Mensajes) y
-`CONFIG_DSTAR_TX_GMSK` (la vía de la RAM de muestras); sin una de ellas se apaga sola.
+`CONFIG_DSTAR_TX_GMSK` (la vía de la RAM de muestras); sin una de ellas se apaga sola. `tools/build_current.py` lo avisa cuando una opción se la lleva por delante
+(`--without p25` o `--with satellite` quitan D-STAR y con él la vía; `--without aprs`, la memoria).
