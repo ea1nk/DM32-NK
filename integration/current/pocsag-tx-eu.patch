@@ -105,7 +105,7 @@ index adca36b..445db88 100644
  #define CONFIG_MONITOR_SCAN 0
  #endif
 diff --git a/core/radio/radio.h b/core/radio/radio.h
-index cb87761..442f719 100644
+index cb87761..33df9e8 100644
 --- a/core/radio/radio.h
 +++ b/core/radio/radio.h
 @@ -44,6 +44,7 @@ typedef struct {
@@ -124,16 +124,18 @@ index cb87761..442f719 100644
  		uint16_t data_ok, data_bad;	// blocks received and damaged since the session began
  		bool active, preview, evidence, refused, key_armed, rf_tx, rf_envelope;
  	} cw;
-@@ -833,6 +835,9 @@ void radio_req_nxdn_settings(const radio_nxdn_settings_t *s);
- #if CONFIG_NXDN_STATUS
- // A radio check, our status or a call alert (RADIO_NXDN_SEND_*) to the unit Modes > NXDN names (radio_nxdn_check_unit)
- void radio_req_nxdn_status(uint8_t kind);
+@@ -837,6 +839,11 @@ void radio_req_nxdn_status(uint8_t kind);
+ // A stored channel's RAN and/or talk group for now (mask RADIO_NXDN_QUICK_*): the same
+ void radio_req_nxdn_quick(const radio_nxdn_settings_t *s, uint8_t mask);
+ #endif
++#if RADIO_POCSAG_TX
 +// A POCSAG page set with radio_pocsag_text_set goes out on the tuned FM channel (CONFIG_POCSAG_TX; radio_pocsag.h). The
 +// view's cw.pocsag_tx says how it went
 +void radio_req_pocsag_send(void);
- #endif
- // A stored channel's RAN and/or talk group for now (mask RADIO_NXDN_QUICK_*): the same
- void radio_req_nxdn_quick(const radio_nxdn_settings_t *s, uint8_t mask);
++#endif
+ #if CONFIG_YSF
+ // The YSF settings (RAM only, radio_ysf.h): the same
+ void radio_get_ysf_wx(radio_ysf_wx_view_t *out);
 diff --git a/core/radio/radio_pocsag.c b/core/radio/radio_pocsag.c
 new file mode 100644
 index 0000000..b427c02
@@ -658,17 +660,19 @@ index 673c46f..fc80574 100644
  	struct cw_rx cw_envelope;
  	struct cw_audio cw_detector;
 diff --git a/core/radio/radio_task.c b/core/radio/radio_task.c
-index 032b7ae..ba3abfa 100644
+index 032b7ae..fe2cbec 100644
 --- a/core/radio/radio_task.c
 +++ b/core/radio/radio_task.c
-@@ -1016,6 +1016,7 @@ static void nxdn_post(const radio_nxdn_settings_t *s, uint8_t quick)
- void radio_req_nxdn_settings(const radio_nxdn_settings_t *s) { nxdn_post(s, 0); }
- #if CONFIG_NXDN_STATUS
- void radio_req_nxdn_status(uint8_t kind) { post(RREQ_NXDN_STATUS, kind, 0); }
-+void radio_req_pocsag_send(void) { post(RREQ_POCSAG_SEND, 0, 0); }
+@@ -1019,6 +1019,9 @@ void radio_req_nxdn_status(uint8_t kind) { post(RREQ_NXDN_STATUS, kind, 0); }
  #endif
  void radio_req_nxdn_quick(const radio_nxdn_settings_t *s, uint8_t mask) { nxdn_post(s, mask); }
  #endif
++#if RADIO_POCSAG_TX
++void radio_req_pocsag_send(void) { post(RREQ_POCSAG_SEND, 0, 0); }
++#endif
+ #if CONFIG_YSF
+ bool radio_get_ysf_room(uint8_t sequence, unsigned index, ysf_wx_room_t *out)
+ {
 diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
 index 68c2858..92c7aff 100644
 --- a/core/ui/lang/es.po
@@ -1610,19 +1614,19 @@ index 88343b6..8986523 100644
  {
  #if CONFIG_YSF
 diff --git a/core/ui/ui_svc_storage.c b/core/ui/ui_svc_storage.c
-index e2c5e90..fcd7fb3 100644
+index e2c5e90..d47d1d8 100644
 --- a/core/ui/ui_svc_storage.c
 +++ b/core/ui/ui_svc_storage.c
-@@ -170,6 +170,9 @@ static bool dpmr_wide_post(void);
- static bool job_busy(void);
+@@ -171,6 +171,9 @@ static bool job_busy(void);
  #if CONFIG_NXDN_STATUS
  static bool nxdn_status_post(uint8_t opts, uint8_t status, uint16_t unit);
+ #endif
 +#if RADIO_POCSAG_TX
 +static bool pocsag_post(const radio_pocsag_set_t *p);
 +#endif
- #endif
  #if CONFIG_DSTAR
  static bool dstar_options_post(uint8_t opts);	// D-STAR's options (below, with its message memories)
+ static bool job_busy(void);
 @@ -194,6 +197,14 @@ static __attribute__((noinline)) int32_t setting_get(uint8_t id);
  
  int32_t ui_svc_setting_get(uint8_t id)
