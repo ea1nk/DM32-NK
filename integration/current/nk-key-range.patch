@@ -1,0 +1,194 @@
+diff --git a/core/codeplug/codeplug.c b/core/codeplug/codeplug.c
+index 8d70e5e..020e4e5 100644
+--- a/core/codeplug/codeplug.c
++++ b/core/codeplug/codeplug.c
+@@ -665,6 +665,7 @@ codeplug_source_t codeplug_init(void)
+ 	storage_lock();
+ 	codeplug_source_t s = index_all();
+ 	storage_unlock();
++	codeplug_nk_migrate();	// DM32-NK: settings at their old keys to 0x3000 (codeplug_kv.h); takes the lock itself
+ 	return s;
+ }
+ 
+diff --git a/core/codeplug/codeplug_kv.c b/core/codeplug/codeplug_kv.c
+index 0a301d8..406025f 100644
+--- a/core/codeplug/codeplug_kv.c
++++ b/core/codeplug/codeplug_kv.c
+@@ -591,3 +591,29 @@ bool codeplug_kv_remove(uint16_t key)
+ 	codeplug_kv_op_t op = { key, CODEPLUG_KV_REMOVE, NULL };
+ 	return codeplug_kv_write(&op, 1);
+ }
++
++// DM32-NK's keys left 0x000C-0x0011 (codeplug_kv.h). A value moves when it has DM32-NK's layout there: the D-STAR memories
++// are 102 bytes of version 1 (lyra's startup tone is a 32-byte record), the D-STAR options 2 bytes (her splash seconds
++// 1; the one-byte options of a build from 2026-12-24 can't be told from them and stay), the backtrack 24, the NXDN status
++// 4 (her bools 1), the M17 text printable (her TMO lock is 0 or 1), POCSAG 8 bytes whose first is below 0x20 (a RIC is
++// 21 bits; her quick messages start with a printable character). An old value of ours wins over a new one: only a
++// firmware from before the move, or a CPS writing for it, puts one there, so it is the newer of the two. The old key
++// goes first in the batch, so a full area still has room for the move
++void codeplug_nk_migrate(void)
++{
++	static const uint8_t len[6] = { 102, 2, 24, 4, 0, 8 };	// 0: a printable text of 1 to 52
++	uint8_t b[102];
++	for (unsigned i = 0; i < 6; i++) {
++		uint16_t from = (uint16_t)(0x000Cu + i), to = (uint16_t)(CODEPLUG_KEY_DSTAR_MSGS + i);	// same order
++		int n = codeplug_kv_get(from, b, sizeof b);
++		bool ours = n > 0 && (len[i] ? n == len[i] : n <= 52);
++		for (int k = 0; ours && !len[i] && k < n; k++)
++			ours = b[k] >= ' ' && b[k] <= '~';
++		if ((i == 0 && b[0] != 1) || (i == 5 && b[0] >= 0x20))
++			ours = false;
++		if (!ours)
++			continue;
++		codeplug_kv_op_t ops[2] = { { from, CODEPLUG_KV_REMOVE, NULL }, { to, (uint16_t)n, b } };
++		codeplug_kv_write(ops, 2);
++	}
++}
+diff --git a/core/codeplug/codeplug_kv.h b/core/codeplug/codeplug_kv.h
+index 3db8576..8f2cb4d 100644
+--- a/core/codeplug/codeplug_kv.h
++++ b/core/codeplug/codeplug_kv.h
+@@ -42,12 +42,14 @@
+ #define CODEPLUG_KEY_TRAFFIC	0x1900u		// traffic keys, each a system's (0x1900-0x1CFF)
+ #define CODEPLUG_KEY_SCAN_ZONES 0x000Au	// multi-zone scan mode and bitmap of physical zone slots
+ #define CODEPLUG_KEY_DSTAR_SUFFIX 0x000Bu	// up to four printable MYCALL suffix bytes
+-#define CODEPLUG_KEY_DSTAR_MSGS 0x000Cu	// D-STAR TX message memories: version 1, the active one, 5 x 20 bytes (ui_svc.h)
+-#define CODEPLUG_KEY_DSTAR_OPTS 0x000Du	// u8: D-STAR options, DSTAR_OPT_* (radio_dstar.h)
+-#define CODEPLUG_KEY_BACKTRACK 0x000Eu	// Smart Navigation's three points: 3 latitudes then 3 longitudes, int32 little-endian (ui_backtrack_t)
+-#define CODEPLUG_KEY_M17_TEXT 0x0010u	// the text our M17 calls carry in their META (up to 52 printable characters)
+-#define CODEPLUG_KEY_POCSAG 0x0011u	// POCSAG: our number and the destination (u24 BE each), the TX rate and the function (radio_pocsag.h)
+-#define CODEPLUG_KEY_NXDN_STATUS 0x000Fu	// NXDN status calls: options (RADIO_NXDN_OPT_*), our status, the unit checked (u16 BE)
++// DM32-NK's own keys, 0x3000-0x30FF: they were at 0x000C-0x0011 until lyra's options took those numbers (startup tone,
++// splash seconds, hide clock, FM busy lockout, TMO cell lock, quick messages); codeplug_nk_migrate moves old values
++#define CODEPLUG_KEY_DSTAR_MSGS 0x3000u	// D-STAR TX message memories: version 1, the active one, 5 x 20 bytes (ui_svc.h)
++#define CODEPLUG_KEY_DSTAR_OPTS 0x3001u	// D-STAR options, DSTAR_OPT_* (radio_dstar.h), then the CSQL code
++#define CODEPLUG_KEY_BACKTRACK 0x3002u	// Smart Navigation's three points: 3 latitudes then 3 longitudes, int32 little-endian (ui_backtrack_t)
++#define CODEPLUG_KEY_NXDN_STATUS 0x3003u	// NXDN status calls: options (RADIO_NXDN_OPT_*), our status, the unit checked (u16 BE)
++#define CODEPLUG_KEY_M17_TEXT 0x3004u	// the text our M17 calls carry in their META (up to 52 printable characters)
++#define CODEPLUG_KEY_POCSAG 0x3005u	// POCSAG: our number and the destination (u24 BE each), the TX rate and the function (radio_pocsag.h)
+ #define CODEPLUG_KEY_ZONE_PRIORITY 0x1E00u	// little-endian channel number, keyed by physical zone slot
+ #define CODEPLUG_KEY_ZONE_TAG	0x1D00u		// reserved: per-zone mode records, 0x1D00 + zone (0x1D00-0x1DFF)
+ 
+@@ -178,6 +180,9 @@ bool codeplug_kv_write(const codeplug_kv_op_t *ops, uint8_t n);
+ bool codeplug_kv_set(uint16_t key, const void *value, uint16_t len);
+ bool codeplug_kv_set_u32(uint16_t key, uint32_t value);
+ bool codeplug_kv_remove(uint16_t key);
++// DM32-NK, at start-up: each value still at its old key (0x000C-0x0011) moves to its 0x3000 key, over one already there,
++// in one write, when it has exactly the layout DM32-NK wrote there; a value of lyra's options at those numbers stays
++void codeplug_nk_migrate(void);
+ // The state of an area held whole in RAM (a STORAGE_SECTOR), as a reader would find it in flash. No lock
+ codeplug_kv_state_t codeplug_kv_check(const uint8_t *sector);
+ // A raw write of sector (STORAGE_SECTOR bytes) at flash address addr, for every path that commits the EEPROM image's
+diff --git a/docs/spec/codeplug-settings.md b/docs/spec/codeplug-settings.md
+index cb92bf7..85cb92d 100644
+--- a/docs/spec/codeplug-settings.md
++++ b/docs/spec/codeplug-settings.md
+@@ -384,3 +384,21 @@ radio advertises `SPLASH_COLOR`. Full CPS file exports include both records.
+ ### AUTO receive channel mappings (0x2300 through 0x23FF)
+ 
+ An optional site record starts with its control frequency in little-endian Hz, followed by up to eight eight-byte entries. An entry contains the receive frequency (u32), grant channel (u16), protocol (1 DMR, 2 P25 FDMA, 3 NXDN) and a zero reserved byte. The radio checks the full control frequency before using a record. Entries never configure transmit parameters. The site screen writes an entry as a storage job, like any other codeplug write: with another firmware's codeplug loaded the radio asks first, and a full record reports "Couldn't save the RX mapping". After the write the receiver tunes again and uses the new entry.
++
++### DM32-NK's keys (0x3000 through 0x30FF)
++
++DM32-NK, a firmware derived from this one, keeps its own settings in this block, so they never meet another fork's
++numbers. Until 2026-12-30 they were at 0x000C-0x0011, which lyra's options took meanwhile; `codeplug_nk_migrate` moves
++a value from its old key at start-up only when it has exactly the layout below, so a value of those options stays. An
++old value of ours replaces a new one (only a firmware from before the move, or a CPS writing for one, puts it there).
++The one-byte D-STAR options of a build from 2026-12-24, before the CSQL code, can't be told from lyra's splash seconds
++and don't move: those radios start with the D-STAR options cleared.
++
++| Key | Was | Value |
++|---|---|---|
++| 0x3000 | 0x000C | D-STAR TX message memories: version 1, the one sent (0xFF none), five texts of 20 bytes, NUL padded (102 bytes) |
++| 0x3001 | 0x000D | D-STAR options (bit 0 FM detect, 1 auto reply, 2 DSQL, 3 CSQL, 4 pocket beep), then the CSQL code 00-99 |
++| 0x3002 | 0x000E | Smart Navigation: three latitudes then three longitudes, int32 little-endian, 1e-7 degree (24 bytes) |
++| 0x3003 | 0x000F | NXDN status calls: options (bit 0 answer radio checks), our status, the unit checked (u16 big-endian) |
++| 0x3004 | 0x0010 | M17 TX text: 1 to 52 printable characters |
++| 0x3005 | 0x0011 | POCSAG: our RIC and the destination (u24 big-endian each, 21 bits), the rate (0 512, 1 1200, 2 2400), the function (0 A to 3 D) |
+diff --git a/tests/host/codeplugKvTest.c b/tests/host/codeplugKvTest.c
+index 7596e09..0ddd83e 100644
+--- a/tests/host/codeplugKvTest.c
++++ b/tests/host/codeplugKvTest.c
+@@ -645,6 +645,74 @@ static void test_channel_tail(void)
+ 	CHECK(codeplug_kv_get(tag, &v, 1) == 1 && v == 'A');
+ }
+ 
++// DM32-NK's keys moved from 0x000C-0x0011 to 0x3000 (codeplug_nk_migrate): a value with DM32-NK's layout moves, over a
++// new key already there, a value of lyra's options at the same number stays, and nothing moves twice
++static void test_nk_migrate(void)
++{
++	uint8_t b[110], msgs[102], bt[24];
++	memset(msgs, 'A', sizeof msgs);
++	msgs[0] = 1;
++	memset(bt, 7, sizeof bt);
++	fresh();
++	CHECK(codeplug_kv_set(0x000C, msgs, sizeof msgs));			// D-STAR memories
++	CHECK(codeplug_kv_set(0x000D, "\x19\x17", 2));			// D-STAR options and CSQL 23
++	CHECK(codeplug_kv_set(0x000E, bt, sizeof bt));				// backtrack
++	CHECK(codeplug_kv_set(0x000F, "\x01\x05\x07\xD1", 4));		// NXDN status
++	CHECK(codeplug_kv_set(0x0010, "HOLA", 4));				// M17 text
++	CHECK(codeplug_kv_set(0x0011, "\x1E\x84\xF8\x1E\x84\xF9\x01\x03", 8));	// POCSAG 2000120 -> 2000121
++	codeplug_nk_migrate();
++	CHECK(codeplug_kv_get(CODEPLUG_KEY_DSTAR_MSGS, b, sizeof b) == 102 && memcmp(b, msgs, 102) == 0);
++	CHECK(codeplug_kv_get(CODEPLUG_KEY_DSTAR_OPTS, b, sizeof b) == 2 && b[0] == 0x19 && b[1] == 0x17);
++	CHECK(codeplug_kv_get(CODEPLUG_KEY_BACKTRACK, b, sizeof b) == 24 && memcmp(b, bt, 24) == 0);
++	CHECK(codeplug_kv_get(CODEPLUG_KEY_NXDN_STATUS, b, sizeof b) == 4 && b[3] == 0xD1);
++	CHECK(codeplug_kv_get(CODEPLUG_KEY_M17_TEXT, b, sizeof b) == 4 && memcmp(b, "HOLA", 4) == 0);
++	CHECK(codeplug_kv_get(CODEPLUG_KEY_POCSAG, b, sizeof b) == 8 && b[0] == 0x1E && b[7] == 0x03);
++	for (uint16_t k = 0x000C; k <= 0x0011; k++)
++		CHECK(codeplug_kv_get(k, NULL, 0) < 0);	// the old keys gone
++	uint32_t w = sector_writes();
++	codeplug_nk_migrate();				// nothing left to move: no write
++	CHECK(sector_writes() == w);
++
++	// lyra's options at those numbers: startup tone (32-byte record), splash seconds, hide clock, FM busy, TMO lock
++	// (1 byte each) and a printable quick message of 8 characters; none moves
++	fresh();
++	memset(b, 0, 32);
++	CHECK(codeplug_kv_set(0x000C, b, 32));
++	CHECK(codeplug_kv_set(0x000D, "\x05", 1));
++	CHECK(codeplug_kv_set(0x000E, "\x01", 1));
++	CHECK(codeplug_kv_set(0x000F, "\x01", 1));
++	CHECK(codeplug_kv_set(0x0010, "\x01", 1));
++	CHECK(codeplug_kv_set(0x0011, "QRV 2M!!", 8));
++	codeplug_nk_migrate();
++	for (uint16_t k = 0x3000; k <= 0x3005; k++)
++		CHECK(codeplug_kv_get(k, NULL, 0) < 0);
++	for (uint16_t k = 0x000C; k <= 0x0011; k++)
++		CHECK(codeplug_kv_get(k, NULL, 0) > 0);
++
++	// An old value of ours over a new key already there: the old one is the newer (a firmware from before the move
++	// changed it after a CPS wrote both), so it moves over it
++	fresh();
++	CHECK(codeplug_kv_set(CODEPLUG_KEY_M17_TEXT, "CPS", 3));
++	CHECK(codeplug_kv_set(0x0010, "RADIO", 5));
++	codeplug_nk_migrate();
++	CHECK(codeplug_kv_get(CODEPLUG_KEY_M17_TEXT, b, sizeof b) == 5 && memcmp(b, "RADIO", 5) == 0);
++	CHECK(codeplug_kv_get(0x0010, NULL, 0) < 0);
++
++	// An area with less room than the moved value: the old key leaves first, so the move still fits
++	fresh();
++	uint8_t big[200];
++	memset(big, 'x', sizeof big);
++	CHECK(codeplug_kv_set(0x000C, msgs, sizeof msgs));
++	for (uint16_t k = 0x7000; codeplug_kv_set(k, big, sizeof big); k++)
++		;
++	for (uint16_t k = 0x7800; codeplug_kv_set(k, big, 8); k++)
++		;	// under 12 bytes free: no room for 102 more
++	CHECK(!codeplug_kv_set(0x7FFF, big, 8));
++	codeplug_nk_migrate();
++	CHECK(codeplug_kv_get(CODEPLUG_KEY_DSTAR_MSGS, b, sizeof b) == 102 && memcmp(b, msgs, 102) == 0);
++	CHECK(codeplug_kv_get(0x000C, NULL, 0) < 0);
++}
++
+ int main(void)
+ {
+ 	test_channel_tail();
+@@ -663,6 +731,7 @@ int main(void)
+ 	test_head();
+ 	test_serial_commit();
+ 	test_power_cut();
++	test_nk_migrate();
+ 	sim_flash_free();
+ 	if (failures) {
+ 		printf("codeplugKvTest: %d failure(s)\n", failures);

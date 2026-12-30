@@ -1087,6 +1087,10 @@ def main():
 	# FM squelch at level 1: one noise count between opening and closing, where the board's level-1 margin used up the
 	# whole hysteresis and a strong carrier chattered (lyra's fix for DM32-nxdn-p25 issue #648)
 	run('git', 'apply', '--binary', PATCH_DIR / 'fm-squelch-l1-gap.patch', cwd=tree)
+	# DM32-NK's own codeplug keys move from 0x000C-0x0011, which lyra's options took meanwhile (startup tone, splash
+	# seconds, hide clock, FM busy, TMO cell lock, quick messages), to their own block 0x3000-0x30FF; values at the old
+	# keys move once at start-up when they have DM32-NK's layout (codeplug_nk_migrate, docs/spec/codeplug-settings.md)
+	run('git', 'apply', '--binary', PATCH_DIR / 'nk-key-range.patch', cwd=tree)
 	version = out('git', 'rev-parse', '--short=8', 'HEAD', cwd=ROOT)
 	git_time = out('git', 'log', '-1', '--format=%ct', 'HEAD', cwd=ROOT)
 	p25_phase2_options = ()
