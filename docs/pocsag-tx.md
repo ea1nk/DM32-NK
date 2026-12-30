@@ -3,7 +3,7 @@
 
 # Avisos POCSAG desde la radio
 
-**Español** · (sin versión en inglés todavía)
+[English](pocsag-transmit.md) · **Español**
 
 La radio recibía ya avisos POCSAG, FLEX y ERMES en **Herramientas de señal > POCSAG**. Ahora también **envía avisos POCSAG**
 (ITU-R M.584-2, anexo 1) desde un canal FM, y los avisos **a tu propio número (RIC)** llegan además a **Mensajes**, donde

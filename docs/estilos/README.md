@@ -1,5 +1,7 @@
 # Estilos visuales Clásico refinado y Tarjetas
 
+[English](styles.md) · **Español**
+
 Dos estilos de pantalla para el **Baofeng DM-32UV**, inspirados en el firmware de fábrica. Muestran la misma
 información que **Factory Classic** en todos los modos (FM, DMR, P25, NXDN, YSF, D-STAR y M17), pero dibujan el
 canal sobre un panel:

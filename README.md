@@ -6,7 +6,7 @@ Open firmware for the **Baofeng DM-32UV**, by **EA1NK**.
 
 - **Voice:** DMR, NXDN, YSF, M17, D-STAR, dPMR and FM, plus P25 in the normal image. **Receive only:** TETRA in the EU
   image, AM, and broadcast FM with RDS.
-- **Data:** ACARS (aircraft), AIS (ships), and POCSAG, FLEX and ERMES (pagers), received; **POCSAG pages sent** from the radio ([measured on the air](docs/pocsag-tx.md), Spanish).
+- **Data:** ACARS (aircraft), AIS (ships), and POCSAG, FLEX and ERMES (pagers), received; **POCSAG pages sent** from the radio ([measured on the air](docs/pocsag-transmit.md)).
 
 ## Philosophy
 
@@ -106,7 +106,7 @@ Add them on your own computer, for your own radio:
 | M17 | Voice with Codec 2, text and position | M17 specification |
 | dPMR | Mode 1 voice, receive and transmit | ETSI TS 102 490 (with the transmit filter, 12.2.2) and TS 102 658 |
 | TETRA (EU image) | TMO and DMO receive, voice with ETSI's tables, statuses and text messages, direct mode through a gateway; no transmit ([why](docs/tetra-tx-limits.md)) | ETSI EN 300 392-2, EN 300 396-2, -3 and -5, EN 300 395-2, TS 100 392-15 |
-| POCSAG | Receive and transmit, 512, 1200 and 2400 bit/s; pages to your RIC in Messages, answered there ([measurements](docs/pocsag-tx.md), Spanish) | ITU-R M.584-2 |
+| POCSAG | Receive and transmit, 512, 1200 and 2400 bit/s; pages to your RIC in Messages, answered there ([measurements](docs/pocsag-transmit.md)) | ITU-R M.584-2 |
 | FLEX | Receive, its four speeds | No public standard: checked with real recordings and test signals |
 | ERMES | Receive | ETSI ETS 300 133-2 and -4 |
 | AIS | Receive | ITU-R M.1371 |
@@ -143,7 +143,7 @@ Yaesu FT1D in the same spot, and came out the same.
 | <img src="docs/capturas/fm-radio3.png" width="200" alt="Radio 3 with its name, level, program type and text"> | **Broadcast FM with full RDS.** The station's name in large type, the signal level, the program type and RadioText with accented letters. Damaged data no longer clears the screen.<br><br>Tested with real stations. |
 | <img src="docs/capturas/fm-af.png" width="200" alt="The radio has moved to 88.500 MHz by itself"> | **Follows the station (AF).** When the signal fades, the radio moves by itself to another frequency of the same program.<br><br>**Settings > Talk & listen > Follow station (AF)** · Off by default. Tested on the bench, not yet on the move. |
 | <img src="docs/capturas/fm-trafico.png" width="200" alt="Traffic news on the screen"> | **Traffic news and alarms.** The radio shows when traffic news is on. If another station of the group has it, the radio goes there and comes back afterwards (TA, EON and the PTY 31 alarm).<br><br>**Settings > Talk & listen > RDS alerts** |
-| <img src="docs/capturas/menu.png" width="200" alt="Main menu as a grid"> | **Classic Refined and Cards.** Two styles drawn on panels: the mode in its color, green while receiving and red while transmitting. Classic Refined shows the main menu as a grid.<br><br>**Settings > Display > Visual style** · [More captures (in Spanish)](docs/estilos/README.md) |
+| <img src="docs/capturas/menu.png" width="200" alt="Main menu as a grid"> | **Classic Refined and Cards.** Two styles drawn on panels: the mode in its color, green while receiving and red while transmitting. Classic Refined shows the main menu as a grid.<br><br>**Settings > Display > Visual style** · [More captures](docs/estilos/styles.md) |
 
 *Captures taken from a DM-32UV. The M17, dPMR, ACARS, POCSAG, FLEX, ERMES, AF, traffic and Smart Navigation ones use test signals and invented data; the TETRA ones, a real network, with its frequencies and codes blurred.*
 
@@ -157,7 +157,7 @@ Also:
 - **NXDN status calls:** **Settings > Modes > NXDN** sends a radio check or your status (0-255) to a unit, and says whether it answered ("In range, status N" or "No answer" after 4 s). A radio check or status received shows on the screen, and **Answer radio check** (off by default, since the radio then transmits by itself) answers on its own. Data calls now go out as the standard asks: UDCH frames, then the release in FACCH2. Tested on the radio: a radio check and a status received from a generated signal, answered on its own, and its own radio check sent and decoded on the PC (request and release, CRC good). Not yet against a real Icom or Kenwood.
 - **NXDN call alert and text messages:** **Call alert** in Settings > Modes > NXDN sends the paging status (0xD0) to the unit; one received rings and vibrates like a DMR call alert, and an emergency status is announced. Text messages of up to 80 characters go out as a data call; received ones land in **Messages** beside APRS and Yaesu ones (as NX and the unit), answered from there or with **New NXDN message** on an NXDN channel. Tested on the radio: an alert and a message received from generated signals, and its own alert and message sent and decoded on the PC. The standard leaves the text format to each maker, so how an Icom or Kenwood shows them is still to be seen.
 - **Every way to write, in Messages:** besides APRS, Yaesu and NXDN, **New DMR message** on a DMR channel (a contact, then Message) and **D-STAR TX message** on a D-STAR channel (the text every transmission carries). **M17 TX text** (Settings > Modes > M17) goes with every M17 call, in the stream's metadata, up to 52 characters. Tested on the radio: the rows open where they should, and an M17 call recorded with the HackRF carries the text in its LSF.
-- **POCSAG pages from the radio:** on an FM channel, **Messages > New POCSAG page** sends a page (ITU-R M.584-2) to the RIC you choose, at 512, 1200 or 2400 bit/s; **Settings > Modes > POCSAG** keeps your RIC, the destination, the rate and the function. Pages to your RIC also reach **Messages** and are answered there; PTT while a page goes out is refused with a beep. Measured on the air (2026-12-29): ±4.5 kHz, the three rates decoded on a PC, a page sent to the radio received and answered: [the measurements](docs/pocsag-tx.md) (Spanish). Not yet read by a real pager.
+- **POCSAG pages from the radio:** on an FM channel, **Messages > New POCSAG page** sends a page (ITU-R M.584-2) to the RIC you choose, at 512, 1200 or 2400 bit/s; **Settings > Modes > POCSAG** keeps your RIC, the destination, the rate and the function. Pages to your RIC also reach **Messages** and are answered there; PTT while a page goes out is refused with a beep. Measured on the air (2026-12-29): ±4.5 kHz, the three rates decoded on a PC, a page sent to the radio received and answered: [the measurements](docs/pocsag-transmit.md). Not yet read by a real pager.
 - **FM rows in Settings > Modes > FM:** **CTCSS RX**, **CTCSS TX**, **DCS RX** and **DCS TX** (typed as in the channel editor: 885 = 88.5 Hz, 023 = D023N), **Width** (12.5/25 kHz) and **Talkaround**, for the channel or VFO in use, as Quick settings does; another channel takes its own again. The rows are on the radio; changing each value tested on the PC.
 - **MDC-1200 PTT ID checked on air:** the burst at the start of a transmission, captured with the HackRF and decoded by an independent decoder and by the firmware's: sync, unit ID, CRC and parity all correct, 1200/1800 Hz, 173 ms. Peak deviation 786 Hz on 12.5 kHz: low, still to try with another MDC radio.
 - **220-230 MHz is receive only:** the FM VFO no longer transmits there (outside the factory rating; DAB in Europe).
@@ -348,8 +348,8 @@ plus the patches in `integration/current/`.
 - [User guide](docs/user-guide.md) · [Usage guide](docs/usage-guide.md)
 - [AIS](docs/ais.md) · [TETRA receive](docs/tetra-receive.md) · [Why TETRA can't be transmitted](docs/tetra-tx-limits.md) · [dPMR transmit filter](docs/dpmr-tx-filter.md) · [The radio as a hotspot](docs/radio-as-hotspot.md)
 - [Measurements with a HackRF](docs/mediciones/README.md) · [VDL2: why it does not decode on this radio](docs/vdl2-limits.md)
-- [POCSAG pages from the radio](docs/pocsag-tx.md) (Spanish) · [Flash and RAM of each change on 2026-12-29](docs/tamanos-2026-12-29.md) (Spanish): the language tables and the debug link's formats byte-pair coded, 31 KB less; the 2026-12-30 code review
-- [Visual styles](docs/estilos/README.md) (Spanish)
+- [POCSAG pages from the radio](docs/pocsag-transmit.md) · [Flash and RAM of each change on 2026-12-29](docs/sizes-2026-12-29.md): the language tables and the debug link's formats byte-pair coded, 31 KB less; the 2026-12-30 code review
+- [Visual styles](docs/estilos/styles.md)
 - [Building](docs/build.md) · [Recovery](docs/recovery.md) · [Licenses and provenance](docs/licenses.md)
 
 ## Credits and license

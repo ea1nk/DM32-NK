@@ -32,7 +32,7 @@ Firmware labels such as `dbd1a49a-eu` name the work builds that were measured.
 | [dPMR transmit filter](../dpmr-tx-filter.md) | dPMR with the standard's root raised cosine filter: before and after | ETSI TS 102 490 12.2.2 |
 | [P25](p25/README.md) | The P25 C4FM transmitter: symbol levels, modulation fidelity, carrier offset | TIA-102.CAAB-D |
 | [MDC-1200](mdc-1200/README.md) | The PTT ID burst, decoded by an independent decoder and by the firmware's | the published MDC-1200 format |
-| [POCSAG](../pocsag-tx.md) (Spanish) | Pages sent at 512, 1200 and 2400 bit/s: deviation, spectra, decoding with multimon-ng; a page sent to the radio received and answered. What was found and what was fixed | ITU-R M.584-2, EN 300 113 7.4 |
+| [POCSAG](../pocsag-transmit.md) | Pages sent at 512, 1200 and 2400 bit/s: deviation, spectra, decoding with multimon-ng; a page sent to the radio received and answered. What was found and what was fixed | ITU-R M.584-2, EN 300 113 7.4 |
 
 The adjacent channel limits of EN 300 113 are for professional (PMR) equipment. Amateur equipment is not bound by them,
 but they are the reference for a well-made transmitter.
