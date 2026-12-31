@@ -1,0 +1,414 @@
+diff --git a/core/codeplug/codeplug_kv.h b/core/codeplug/codeplug_kv.h
+index 8f2cb4d..23df9ca 100644
+--- a/core/codeplug/codeplug_kv.h
++++ b/core/codeplug/codeplug_kv.h
+@@ -50,6 +50,7 @@
+ #define CODEPLUG_KEY_NXDN_STATUS 0x3003u	// NXDN status calls: options (RADIO_NXDN_OPT_*), our status, the unit checked (u16 BE)
+ #define CODEPLUG_KEY_M17_TEXT 0x3004u	// the text our M17 calls carry in their META (up to 52 printable characters)
+ #define CODEPLUG_KEY_POCSAG 0x3005u	// POCSAG: our number and the destination (u24 BE each), the TX rate and the function (radio_pocsag.h)
++#define CODEPLUG_KEY_TMO_LOCK 0x3006u	// u8 1: TETRA TMO stays on its cell, retrying it after a loss (no roaming)
+ #define CODEPLUG_KEY_ZONE_PRIORITY 0x1E00u	// little-endian channel number, keyed by physical zone slot
+ #define CODEPLUG_KEY_ZONE_TAG	0x1D00u		// reserved: per-zone mode records, 0x1D00 + zone (0x1D00-0x1DFF)
+ 
+diff --git a/core/radio/radio_tetra.c b/core/radio/radio_tetra.c
+index cf11c1c..dbb4225 100644
+--- a/core/radio/radio_tetra.c
++++ b/core/radio/radio_tetra.c
+@@ -52,6 +52,7 @@ static volatile int16_t level = -130;
+ static SemaphoreHandle_t lock;		// the receiver: its task and the UI's calls
+ static TaskHandle_t task;
+ static radio_tetra_stats_t st;
++static bool stay_fixed;			// DM32-NK: the session began on a channel's frequency (scan.stay without the lock)
+ 
+ // What outlives a session: the mode, its frequency, the filter and the marked groups
+ static struct {
+@@ -65,6 +66,7 @@ static struct {
+ 	bool vfo_freq;			// from the VFO: on the VFO's frequency, not the last cell
+ 	uint8_t heard_n;
+ 	uint32_t heard[TETRA_HEARD_MAX];	// not marked, the latest first; HEARD_ENC
++	bool lock_cell;			// DM32-NK: TMO stays on its cell (CODEPLUG_KEY_TMO_LOCK, beside the blob)
+ } keep;
+ static volatile bool unsaved;
+ 
+@@ -150,6 +152,8 @@ void radio_tetra_load(void)
+ 		n = codeplug_kv_get(0x2010u, buf, sizeof buf);
+ 	if (n > 0 && (unsigned)n <= sizeof buf)
+ 		blob_parse(buf, (uint16_t)n, NULL);
++	uint8_t on;
++	keep.lock_cell = codeplug_kv_get(CODEPLUG_KEY_TMO_LOCK, &on, 1) == 1 && on == 1;
+ }
+ 
+ // The groups heard, for the next time
+@@ -181,11 +185,14 @@ void radio_tetra_save(void)
+ 	unsaved = false;
+ 	uint8_t buf[BLOB_LEN];
+ 	blob_fill(buf, sizeof buf, NULL);
++	static const uint8_t one = 1;
+ 	const codeplug_kv_op_t ops[] = {
+ 		{ 0x2010u, CODEPLUG_KV_REMOVE, NULL },	// the older key goes as the new one is written
+ 		{ CODEPLUG_KEY_TETRA_STATE, sizeof buf, buf },
++		// DM32-NK's cell lock in its own key, the blob's layout left as it is: present only when on
++		{ CODEPLUG_KEY_TMO_LOCK, keep.lock_cell ? 1u : CODEPLUG_KV_REMOVE, keep.lock_cell ? &one : NULL },
+ 	};
+-	if (codeplug_foreign() || !codeplug_kv_write(ops, 2))
++	if (codeplug_foreign() || !codeplug_kv_write(ops, 3))
+ 		unsaved = true;
+ }
+ 
+@@ -484,6 +491,7 @@ bool radio_tetra_begin(void)
+ 	if (!tetra_rx_open(&m->rx, bb->rx_wide_rate_hz, bb->rx_wide_counts_per_khz, bb->rx_wide_eq, bb->rx_wide_eq_n,
+ 			   on_tune, NULL))
+ 		goto fail;
++	m->rx.follow.lock_cell = keep.lock_cell;
+ 	for (unsigned i = 0; i < keep.n; i++)
+ 		(void)tetra_rx_mark(&m->rx, keep.mark[i], true);
+ 	for (unsigned i = 0; i < keep.heard_n && keep.n + i < TETRA_HEARD_MAX; i++)
+@@ -505,9 +513,12 @@ bool radio_tetra_begin(void)
+ 	m->scan.again = !keep.by_hand;
+ 	memcpy(m->scan.known, keep.known, sizeof keep.known);
+ 	start_mode(&m->rx);			// the first on_tune
+-	if (!keep.direct && m->scan.again && !fixed)
++	// DM32-NK: with the cell lock on a known cell, no band search, and a loss retries the cell (stay)
++	bool held = keep.lock_cell && keep.hz[0] != 0;
++	if (!keep.direct && m->scan.again && !fixed && !held)
+ 		tetra_scan_search(&m->scan, &m->rx, hal_millis());
+-	m->scan.stay = fixed;
++	stay_fixed = fixed;
++	m->scan.stay = fixed || held;
+ 	fixed = false;
+ 	if (xTaskCreate(tetra_task, "tetra", TASK_STACK, m, TASK_PRIORITY, &task) != pdPASS) {
+ 		task = NULL;
+@@ -647,6 +658,7 @@ bool ui_svc_tetra_view(tetra_view_t *v)
+ 		v->band = keep.band;
+ 		v->search = !keep.by_hand;
+ 		v->vfo_last = !keep.vfo_freq;
++		v->lock_cell = keep.lock_cell;
+ 		v->voice = tetra_tables_ok(tetra_tables_room());
+ 		return true;
+ 	}
+@@ -662,6 +674,7 @@ bool ui_svc_tetra_view(tetra_view_t *v)
+ 	v->band = keep.band;
+ 	v->search = !keep.by_hand;
+ 	v->vfo_last = !keep.vfo_freq;
++	v->lock_cell = keep.lock_cell;
+ 	xSemaphoreGive(lock);
+ 	return true;
+ }
+@@ -718,6 +731,21 @@ void ui_svc_tetra_private(bool on)
+ 	}
+ }
+ 
++// DM32-NK: TMO stays on its cell and retries it after a loss (no neighbors, no main carrier), at once and kept
++void ui_svc_tetra_lock(bool on)
++{
++	tetra_rx_t *rx = take();
++
++	keep.lock_cell = on;
++	unsaved = true;
++	if (rx != NULL) {
++		tetra_follow_lock(&rx->follow, on);
++		if (mem != NULL)
++			mem->scan.stay = stay_fixed || (on && keep.hz[0] != 0);	// a loss retries the cell, no band search
++		xSemaphoreGive(lock);
++	}
++}
++
+ void ui_svc_tetra_direct(bool on)
+ {
+ 	tetra_rx_t *rx = take();
+diff --git a/core/tetra/tetra_follow.c b/core/tetra/tetra_follow.c
+index 9f574d1..6ae937a 100644
+--- a/core/tetra/tetra_follow.c
++++ b/core/tetra/tetra_follow.c
+@@ -158,6 +158,15 @@ void tetra_follow_groups(tetra_follow_t *f, const uint32_t *ssi, uint8_t n)
+ 	changed(f);
+ }
+ 
++// DM32-NK: the cell lock, switched at once. Turned on while measuring the neighbors or trying one, back to the cell
++// (a call being followed on another of the cell's carriers is left alone)
++void tetra_follow_lock(tetra_follow_t *f, bool on)
++{
++	f->lock_cell = on;
++	if (on && f->cell_hz && (f->state == TETRA_MEASURING || f->state == TETRA_TRYING) && !same_hz(f->hz, f->cell_hz))
++		go(f, f->cell_hz, TETRA_TRYING, false);
++}
++
+ void tetra_follow_private(tetra_follow_t *f, bool on)
+ {
+ 	f->private_calls = on;
+@@ -259,6 +268,8 @@ static void neighbors(tetra_follow_t *f)
+ {
+ 	f->cand_n = 0;
+ 	f->cand_at = 0;
++	if (f->lock_cell)
++		return;
+ 	for (unsigned i = 0; i < f->dl->nb_n && i < TETRA_NB_MAX; i++) {
+ 		uint32_t hz = tetra_dl_hz(f->dl, f->dl->nb[i].carrier, f->dl->nb[i].band, f->dl->nb[i].offset);
+ 
+@@ -290,6 +301,10 @@ static void measured(tetra_follow_t *f)
+ 	unsigned best = 0, db = 6;
+ 	uint32_t to;
+ 
++	if (f->lock_cell) {	// DM32-NK: a lock set while measuring stays on the cell
++		go(f, f->cell_hz, TETRA_CAMPED, true);
++		return;
++	}
+ 	for (unsigned i = 1; i < f->cand_n; i++)
+ 		if (f->cand_dbm[i] > f->cand_dbm[best])
+ 			best = i;
+@@ -322,6 +337,7 @@ static void camped(tetra_follow_t *f, int16_t rssi)
+ 		return;
+ 	}
+ 	// On one of the cell's other carriers: the calls are announced on the main one
++	// (locked too: the main carrier is the same cell, and it becomes the one the lock holds)
+ 	if (d->sysinfo && d->main_hz && !same_hz(d->main_hz, f->hz) && d->main_hz != f->bad_main && !busy) {
+ 		f->cand[0] = d->main_hz;
+ 		f->cand[1] = f->hz;
+@@ -416,7 +432,10 @@ void tetra_follow_tick(tetra_follow_t *f, uint32_t now_ms, int16_t rssi_dbm)
+ 			f->state = TETRA_CAMPED;
+ 			f->scan_ms = f->since = now_ms;
+ 		} else if (now_ms - f->since > TRY_MS) {
+-			next_candidate(f);
++			if (f->lock_cell)
++				go(f, f->cell_hz, TETRA_TRYING, false);
++			else
++				next_candidate(f);
+ 		}
+ 		break;
+ 	case TETRA_LOST:
+diff --git a/core/tetra/tetra_follow.h b/core/tetra/tetra_follow.h
+index 943926f..faaa041 100644
+--- a/core/tetra/tetra_follow.h
++++ b/core/tetra/tetra_follow.h
+@@ -36,6 +36,7 @@ typedef struct {
+ 	void *ctx;
+ 	tetra_follow_state_t state;
+ 	uint32_t hz;			// tuned now
++	bool lock_cell;
+ 	uint32_t cell_hz;		// the cell's control carrier
+ 	bool roam;			// look for better cells (tetra_follow_start turns it on)
+ 	uint8_t groups_n;		// 0: every group
+@@ -68,6 +69,7 @@ void tetra_follow_groups(tetra_follow_t *f, const uint32_t *ssi, uint8_t n);
+ // Private calls too (off at first), never encrypted ones. With groups set, only when one of the two radios has talked in
+ // one of them since they were set
+ void tetra_follow_private(tetra_follow_t *f, bool on);
++void tetra_follow_lock(tetra_follow_t *f, bool on);	// DM32-NK: stay on the cell, at once
+ // Each MAC-RESOURCE: give this, with the follower as context, to tetra_dl_init
+ void tetra_follow_res(void *follow, const tetra_res_t *r);
+ // Every 20 to 50 ms, from the task that feeds tetra_dl
+diff --git a/core/tetra/tetra_rx.h b/core/tetra/tetra_rx.h
+index d2e74e9..e2854a8 100644
+--- a/core/tetra/tetra_rx.h
++++ b/core/tetra/tetra_rx.h
+@@ -58,6 +58,7 @@ typedef struct {
+ 	uint8_t band;			// tetra_bands[]
+ 	bool search;			// looks for a cell by itself
+ 	bool vfo_last;			// opened from the VFO: stays on the last cell (the UI's setting, kept here)
++	bool lock_cell;			// DM32-NK: stays on its cell, no roaming (tetra_follow_t lock_cell; the owner's setting)
+ 	uint8_t nb_n;
+ 	uint32_t nb_hz[TETRA_NB_MAX];
+ 	uint16_t nb_la[TETRA_NB_MAX];
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index fb9eccf..d0c74f9 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -8508,6 +8508,11 @@ msgctxt "TETRA_VALUE_ALL"
+ msgid "All"
+ msgstr "Todas"
+ 
++#: core/ui/ui_tetra.c
++msgctxt "TETRA_LABEL_LOCK_CELL"
++msgid "Lock cell"
++msgstr "Fijar celda"
++
+ #: core/ui/ui_tetra.c
+ msgctxt "TETRA_LABEL_HEAR"
+ msgid "Hear"
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index a486066..9b8ae56 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -8508,6 +8508,11 @@ msgctxt "TETRA_VALUE_ALL"
+ msgid "All"
+ msgstr ""
+ 
++#: core/ui/ui_tetra.c
++msgctxt "TETRA_LABEL_LOCK_CELL"
++msgid "Lock cell"
++msgstr ""
++
+ #: core/ui/ui_tetra.c
+ msgctxt "TETRA_LABEL_HEAR"
+ msgid "Hear"
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index 418c8fc..4de3749 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -8508,6 +8508,11 @@ msgctxt "TETRA_VALUE_ALL"
+ msgid "All"
+ msgstr ""
+ 
++#: core/ui/ui_tetra.c
++msgctxt "TETRA_LABEL_LOCK_CELL"
++msgid "Lock cell"
++msgstr ""
++
+ #: core/ui/ui_tetra.c
+ msgctxt "TETRA_LABEL_HEAR"
+ msgid "Hear"
+diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
+index 9f97a89..6a09584 100644
+--- a/core/ui/lang/zh.po
++++ b/core/ui/lang/zh.po
+@@ -8510,6 +8510,11 @@ msgctxt "TETRA_VALUE_ALL"
+ msgid "All"
+ msgstr ""
+ 
++#: core/ui/ui_tetra.c
++msgctxt "TETRA_LABEL_LOCK_CELL"
++msgid "Lock cell"
++msgstr ""
++
+ #: core/ui/ui_tetra.c
+ msgctxt "TETRA_LABEL_HEAR"
+ msgid "Hear"
+diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
+index a79b84b..5c2039b 100644
+--- a/core/ui/ui_svc.h
++++ b/core/ui/ui_svc.h
+@@ -739,6 +739,7 @@ bool ui_svc_tetra_group(uint8_t i, tetra_heard_t *g);
+ bool ui_svc_tetra_mark(uint32_t ssi, bool on);
+ void ui_svc_tetra_filter(bool on);
+ void ui_svc_tetra_private(bool on);	// private calls too
++void ui_svc_tetra_lock(bool on);	// DM32-NK: TMO stays on its cell
+ void ui_svc_tetra_direct(bool on);	// direct mode, or the network
+ void ui_svc_tetra_tune(uint32_t hz);	// in the mode it is in
+ // Searches (tetra_scan.h). Network: until a cell answers. Direct mode: the n channels, or the band with n 0; false when
+diff --git a/core/ui/ui_tetra.c b/core/ui/ui_tetra.c
+index 4faa71f..336a67d 100644
+--- a/core/ui/ui_tetra.c
++++ b/core/ui/ui_tetra.c
+@@ -423,7 +423,7 @@ void ui_tetra_open(void)
+ 
+ // --- The options: the mode, the filter, private calls; then the groups: marked ones, then the latest heard. Digits type one ---
+ 
+-enum { G_MODE, G_SEARCH, G_MEMS, G_HEAR, G_PRIVATE, G_FIRST };	// the rows above the groups
++enum { G_MODE, G_SEARCH, G_MEMS, G_HEAR, G_PRIVATE, G_LOCK, G_FIRST };	// the rows above the groups
+ 
+ static char digits[8 + 1];
+ static uint8_t ndigits;
+@@ -471,6 +471,13 @@ static void groups_item(uint16_t i, ui_item_t *it)
+ 				TR(TETRA_VALUE_ALL, "All"));
+ 			return;
+ 		}
++		if (i == G_LOCK) {	// DM32-NK: a network's cells only; direct mode has none
++			str_copy(it->label, sizeof it->label, TR(TETRA_LABEL_LOCK_CELL, "Lock cell"));
++			sb_str(&b, v.lock_cell ? TR(VALUE_ON, "On") : TR(VALUE_OFF, "Off"));
++			if (v.direct)
++				it->flags |= UI_ITEM_DIM;
++			return;
++		}
+ 		str_copy(it->label, sizeof it->label, TR(TETRA_LABEL_HEAR, "Hear"));
+ 		sb_str(&b, v.filter ? TR(TETRA_VALUE_MARKED, "Marked") : TR(TETRA_VALUE_ALL_GROUPS, "All groups"));
+ 		return;
+@@ -510,6 +517,9 @@ static void groups_select(uint16_t i, bool hold)
+ 		return;
+ 	} else if (i == G_PRIVATE) {
+ 		ui_svc_tetra_private(!v.private_calls);
++	} else if (i == G_LOCK) {
++		if (!v.direct)
++			ui_svc_tetra_lock(!v.lock_cell);
+ 	} else if (i == G_HEAR) {
+ 		if (!v.filter && !v.marks)
+ 			ui_toast(TR(TETRA_TOAST_MARK_FIRST, "Mark a group first"));
+diff --git a/docs/spec/codeplug-settings.md b/docs/spec/codeplug-settings.md
+index 85cb92d..6a9c74c 100644
+--- a/docs/spec/codeplug-settings.md
++++ b/docs/spec/codeplug-settings.md
+@@ -402,3 +402,4 @@ and don't move: those radios start with the D-STAR options cleared.
+ | 0x3003 | 0x000F | NXDN status calls: options (bit 0 answer radio checks), our status, the unit checked (u16 big-endian) |
+ | 0x3004 | 0x0010 | M17 TX text: 1 to 52 printable characters |
+ | 0x3005 | 0x0011 | POCSAG: our RIC and the destination (u24 big-endian each, 21 bits), the rate (0 512, 1 1200, 2 2400), the function (0 A to 3 D) |
++| 0x3006 | - | TETRA TMO cell lock: 1 stays on the cell and retries it after a loss (no neighbors, no main carrier); absent off. Images with TETRA only |
+diff --git a/tests/host/Makefile b/tests/host/Makefile
+index 56b3000..d0b2d6e 100644
+--- a/tests/host/Makefile
++++ b/tests/host/Makefile
+@@ -2320,6 +2320,7 @@ check-tetra-ui: tetraSim
+ 	@./tetraSim --geom 240x320i10x5 --script 'vfokey dlmode:ysf quick 4 expect:mode=tmo 4 expect:mode=dmo back expect:screen=home' --out /dev/null
+ 	@./tetraSim --geom 240x320i10x5 --script 'tetramsg:Hola_EA1NK expect:shows=Message_from_2141144 wait:20000 ok 2 ok expect:screen=message expect:shows=TETRA expect:shows=9001 expect:shows=Hola_EA1NK ok expect:toast=RX_only' --out /dev/null
+ 	@./tetraSim --geom 240x320i10x5 --script 'tetra:directgateway expect:screen=tetra expect:shows=Gateway,_from_7654321' --out /dev/null
++	@./tetraSim --geom 240x320i10x5 --script 'tetra:search ok down down down down down ok expect:shows=On ok expect:hides=On' --out /dev/null	# DM32-NK: Lock cell
+ 	@./tetraSim --geom 240x320i10x5 --script 'tetramsg:Uno wait:20000 tetramsg:Dos expect:shows=Message_from_2141144 expect:shows=Dos' --out /dev/null
+ 	@./tetraSim --geom 240x320i10x5 --script 'tetrastatus:0 expect:shows=Message_from_2141144 expect:shows=Emergency' --out /dev/null
+ 	@./tetraSim --geom 240x320i10x5 --script 'tetrastatus:32770 expect:hides=Message_from_2141144' --out /dev/null
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index 7f25ae3..d9f92fc 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -5564,6 +5564,7 @@ bool ui_svc_tetra_view(tetra_view_t *v)
+ 	}
+ 	v->filter = sim_tetra.filter;
+ 	v->private_calls = sim_tetra.follow.private_calls;
++	v->lock_cell = sim_tetra.follow.lock_cell;	// DM32-NK
+ 	for (unsigned i = 0; i < TETRA_HEARD_MAX; i++)
+ 		v->marks = (uint8_t)(v->marks + sim_tetra.heard[i].mark);
+ 	return true;
+@@ -5573,6 +5574,7 @@ bool ui_svc_tetra_group(uint8_t i, tetra_heard_t *g) { return tetra_rx_group(&si
+ bool ui_svc_tetra_mark(uint32_t ssi, bool on) { return tetra_rx_mark(&sim_tetra, ssi, on); }
+ void ui_svc_tetra_filter(bool on) { tetra_rx_filter(&sim_tetra, on); }
+ void ui_svc_tetra_private(bool on) { tetra_rx_private(&sim_tetra, on); }
++void ui_svc_tetra_lock(bool on) { sim_tetra.follow.lock_cell = on; }	// DM32-NK
+ void ui_svc_tetra_direct(bool on) { sim_tetra_set(on ? "direct" : "idle"); }
+ void ui_svc_tetra_tune(uint32_t hz)
+ {
+diff --git a/tests/host/tetraFollowTest.c b/tests/host/tetraFollowTest.c
+index 9f6c8d8..9f815f8 100644
+--- a/tests/host/tetraFollowTest.c
++++ b/tests/host/tetraFollowTest.c
+@@ -158,6 +158,31 @@ static void testRoam(void)
+ {
+ 	uint32_t t;
+ 
++	start();
++	f.lock_cell = true;
++	level[C] = -70;
++	level[A] = 0;
++	run(16000);
++	CHECK(f.cell_hz == HZ(A) && tuned == HZ(A) && f.state == TETRA_TRYING, "locked cell retries after fade");
++	level[A] = -85;
++	run(4000);
++	CHECK(f.state == TETRA_CAMPED && tuned == HZ(A), "recovered the original cell");
++	// DM32-NK: locked, a clearly better neighbor in time is not taken
++	start();
++	f.lock_cell = true;
++	level[B] = -84;
++	level[C] = -70;
++	run(190000);
++	CHECK(f.cell_hz == HZ(A) && f.state == TETRA_CAMPED, "locked: a better neighbor is left alone");
++	// Locked while trying a neighbor: back to the cell at once
++	start();
++	level[B] = -60;
++	level[A] = -100;
++	run(12000);
++	if (f.state == TETRA_TRYING && f.hz != f.cell_hz) {
++		tetra_follow_lock(&f, true);
++		CHECK(tuned == f.cell_hz, "locked while trying: back to the cell");
++	}
+ 	start();
+ 	level[B] = -84;
+ 	level[C] = -70;
+@@ -220,6 +245,13 @@ static void testLost(void)
+ 	tetra_follow_start(&f, HZ(A2), now);
+ 	run(20000);
+ 	CHECK(f.state == TETRA_CAMPED && f.cell_hz == HZ(A2), "the main one can't be heard: stays");
++	// DM32-NK: locked on a traffic carrier, the main one is the same cell: it goes there and holds it
++	level[A] = level[A2] = -80;
++	f.lock_cell = true;
++	tetra_follow_start(&f, HZ(A2), now);
++	run(3000);
++	CHECK(f.state == TETRA_CAMPED && f.cell_hz == HZ(A), "locked: to the main carrier of the same cell");
++	f.lock_cell = false;
+ }
+ 
+ static void setup(uint32_t ssi, uint8_t service, uint32_t party)	// an announcement, no channel yet

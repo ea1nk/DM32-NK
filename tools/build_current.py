@@ -1097,6 +1097,12 @@ def main():
 	# RadioFoundry #2472: HR_C7000, a direct-mode reply 25 to 125 ms after our key-up is heard (the receive slot sync is
 	# released as the last burst goes on air); its gotcha note goes to docs/spec/gotchas.md, a single file here
 	run('git', 'apply', '--binary', PATCH_DIR / 'rf-backport-2472.patch', cwd=tree)
+	# TETRA TMO cell lock (the images with TETRA): Tools > TETRA > Lock cell keeps the receiver on its cell, retrying it
+	# after a loss instead of roaming to neighbors or the main carrier; at once, kept in DM32-NK's key 0x3006. The
+	# follower's logic and its test are lyra's tetra-cell-lock (her CPS-only setting at 0x0010); the menu row, the live
+	# switch and the key are ours
+	if args.eu:
+		run('git', 'apply', '--binary', PATCH_DIR / 'tetra-cell-lock-nk.patch', cwd=tree)
 	version = out('git', 'rev-parse', '--short=8', 'HEAD', cwd=ROOT)
 	git_time = out('git', 'log', '-1', '--format=%ct', 'HEAD', cwd=ROOT)
 	p25_phase2_options = ()
