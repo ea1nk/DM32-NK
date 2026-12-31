@@ -39,7 +39,7 @@ flash to the limit** (under 100 bytes left). Eight voice modes, receive and tran
 | dPMR | Kenwood NX-220E dPMR |
 | NXDN | Icom IC-F3161D |
 | M17 | Connect Systems CS7000 M17 |
-| P25 Phase 1 | Kenwood NX-5300 |
+| P25 Phase 1 | Motorola XTS 2500 |
 
 On top of that: **TETRA** receive, **APRS** with iGate and digipeater, **POCSAG** paging sent (DAPNET compatible) and
 received with **FLEX** and **ERMES**, **ACARS** and **AIS**. Its own web flasher and codeplug editor. The normal and EU
