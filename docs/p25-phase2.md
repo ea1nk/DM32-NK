@@ -15,7 +15,7 @@ python3 tools/build_current.py --p25-phase2
 
 lyra's firmware workflow (not DM32-NK's) publishes the `p25-phase2-dm32` artifact and the matching `*-p25p2.bin` / `*.json`
 release assets with checksums. Their manifest uses variant `p25-phase2` and feature `P25_PHASE2`.
-The web flasher selects this experimental image by default; the standard profiles remain available.
+lyra's web flasher selects this experimental image by default; DM32-NK's flasher does not offer it.
 The Phase 2 image keeps M17 and omits DMR call replay. Its binary is unchanged by release packaging.
 
 In the codeplug editor, create a P25 trunked system with its control frequencies and add a `P25T` channel for the
