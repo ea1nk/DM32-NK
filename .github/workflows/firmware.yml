@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (c) 2026 EA1NK
-# Every push and pull request builds the DM-32UV firmware and runs the full check (tools/fork/check.sh). Nothing is
-# published then.
+# Every push and pull request builds the DM-32UV firmware and runs the full check (tools/fork/check.sh), unless it
+# changes only documentation (Markdown files and docs/). Nothing is published then.
 # A release is made only by hand (Actions > Firmware > Run workflow, with "release" ticked): the normal image (P25), the
 # EU one (TETRA receive in place of P25) and, when it still fits the flash, the experimental all-in-one (P25 and
 # TETRA), without the AMBE codec and without ETSI's TETRA tables.
@@ -13,8 +13,11 @@ name: Firmware
 on:
   push:
     branches: [main]
+    # Documentation alone builds nothing: the README, the docs/ pages and the measurements
+    paths-ignore: ['**/*.md', 'docs/**']
   pull_request:
     branches: [main]
+    paths-ignore: ['**/*.md', 'docs/**']
   workflow_dispatch:
     inputs:
       release:
