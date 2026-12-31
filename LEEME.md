@@ -10,6 +10,25 @@ Firmware abierto para el **Baofeng DM-32UV**, de **EA1NK**.
   AM y FM comercial con RDS. La imagen **todo en uno**, experimental, lleva P25 y TETRA a la vez.
 - **Datos:** ACARS (aviones), AIS (barcos), y POCSAG, FLEX y ERMES (buscas), en recepción; **avisos POCSAG enviados** desde la radio ([medido en el aire](docs/pocsag-tx.md)).
 
+## Todo en uno: siete radios en una
+
+La imagen **todo en uno**, experimental, convierte una DM-32UV en lo que harían siete equipos comerciales,
+**exprimiendo la flash al límite** (quedan menos de 100 bytes). Ocho modos de voz, en recepción y transmisión:
+
+| Modo | El equipo al que sustituye |
+|---|---|
+| YSF (C4FM) y FM | Yaesu FT1D |
+| D-STAR | Icom ID-92 |
+| DMR | Hytera PD785 |
+| dPMR | Kenwood TK-3601DE |
+| NXDN | Icom IC-F3161D |
+| M17 | Connect Systems CS7000 M17 |
+| P25 | Kenwood NX-5300 |
+
+Además: **TETRA** en recepción, **APRS** con iGate y digipeater, **buscas POCSAG** en transmisión (compatible con
+DAPNET) y en recepción con **FLEX** y **ERMES**, **ACARS** y **AIS**. Con flasher web y editor de codeplug propios. Las
+imágenes normal y EU siguen, con sitio de sobra: [lo que lleva cada imagen](#tres-imágenes-normal-p25-eu-y-todo-en-uno).
+
 ## Filosofía
 
 Pocas funciones, pero que funcionen y sean útiles. Cada una:
@@ -37,7 +56,7 @@ escribe, no se esconde. El desarrollo se hace en un repositorio de trabajo; a es
 > - Las [mediciones](#mediciones-con-un-hackrf) son solo informativas. No son una homologación.
 > - Firmware experimental, sin garantía (GPL). Guarda un respaldo de tu radio.
 
-**Índice:** [En qué se diferencia](#en-qué-se-diferencia) · [Tres imágenes: normal (P25), EU y todo en uno](#tres-imágenes-normal-p25-eu-y-todo-en-uno) · [Voz TETRA: las tablas de ETSI](#voz-tetra-las-tablas-de-etsi) · [Modos y normas con las que se han comprobado](#modos-y-normas-con-las-que-se-han-comprobado) · [Mediciones con un HackRF](#mediciones-con-un-hackrf) · [Lo que añade esta línea](#lo-que-añade-esta-línea) · [Revisado con las normas](#revisado-con-las-normas) · [Comparado con equipos comerciales](#comparado-con-equipos-comerciales) · [Instalar](#instalar) · [Compilar](#compilar) · [Documentación](#documentación) · [Créditos y licencia](#créditos-y-licencia)
+**Índice:** [Todo en uno: siete radios en una](#todo-en-uno-siete-radios-en-una) · [En qué se diferencia](#en-qué-se-diferencia) · [Tres imágenes: normal (P25), EU y todo en uno](#tres-imágenes-normal-p25-eu-y-todo-en-uno) · [Voz TETRA: las tablas de ETSI](#voz-tetra-las-tablas-de-etsi) · [Modos y normas con las que se han comprobado](#modos-y-normas-con-las-que-se-han-comprobado) · [Mediciones con un HackRF](#mediciones-con-un-hackrf) · [Lo que añade esta línea](#lo-que-añade-esta-línea) · [Revisado con las normas](#revisado-con-las-normas) · [Comparado con equipos comerciales](#comparado-con-equipos-comerciales) · [Instalar](#instalar) · [Compilar](#compilar) · [Documentación](#documentación) · [Créditos y licencia](#créditos-y-licencia)
 
 ## En qué se diferencia
 

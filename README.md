@@ -10,6 +10,25 @@ Open firmware for the **Baofeng DM-32UV**, by **EA1NK**.
   image, AM, and broadcast FM with RDS. The experimental **all-in-one** image has P25 and TETRA together.
 - **Data:** ACARS (aircraft), AIS (ships), and POCSAG, FLEX and ERMES (pagers), received; **POCSAG pages sent** from the radio ([measured on the air](docs/pocsag-transmit.md)).
 
+## All-in-one: seven radios in one
+
+The experimental **all-in-one** image turns one DM-32UV into what would take seven commercial radios, **pushing the
+flash to the limit** (under 100 bytes left). Eight voice modes, receive and transmit:
+
+| Mode | The radio it stands in for |
+|---|---|
+| YSF (C4FM) and FM | Yaesu FT1D |
+| D-STAR | Icom ID-92 |
+| DMR | Hytera PD785 |
+| dPMR | Kenwood TK-3601DE |
+| NXDN | Icom IC-F3161D |
+| M17 | Connect Systems CS7000 M17 |
+| P25 | Kenwood NX-5300 |
+
+On top of that: **TETRA** receive, **APRS** with iGate and digipeater, **POCSAG** paging sent (DAPNET compatible) and
+received with **FLEX** and **ERMES**, **ACARS** and **AIS**. Its own web flasher and codeplug editor. The normal and EU
+images stay, with room to spare: [what each image has](#three-images-normal-p25-eu-and-all-in-one).
+
 ## Philosophy
 
 Few features, but ones that work and are useful. Each one is:
@@ -37,7 +56,7 @@ to be tried is written down, not hidden. Development happens in a work repositor
 > - The [measurements](#measurements-with-a-hackrf) are for information only. They are not a type approval.
 > - Experimental firmware with no warranty (GPL). Keep a backup of your radio.
 
-**Contents:** [What makes it different](#what-makes-it-different) · [Three images: normal (P25), EU and all-in-one](#three-images-normal-p25-eu-and-all-in-one) · [TETRA voice: ETSI's tables](#tetra-voice-etsis-tables) · [Modes and the standards used to check them](#modes-and-the-standards-used-to-check-them) · [Measurements with a HackRF](#measurements-with-a-hackrf) · [What this line adds](#what-this-line-adds) · [Checked against the standards](#checked-against-the-standards) · [Compared with commercial radios](#compared-with-commercial-radios) · [Install](#install) · [Build](#build) · [Documentation](#documentation) · [Credits and license](#credits-and-license)
+**Contents:** [All-in-one: seven radios in one](#all-in-one-seven-radios-in-one) · [What makes it different](#what-makes-it-different) · [Three images: normal (P25), EU and all-in-one](#three-images-normal-p25-eu-and-all-in-one) · [TETRA voice: ETSI's tables](#tetra-voice-etsis-tables) · [Modes and the standards used to check them](#modes-and-the-standards-used-to-check-them) · [Measurements with a HackRF](#measurements-with-a-hackrf) · [What this line adds](#what-this-line-adds) · [Checked against the standards](#checked-against-the-standards) · [Compared with commercial radios](#compared-with-commercial-radios) · [Install](#install) · [Build](#build) · [Documentation](#documentation) · [Credits and license](#credits-and-license)
 
 ## What makes it different
 
