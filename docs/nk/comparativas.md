@@ -72,7 +72,7 @@ fabricante. El Kenwood también hace DMR.
 ### P25: Motorola XTS 2500 y DM-32UV
 
 El XTS 2500 es el portátil P25 fase 1 de Motorola de su generación. Descatalogado. ? = no consta en la página del
-producto de Motorola. Todas las imágenes de DM32-NK con P25 (normal y todo en uno) tienen lo que dice la columna del
+producto de Motorola ni en su manual de usuario. Todas las imágenes de DM32-NK con P25 (normal y todo en uno) tienen lo que dice la columna del
 DM-32UV.
 
 | Función | XTS 2500 | DM-32UV | Notas sobre el DM-32UV |
@@ -85,12 +85,16 @@ DM-32UV.
 | Cifrado AES-256 | ✅ | ✅ | Claves cargadas en la radio. Sigue el formato de la norma (TIA-102.AAAD-A, las máscaras de OP25); solo en banco, aún no contra un equipo de otro fabricante |
 | DES-OFB | ✅ | ✅ | Como AES-256 |
 | ADP (el ARC4 de Motorola) | ✅ | ✅ | Como AES-256 |
-| Emergencias recibidas | ? | ✅ | |
+| Emergencias recibidas, mostradas | ? | ✅ | |
+| Alarma y llamada de emergencia, enviadas | ✅ | ❌ | Se muestran al recibirlas; no se envían por P25 |
+| Llamadas privadas (a unidad) | ✅ | ✅ | En convencional |
+| Aviso de llamada (call alert) | ✅ | ❌ | |
+| Llamadas telefónicas (trunking) | ✅ | ❌ | |
 | Mensajes de texto | ✅ | ❌ | |
 | Posición GPS por P25 | ? | ❌ | La radio tiene GPS; en estas imágenes P25 no la envía |
-| Hombre caído | ✅ | ❌ | Sin sensor de movimiento |
+| Hombre caído | opción | ❌ | Sin sensor de movimiento |
 | Programación por el aire (OTAP) | ✅ | ❌ | |
-| Bandas | 700/800, VHF, UHF | VHF, UHF | |
+| Bandas | VHF, UHF, 700/800 MHz | VHF, UHF | |
 
 ### dPMR: Kenwood NX-220E dPMR y DM-32UV
 
@@ -135,6 +139,7 @@ El PD785G añade GPS. Descatalogado: su sucesor es el HP785.
 | Hotspot, red por USB | ❌ | ✅ | Hotspot MMDVM, PPP |
 
 Datos de Kenwood, Motorola y Hytera: [Motorola XTS 2500](https://www.motorolasolutions.com/en_us/products/two-way-radios/project-25-radios/discontinued/xts2500.html),
+[manual de usuario del XTS 2500](https://www.manualslib.com/manual/258894/Motorola-Xts2500.html),
 [Kenwood NX-220E dPMR](https://kenwood.it/comm/digitale/dpmr/portatili/NX-220E%20dPMR/?view=details),
 [Kenwood NX-3220/3320](https://www.kenwood.com/ca/com/lmr/nx-3220_3320),
 [folleto de Kenwood](https://kenwoodcommunications.co.uk/files/file/comms/uk/brochures/nx/NX-3220_3320_portable_E_221220.pdf),

@@ -72,7 +72,7 @@ also does DMR.
 ### P25: Motorola XTS 2500 and DM-32UV
 
 The XTS 2500 is Motorola's P25 Phase 1 portable of its generation. Discontinued. ? = not stated in Motorola's product
-page. Every DM32-NK image with P25 (normal and all-in-one) has what the DM-32UV column says.
+page or user manual. Every DM32-NK image with P25 (normal and all-in-one) has what the DM-32UV column says.
 
 | Feature | XTS 2500 | DM-32UV | Notes on the DM-32UV |
 |---|:---:|:---:|---|
@@ -84,12 +84,16 @@ page. Every DM32-NK image with P25 (normal and all-in-one) has what the DM-32UV 
 | AES-256 encryption | ✅ | ✅ | Keys loaded in the radio. Follows the standard's layout (TIA-102.AAAD-A, OP25's masks); bench only, not yet against another maker's radio |
 | DES-OFB | ✅ | ✅ | As AES-256 |
 | ADP (Motorola's ARC4) | ✅ | ✅ | As AES-256 |
-| Emergency calls received | ? | ✅ | |
+| Emergency calls received, shown | ? | ✅ | |
+| Emergency alarm and call, sent | ✅ | ❌ | Shown when received; not sent over P25 |
+| Private (unit) calls | ✅ | ✅ | Conventional |
+| Call alert paging | ✅ | ❌ | |
+| Telephone calls (trunking) | ✅ | ❌ | |
 | Text messages | ✅ | ❌ | |
 | GPS position over P25 | ? | ❌ | The radio has GPS; P25 doesn't send it in these images |
-| Man-down | ✅ | ❌ | No motion sensor |
+| Man-down | option | ❌ | No motion sensor |
 | Over-the-air programming (OTAP) | ✅ | ❌ | |
-| Bands | 700/800, VHF, UHF | VHF, UHF | |
+| Bands | VHF, UHF, 700/800 MHz | VHF, UHF | |
 
 ### dPMR: Kenwood NX-220E dPMR and DM-32UV
 
@@ -133,6 +137,7 @@ The PD785G adds GPS. Discontinued: its successor is the HP785.
 | Hotspot, network over USB | ❌ | ✅ | MMDVM hotspot, PPP |
 
 Kenwood, Motorola and Hytera data: [Motorola XTS 2500](https://www.motorolasolutions.com/en_us/products/two-way-radios/project-25-radios/discontinued/xts2500.html),
+[XTS 2500 user manual](https://www.manualslib.com/manual/258894/Motorola-Xts2500.html),
 [Kenwood NX-220E dPMR](https://kenwood.it/comm/digitale/dpmr/portatili/NX-220E%20dPMR/?view=details),
 [Kenwood NX-3220/3320](https://www.kenwood.com/ca/com/lmr/nx-3220_3320),
 [Kenwood brochure](https://kenwoodcommunications.co.uk/files/file/comms/uk/brochures/nx/NX-3220_3320_portable_E_221220.pdf),
