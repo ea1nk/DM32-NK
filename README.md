@@ -129,7 +129,7 @@ Everything, screen by screen: **[features](docs/nk/features.md)**.
 |---|---|
 | **[Features](docs/nk/features.md)** | The philosophy, how DM32-NK differs from the factory firmware, RadioFoundry and lyra's line, and every feature with its screen |
 | **[Standards and measurements](docs/nk/standards.md)** | Each mode and the standard used to check it, what was changed to follow them, and the HackRF measurements |
-| **[Compared with commercial radios](docs/nk/comparisons.md)** | Yaesu FT1D, Icom ID-92 and IC-F3161D, Kenwood NX-3220 and NX-220E dPMR, Hytera PD785 |
+| **[Compared with commercial radios](docs/nk/comparisons.md)** | Yaesu FT1D, Icom ID-92 and IC-F3161D, Kenwood NX-3220 and NX-220E dPMR, Motorola XTS 2500, Hytera PD785 |
 | **[TETRA voice](docs/nk/tetra-voice.md)** | Adding ETSI's tables: in the flasher, from a release, or when building |
 | **[Building](docs/nk/building.md)** | Building and packaging the images yourself |
 

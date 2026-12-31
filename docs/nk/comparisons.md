@@ -4,8 +4,8 @@
 
 ## Compared with commercial radios
 
-A Yaesu FT1D, an Icom ID-92, an Icom IC-F3161D, a Kenwood NX-3220/3320, a Kenwood NX-220E
-dPMR and a Hytera PD785: what each does in YSF, D-STAR, NXDN, dPMR and DMR. ✅ yes · 🟡 in part · ❌ no. *On air* means tried on the air with a real
+A Yaesu FT1D, an Icom ID-92, an Icom IC-F3161D, a Kenwood NX-3220/3320, a Motorola XTS 2500, a Kenwood NX-220E
+dPMR and a Hytera PD785: what each does in YSF, D-STAR, NXDN, P25, dPMR and DMR. ✅ yes · 🟡 in part · ❌ no. *On air* means tried on the air with a real
 radio or hotspot; *bench* means tried only with generated signals or host tests.
 
 ### YSF: Yaesu FT1D and DM-32UV
@@ -69,6 +69,28 @@ also does DMR.
 | AES / DES encryption | ? | ✅ | ✅ | NXDN AES with a key loaded in the radio |
 | Bluetooth, built-in motion sensor (man-down) | ❌ | ✅ | ❌ | |
 
+### P25: Motorola XTS 2500 and DM-32UV
+
+The XTS 2500 is Motorola's P25 Phase 1 portable of its generation. Discontinued. ? = not stated in Motorola's product
+page. Every DM32-NK image with P25 (normal and all-in-one) has what the DM-32UV column says.
+
+| Feature | XTS 2500 | DM-32UV | Notes on the DM-32UV |
+|---|:---:|:---:|---|
+| Voice, P25 Phase 1 conventional (IMBE), receive and transmit | ✅ | ✅ | The transmitter measured on the air ([C4FM](../mediciones/p25/README.md)) |
+| P25 Phase 1 trunking | ✅ | 🟡 | Receive follows the control channel and its grants. Transmit (registration, affiliation, calls) is experimental, behind the channel's Trunk TX switch: bench only |
+| P25 Phase 2 (TDMA) | ? | ❌ | Not in DM32-NK's images |
+| Motorola SmartZone and SMARTNET trunking | ✅ | ❌ | |
+| Analog FM on the same radio | ✅ | ✅ | |
+| AES-256 encryption | ✅ | ✅ | Keys loaded in the radio. Follows the standard's layout (TIA-102.AAAD-A, OP25's masks); bench only, not yet against another maker's radio |
+| DES-OFB | ✅ | ✅ | As AES-256 |
+| ADP (Motorola's ARC4) | ✅ | ✅ | As AES-256 |
+| Emergency calls received | ? | ✅ | |
+| Text messages | ✅ | ❌ | |
+| GPS position over P25 | ? | ❌ | The radio has GPS; P25 doesn't send it in these images |
+| Man-down | ✅ | ❌ | No motion sensor |
+| Over-the-air programming (OTAP) | ✅ | ❌ | |
+| Bands | 700/800, VHF, UHF | VHF, UHF | |
+
 ### dPMR: Kenwood NX-220E dPMR and DM-32UV
 
 The NX-220E (VHF) and its UHF twin NX-320E are professional radios with Kenwood's dPMR firmware. Discontinued. ? = not
@@ -110,7 +132,8 @@ The PD785G adds GPS. Discontinued: its successor is the HP785.
 | Man-down, lone worker | option | ❌ | No motion sensor |
 | Hotspot, network over USB | ❌ | ✅ | MMDVM hotspot, PPP |
 
-Kenwood and Hytera data: [Kenwood NX-220E dPMR](https://kenwood.it/comm/digitale/dpmr/portatili/NX-220E%20dPMR/?view=details),
+Kenwood, Motorola and Hytera data: [Motorola XTS 2500](https://www.motorolasolutions.com/en_us/products/two-way-radios/project-25-radios/discontinued/xts2500.html),
+[Kenwood NX-220E dPMR](https://kenwood.it/comm/digitale/dpmr/portatili/NX-220E%20dPMR/?view=details),
 [Kenwood NX-3220/3320](https://www.kenwood.com/ca/com/lmr/nx-3220_3320),
 [Kenwood brochure](https://kenwoodcommunications.co.uk/files/file/comms/uk/brochures/nx/NX-3220_3320_portable_E_221220.pdf),
 [Hytera PD785](https://hytera-europe.com/products/pd785),

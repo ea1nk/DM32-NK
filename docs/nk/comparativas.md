@@ -4,8 +4,8 @@
 
 ## Comparado con equipos comerciales
 
-Un Yaesu FT1D, un Icom ID-92, un Icom IC-F3161D, un Kenwood NX-3220/3320, un Kenwood NX-220E dPMR
-y un Hytera PD785: lo que hace cada equipo en YSF, D-STAR, NXDN, dPMR y DMR. ✅ sí · 🟡 en parte · ❌ no. *En el aire* quiere decir probado en el aire con un
+Un Yaesu FT1D, un Icom ID-92, un Icom IC-F3161D, un Kenwood NX-3220/3320, un Motorola XTS 2500, un Kenwood NX-220E
+dPMR y un Hytera PD785: lo que hace cada equipo en YSF, D-STAR, NXDN, P25, dPMR y DMR. ✅ sí · 🟡 en parte · ❌ no. *En el aire* quiere decir probado en el aire con un
 equipo o hotspot real; *en banco*, probado solo con señales generadas o pruebas en el PC.
 
 ### YSF: Yaesu FT1D y DM-32UV
@@ -69,6 +69,29 @@ fabricante. El Kenwood también hace DMR.
 | Cifrado AES / DES | ? | ✅ | ✅ | AES de NXDN con una clave cargada en la radio |
 | Bluetooth, sensor de movimiento (hombre caído) | ❌ | ✅ | ❌ | |
 
+### P25: Motorola XTS 2500 y DM-32UV
+
+El XTS 2500 es el portátil P25 fase 1 de Motorola de su generación. Descatalogado. ? = no consta en la página del
+producto de Motorola. Todas las imágenes de DM32-NK con P25 (normal y todo en uno) tienen lo que dice la columna del
+DM-32UV.
+
+| Función | XTS 2500 | DM-32UV | Notas sobre el DM-32UV |
+|---|:---:|:---:|---|
+| Voz P25 fase 1 convencional (IMBE), recepción y transmisión | ✅ | ✅ | El transmisor medido en el aire ([C4FM](../mediciones/p25/LEEME.md)) |
+| Trunking P25 fase 1 | ✅ | 🟡 | La recepción sigue el canal de control y sus asignaciones. La transmisión (registro, afiliación, llamadas) es experimental, con el interruptor Trunk TX del canal: solo en banco |
+| P25 fase 2 (TDMA) | ? | ❌ | No está en las imágenes de DM32-NK |
+| Trunking SmartZone y SMARTNET de Motorola | ✅ | ❌ | |
+| FM analógica en el mismo equipo | ✅ | ✅ | |
+| Cifrado AES-256 | ✅ | ✅ | Claves cargadas en la radio. Sigue el formato de la norma (TIA-102.AAAD-A, las máscaras de OP25); solo en banco, aún no contra un equipo de otro fabricante |
+| DES-OFB | ✅ | ✅ | Como AES-256 |
+| ADP (el ARC4 de Motorola) | ✅ | ✅ | Como AES-256 |
+| Emergencias recibidas | ? | ✅ | |
+| Mensajes de texto | ✅ | ❌ | |
+| Posición GPS por P25 | ? | ❌ | La radio tiene GPS; en estas imágenes P25 no la envía |
+| Hombre caído | ✅ | ❌ | Sin sensor de movimiento |
+| Programación por el aire (OTAP) | ✅ | ❌ | |
+| Bandas | 700/800, VHF, UHF | VHF, UHF | |
+
 ### dPMR: Kenwood NX-220E dPMR y DM-32UV
 
 El NX-220E (VHF) y su gemelo de UHF NX-320E son equipos profesionales con el firmware dPMR de Kenwood. Descatalogado.
@@ -111,7 +134,8 @@ El PD785G añade GPS. Descatalogado: su sucesor es el HP785.
 | Hombre caído, trabajador solitario | opción | ❌ | Sin sensor de movimiento |
 | Hotspot, red por USB | ❌ | ✅ | Hotspot MMDVM, PPP |
 
-Datos de Kenwood y Hytera: [Kenwood NX-220E dPMR](https://kenwood.it/comm/digitale/dpmr/portatili/NX-220E%20dPMR/?view=details),
+Datos de Kenwood, Motorola y Hytera: [Motorola XTS 2500](https://www.motorolasolutions.com/en_us/products/two-way-radios/project-25-radios/discontinued/xts2500.html),
+[Kenwood NX-220E dPMR](https://kenwood.it/comm/digitale/dpmr/portatili/NX-220E%20dPMR/?view=details),
 [Kenwood NX-3220/3320](https://www.kenwood.com/ca/com/lmr/nx-3220_3320),
 [folleto de Kenwood](https://kenwoodcommunications.co.uk/files/file/comms/uk/brochures/nx/NX-3220_3320_portable_E_221220.pdf),
 [Hytera PD785](https://hytera-europe.com/products/pd785),

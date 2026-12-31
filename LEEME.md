@@ -130,7 +130,7 @@ Todo, pantalla a pantalla: **[funciones](docs/nk/funciones.md)**.
 |---|---|
 | **[Funciones](docs/nk/funciones.md)** | La filosofía, en qué se diferencia DM32-NK del firmware de fábrica, de RadioFoundry y de la línea de lyra, y cada función con su pantalla |
 | **[Normas y mediciones](docs/nk/normas.md)** | Cada modo y la norma con la que se ha comprobado, lo que se cambió para cumplirlas, y las mediciones con el HackRF |
-| **[Comparado con equipos comerciales](docs/nk/comparativas.md)** | Yaesu FT1D, Icom ID-92 e IC-F3161D, Kenwood NX-3220 y NX-220E dPMR, Hytera PD785 |
+| **[Comparado con equipos comerciales](docs/nk/comparativas.md)** | Yaesu FT1D, Icom ID-92 e IC-F3161D, Kenwood NX-3220 y NX-220E dPMR, Motorola XTS 2500, Hytera PD785 |
 | **[Voz TETRA](docs/nk/voz-tetra.md)** | Añadir las tablas de ETSI: en el flasher, desde una versión publicada o al compilar |
 | **[Compilar](docs/nk/compilar.md)** | Compilar y empaquetar las imágenes tú mismo |
 
