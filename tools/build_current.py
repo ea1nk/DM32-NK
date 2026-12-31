@@ -584,7 +584,14 @@ def main():
 	                help='select the handheld for --tetra')
 	ap.add_argument('--eu', action='store_true',
 	                help='this fork\'s European image: TETRA receive instead of P25, everything else as the normal build')
+	ap.add_argument('--universal', action='store_true',
+	                help='the all-in-one image: the EU image with P25 kept, every voice mode in one image. Experimental: '
+	                     'the flash is nearly full (under 100 bytes to spare), so a later change may not fit')
 	args = ap.parse_args()
+	if args.universal:
+		args.eu = True	# the EU patches and profile, P25 put back below
+		if args.tree is None:
+			args.tree = ROOT / 'build' / 'universal'
 	if args.eu:
 		if (args.tetra or args.p25_phase2 or args.variant != 'full' or args.with_modules or args.without or
 		    args.extended_fm or args.extended_tx or args.bench_tx_1p25m):
@@ -1103,6 +1110,10 @@ def main():
 	# switch and the key are ours
 	if args.eu:
 		run('git', 'apply', '--binary', PATCH_DIR / 'tetra-cell-lock-nk.patch', cwd=tree)
+	# dPMR dial: digits typed on a dPMR channel give Find's "Call dPMR" row, a Common ID (ISF) or the rightmost digits of
+	# a CSF address with the rest our own (TS 102 490 annex A.3.4.1.2, abbreviated dialling); OK makes it what PTT calls
+	# as a temporary change (Back or another channel undoes it)
+	run('git', 'apply', '--binary', PATCH_DIR / 'dpmr-dial.patch', cwd=tree)
 	version = out('git', 'rev-parse', '--short=8', 'HEAD', cwd=ROOT)
 	git_time = out('git', 'log', '-1', '--format=%ct', 'HEAD', cwd=ROOT)
 	p25_phase2_options = ()
@@ -1182,10 +1193,10 @@ def main():
 	if args.eu:
 		# P25 is not used in Europe: its flash goes to TETRA receive. Satellite tracking is left out too, to make room
 		# for Group Monitor and the pagers (2026-12-22, the owner's choice). DMR and the rest stay
-		version += '-eu'
+		version += '-universal' if args.universal else '-eu'
 		preset = 'custom'
 		# Smart Navigation (2026-12-25): the compass and Backtrack, in the EU image's spare flash first
-		options.update(P25='n', TETRA='y', SATELLITE_TLE='n', SMART_NAV='y', NXDN_STATUS='y')
+		options.update(P25='y' if args.universal else 'n', TETRA='y', SATELLITE_TLE='n', SMART_NAV='y', NXDN_STATUS='y')
 	run('make', '-j%d' % args.jobs, 'BOARD=' + args.tetra_board, 'CROSS=' + args.cross, 'GITVERSION=' + version,
 	    'GITDIRTY=', 'RFOUNDRY_GIT_TIME=' + git_time, 'RFOUNDRY_PRESET=' + preset, *variant, *bench_options, *extended_options, *lto_options,
 	    *(f'CONFIG_{name}={value}' for name, value in options.items()), *dstar_options, *p25_phase2_options, 'all', 'stack-check', cwd=tree)

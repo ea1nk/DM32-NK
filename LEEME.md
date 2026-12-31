@@ -7,7 +7,7 @@ Firmware abierto para el **Baofeng DM-32UV**, de **EA1NK**.
 **Flashéalo desde la web: [flasher web de DM32-NK](https://ea1nk.github.io/DM32-NK-CPS/flash/)** · [editor de codeplug](https://ea1nk.github.io/DM32-NK-CPS/codeplug/) · [web](https://ea1nk.github.io/DM32-NK-CPS/)
 
 - **Voz:** DMR, NXDN, YSF, M17, D-STAR, dPMR y FM, y P25 en la imagen normal. **Solo recepción:** TETRA en la imagen EU,
-  AM y FM comercial con RDS.
+  AM y FM comercial con RDS. La imagen **todo en uno**, experimental, lleva P25 y TETRA a la vez.
 - **Datos:** ACARS (aviones), AIS (barcos), y POCSAG, FLEX y ERMES (buscas), en recepción; **avisos POCSAG enviados** desde la radio ([medido en el aire](docs/pocsag-tx.md)).
 
 ## Filosofía
@@ -37,7 +37,7 @@ escribe, no se esconde. El desarrollo se hace en un repositorio de trabajo; a es
 > - Las [mediciones](#mediciones-con-un-hackrf) son solo informativas. No son una homologación.
 > - Firmware experimental, sin garantía (GPL). Guarda un respaldo de tu radio.
 
-**Índice:** [En qué se diferencia](#en-qué-se-diferencia) · [Dos imágenes: normal (P25) y EU](#dos-imágenes-normal-p25-y-eu) · [Voz TETRA: las tablas de ETSI](#voz-tetra-las-tablas-de-etsi) · [Modos y normas con las que se han comprobado](#modos-y-normas-con-las-que-se-han-comprobado) · [Mediciones con un HackRF](#mediciones-con-un-hackrf) · [Lo que añade esta línea](#lo-que-añade-esta-línea) · [Revisado con las normas](#revisado-con-las-normas) · [Comparado con equipos comerciales](#comparado-con-un-yaesu-ft1d-un-icom-id-92-un-icom-ic-f3161d-un-kenwood-nx-32203320-y-un-hytera-pd785) · [Instalar](#instalar) · [Compilar](#compilar) · [Documentación](#documentación) · [Créditos y licencia](#créditos-y-licencia)
+**Índice:** [En qué se diferencia](#en-qué-se-diferencia) · [Tres imágenes: normal (P25), EU y todo en uno](#tres-imágenes-normal-p25-eu-y-todo-en-uno) · [Voz TETRA: las tablas de ETSI](#voz-tetra-las-tablas-de-etsi) · [Modos y normas con las que se han comprobado](#modos-y-normas-con-las-que-se-han-comprobado) · [Mediciones con un HackRF](#mediciones-con-un-hackrf) · [Lo que añade esta línea](#lo-que-añade-esta-línea) · [Revisado con las normas](#revisado-con-las-normas) · [Comparado con equipos comerciales](#comparado-con-equipos-comerciales) · [Instalar](#instalar) · [Compilar](#compilar) · [Documentación](#documentación) · [Créditos y licencia](#créditos-y-licencia)
 
 ## En qué se diferencia
 
@@ -54,34 +54,46 @@ escribe, no se esconde. El desarrollo se hace en un repositorio de trabajo; a es
 
 *La columna de RadioFoundry es su compilación por defecto para el DM-32UV ([matriz de funciones](https://github.com/RadioFoundry/RadioFoundry/blob/main/docs/feature-matrix.md), 24-12-2026); la de lyra, ese repositorio en diciembre de 2026.*
 
-## Dos imágenes: normal (P25) y EU
+## Tres imágenes: normal (P25), EU y todo en uno
 
-La radio tiene 880 KB de flash y no cabe todo a la vez. Hay dos imágenes, y su única diferencia es P25 o TETRA:
-todo lo demás, Smart Navigation y las llamadas de estado NXDN incluidas, está en las dos. El seguimiento de satélites no
-está en ninguna: solo calculaba los pases, sin corregir el Doppler en los dos receptores, y su sitio fue para esas dos.
+La radio tiene 880 KB de flash. Las imágenes normal y EU solo se diferencian en P25 o TETRA; todo lo demás está en las
+dos. La **todo en uno** lleva las dos cosas **exprimiendo la flash al límite**: quedan menos de 100 bytes libres, así
+que es **experimental**, y una release futura puede salir sin ella si un cambio ya no cabe. El seguimiento de satélites
+no está en ninguna: solo calculaba los pases, sin corregir el Doppler en los dos receptores, y su sitio fue para el resto.
 
-| | Normal (P25) | EU |
-|---|---|---|
-| P25 Fase 1, convencional y trunking | ✅ | ❌ |
-| Recepción TETRA, TMO y DMO, con estados y mensajes de texto (SDS) | ❌ | ✅ |
-| Nombre de la imagen | `rfoundry-dm32-<versión>.bin` | `rfoundry-dm32-<versión>-eu.bin` |
+| | Normal (P25) | EU | Todo en uno (experimental) |
+|---|:---:|:---:|:---:|
+| DMR Tier II y Tier III (trunking), SMS, GPS, privacidad y AES | ✅ | ✅ | ✅ |
+| NXDN48 y NXDN96, llamadas de estado, datos, scrambler y AES | ✅ | ✅ | ✅ |
+| dPMR modo 1, recepción y transmisión, marcación con el teclado | ✅ | ✅ | ✅ |
+| YSF (DN y VW), Group Monitor, mensajes, WIRES-X | ✅ | ✅ | ✅ |
+| M17 y D-STAR, recepción y transmisión | ✅ | ✅ | ✅ |
+| FM con tonos, DTMF y MDC1200; AM; FM comercial con RDS | ✅ | ✅ | ✅ |
+| APRS (AFSK y DMR), iGate, Smart Navigation | ✅ | ✅ | ✅ |
+| ACARS, AIS, POCSAG, FLEX y ERMES en recepción; POCSAG en transmisión | ✅ | ✅ | ✅ |
+| Hotspot (MMDVM), red por USB | ✅ | ✅ | ✅ |
+| **P25** fase 1, convencional y trunking | ✅ | ❌ | ✅ |
+| Recepción **TETRA**, TMO y DMO, con estados y mensajes de texto (SDS) | ❌ | ✅ | ✅ |
+| Flash libre | unos 51 KB | unos 33 KB | menos de 100 bytes |
+| Nombre de la imagen | `rfoundry-dm32-<versión>.bin` | `…-eu.bin` | `…-universal.bin` |
 
 **Por qué:** P25 es el estándar de emergencias de América y en Europa apenas se oye. TETRA es el estándar profesional
-de Europa. Cada imagen deja fuera el que su usuario no va a oír. Elige la imagen
-según dónde vivas.
+de Europa. Cada una de las dos imágenes principales deja fuera el que su usuario no va a oír: elígela según dónde vivas.
+Coge la todo en uno si quieres las dos y aceptas una imagen sin sitio para lo que venga.
 
 ## Voz TETRA: las tablas de ETSI
 
 El códec de voz de TETRA está definido en **ETSI EN 300 395-2**. Para decodificarlo hacen falta unas tablas que ETSI
 publica con esa norma. **Son de ETSI y no se pueden redistribuir**, así que ninguna imagen publicada aquí las lleva: la
-imagen EU recibe la señalización, los grupos y las celdas de TETRA, y reproduce la voz solo cuando se añaden las tablas.
+imagen EU y la todo en uno reciben la señalización, los grupos y las celdas de TETRA, y reproducen la voz solo cuando se
+añaden las tablas.
 
 Añádelas en tu propio ordenador, para tu propia radio:
 
 - **En el flasher web:** en el [flasher web de DM32-NK](https://ea1nk.github.io/DM32-NK-CPS/flash/), elige
-  **EU · TETRA**, abre **Voz TETRA (opcional)** y elige el ZIP de ETSI. Las tablas entran en la imagen en tu
+  **EU · TETRA** (o la todo en uno), abre **Voz TETRA (opcional)** y elige el ZIP de ETSI. Las tablas entran en la imagen en tu
   navegador: no se sube nada y el resultado va directo a la radio.
-- **Desde la release, sin compilar:** descarga de la release la imagen EU (su `.bin` y su `.json`), `tetra_tables.py` y
+- **Desde la release, sin compilar:** descarga de la release la imagen EU o la todo en uno (su `.bin` y su `.json`), `tetra_tables.py` y
   `tetra_voice.py`, y de la web de ETSI el ZIP de **EN 300 395-2 V1.3.3** (`en_30039502v010303p0.zip`; lee antes sus
   condiciones). Pon los cinco archivos en una carpeta y ejecuta allí `python3 tetra_voice.py`. Crea `con-voz/` con la
   imagen, su `.json` con el SHA-256 nuevo y un `SHA256SUMS` nuevo, y se para con un error si las tablas no entraron.
@@ -109,7 +121,7 @@ Añádelas en tu propio ordenador, para tu propia radio:
 | YSF | V/D-1, DN y VW, WIRES-X, mensajes, Group Monitor, AMS | La especificación System Fusion de Yaesu y capturas de un Yaesu FT1D |
 | D-STAR | DV en el VFO y en memorias, las funciones del ID-92 | JARL STD 6.0 (las banderas del encabezado 4.1.1, el silenciador por código 6.5) |
 | M17 | Voz con Codec 2, texto y posición | Especificación de M17 |
-| dPMR | Voz en modo 1, recepción y transmisión | ETSI TS 102 490 (con el filtro de transmisión, 12.2.2) y TS 102 658 |
+| dPMR | Voz en modo 1, recepción y transmisión; marcación con el teclado | ETSI TS 102 490 (con el filtro de transmisión, 12.2.2, y anexo A) y TS 102 658 |
 | TETRA (imagen EU) | Recepción TMO y DMO, voz con las tablas de ETSI, estados y mensajes de texto, modo directo a través de pasarela; sin transmisión ([por qué](docs/tetra-tx-limites.md)) | ETSI EN 300 392-2, EN 300 396-2, -3 y -5, EN 300 395-2, TS 100 392-15 |
 | POCSAG | Recepción y transmisión, 512, 1200 y 2400 bit/s; los avisos a tu RIC en Mensajes, y se contestan desde ahí ([medidas](docs/pocsag-tx.md)) | ITU-R M.584-2 |
 | FLEX | Recepción, sus cuatro velocidades | Sin norma pública: comprobado con grabaciones reales y señales de prueba |
@@ -204,6 +216,7 @@ cambiado:
 |---|---|---|
 | NXDN48, NXDN96 y dPMR | **Menos ruido en recepción.** El receptor usa el filtro que define la norma en lugar de uno genérico. En simulación decodifica igual con una señal unos 5 dB más débil en NXDN48, 4 dB en dPMR y de 2 a 3 dB en NXDN96 | NXDN TS 1-A 3.5, ETSI TS 102 658 14.2 |
 | dPMR | Muestra quién llama, el número o grupo al que llama, el código de canal y las emergencias, y guarda la llamada en Recientes | ETSI TS 102 658 5.2, 6.1.5 y anexo A |
+| dPMR | **Marcación con el teclado.** Las cifras tecleadas en un canal dPMR llaman a un ID común (ISF), o sustituyen las últimas cifras de tu propia dirección CSF (marcación abreviada: con el ID 2112345, 56 llama al 2112356) | ETSI TS 102 490 anexo A.3.4.1.2 |
 | M17 | Muestra el texto y la posición que van con la voz | Especificación M17 3.2 |
 | P25 y NXDN | Se avisa de las llamadas de emergencia. En P25 ya no se ignoran las llamadas con código de fabricante 01, que también es el estándar | TIA-102.AABF-A, NXDN TS 1-A 6.4 |
 | YSF, WIRES-X | También se entienden los nodos que mandan su posición en la respuesta (la forma larga); antes la radio actuaba como si no hubieran contestado. Aún sin probar con uno real | [Notas de RadioFoundry sobre YSF](https://radiofoundry.org/docs/spec/ysf-app) 5.2 |
@@ -232,9 +245,10 @@ voz recibidas, de unas 2400. Todos los demás cambios de la tabla están probado
 VFO en AUTO en DMR, dPMR y YSF. Con equipos de otras marcas: YSF desde un Yaesu FT1D, con su posición GPS, y DMR símplex
 desde un Radtel RT4D, los dos también en AUTO.
 
-## Comparado con un Yaesu FT1D, un Icom ID-92, un Icom IC-F3161D, un Kenwood NX-3220/3320 y un Hytera PD785
+## Comparado con equipos comerciales
 
-Lo que hace cada equipo en YSF, D-STAR, NXDN y DMR. ✅ sí · 🟡 en parte · ❌ no. *En el aire* quiere decir probado en el aire con un
+Un Yaesu FT1D, un Icom ID-92, un Icom IC-F3161D, un Kenwood NX-3220/3320, dos Kenwood dPMR (TK-3601DE y NX-220E dPMR)
+y un Hytera PD785: lo que hace cada equipo en YSF, D-STAR, NXDN, dPMR y DMR. ✅ sí · 🟡 en parte · ❌ no. *En el aire* quiere decir probado en el aire con un
 equipo o hotspot real; *en banco*, probado solo con señales generadas o pruebas en el PC.
 
 ### YSF: Yaesu FT1D y DM-32UV
@@ -298,6 +312,30 @@ fabricante. El Kenwood también hace DMR.
 | Cifrado AES / DES | ? | ✅ | ✅ | AES de NXDN con una clave cargada en la radio |
 | Bluetooth, sensor de movimiento (hombre caído) | ❌ | ✅ | ❌ | |
 
+### dPMR: Kenwood TK-3601DE, Kenwood NX-220E dPMR y DM-32UV
+
+El TK-3601DE es un equipo PMR446 de uso libre (446,0–446,2 MHz, 0,5 W). El NX-220E (VHF, así que sin 446 MHz) y su
+gemelo de UHF NX-320E son equipos profesionales con el firmware dPMR de Kenwood. Los dos están descatalogados. ? = no
+consta en la documentación de Kenwood.
+
+| Función | TK-3601DE | NX-220E dPMR | DM-32UV | Notas sobre el DM-32UV |
+|---|:---:|:---:|:---:|---|
+| Voz en modo 1 (directo), AMBE+2, 6,25 kHz | ✅ | ✅ | ✅ | Transmisión con el filtro de la norma, medida. Aún no probada contra un equipo de otro fabricante |
+| Modo 2 (por repetidor) | ❌ | ✅ | ❌ | |
+| Los 32 canales dPMR446 | ✅ | ❌ | ✅ | Se eligen de la lista en el editor de codeplug, con el código de canal automático. **No homologado para PMR446** |
+| FM analógica en el mismo equipo | ✅ | ✅ | ✅ | |
+| FM y dPMR en un mismo canal, con detección | ❌ | ✅ | ❌ | |
+| Llamadas individuales, de grupo y a todos | ? | ✅ | ✅ | ISF (IDs comunes) y CSF (siete cifras, grupos con comodines) |
+| Código de canal ("colour code") | ? | ✅ | ✅ | 0 a 63; solo suenan las llamadas del canal |
+| Marcación con el teclado ("Dialing Enter", "Prefix Call" de Kenwood) | ❌ | ✅ | ✅ | Marcación abreviada del anexo A de TS 102 490. Probada en la radio |
+| Entrada tardía | ? | ✅ | ✅ | Se pierden los primeros 80 ms de la llamada |
+| Quién llama, emergencias recibidas | ? | ? | ✅ | |
+| Bloqueo por canal ocupado | ? | ✅ | ✅ | Escucha antes de transmitir: no transmite si hay cualquier actividad |
+| Escaneo | ✅ | ✅ | ✅ | |
+| VOX | ✅ | ✅ | 🟡 | Solo en FM |
+| Cifrado de voz | ✅ | ❌ | ❌ | El de Kenwood es propio: no está en las normas de ETSI. El scrambler del NX-220E es solo analógico |
+| Mensajes de estado y de datos cortos | ? | ? | ❌ | |
+
 ### DMR: Hytera PD785 y DM-32UV
 
 El PD785G añade GPS. Descatalogado: su sucesor es el HP785.
@@ -316,7 +354,9 @@ El PD785G añade GPS. Descatalogado: su sucesor es el HP785.
 | Hombre caído, trabajador solitario | opción | ❌ | Sin sensor de movimiento |
 | Hotspot, red por USB | ❌ | ✅ | Hotspot MMDVM, PPP |
 
-Datos de Kenwood y Hytera: [Kenwood NX-3220/3320](https://www.kenwood.com/ca/com/lmr/nx-3220_3320),
+Datos de Kenwood y Hytera: [Kenwood TK-3601DE](https://www.kenwood.es/comm/digital/dpmr/dpmr_portatiles/TK-3601DE/?view=details),
+[Kenwood NX-220E dPMR](https://kenwood.it/comm/digitale/dpmr/portatili/NX-220E%20dPMR/?view=details),
+[Kenwood NX-3220/3320](https://www.kenwood.com/ca/com/lmr/nx-3220_3320),
 [folleto de Kenwood](https://kenwoodcommunications.co.uk/files/file/comms/uk/brochures/nx/NX-3220_3320_portable_E_221220.pdf),
 [Hytera PD785](https://hytera-europe.com/products/pd785),
 [hoja de datos Hytera PD7](https://radiotronics.co.uk/pdf/hytera/pd7/hytera-pd7-series-data-sheet.pdf).

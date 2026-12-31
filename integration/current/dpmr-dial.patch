@@ -1,0 +1,402 @@
+diff --git a/core/radio/radio_nxdn.c b/core/radio/radio_nxdn.c
+index 9b460fefd..e18734ac4 100644
+--- a/core/radio/radio_nxdn.c
++++ b/core/radio/radio_nxdn.c
+@@ -129,6 +129,8 @@ void radio_nxdn_set_quick(const radio_nxdn_settings_t *s, uint8_t mask, bool vfo
+ 		to->unit_call = false;
+ 		to->tx_dst = s->tx_dst;
+ 	}
++	if (mask & RADIO_NXDN_QUICK_DIAL)
++		to->dpmr_dst = s->dpmr_dst;
+ 	if ((mask & RADIO_NXDN_QUICK_TRUNK) && vfo)
+ 		set.trunk = s->trunk <= RADIO_NXDN_TRUNK_ALL ? s->trunk : RADIO_NXDN_TRUNK_OFF;	// the VFO's alone
+ 	mask &= (uint8_t)~RADIO_NXDN_QUICK_TRUNK;
+@@ -407,6 +409,14 @@ static void params_channel(const channel_t *ch, uint16_t number, nxdn_engine_cfg
+ 			c->dpmr.csf = csf;
+ 			c->dpmr.own = c->dpmr_call.own;
+ 		}
++#if CONFIG_DPMR_TX
++		// A number dialed in Find on a channel, until it is left, where PTT can call at all
++		uint32_t dial = (quick_mask & RADIO_NXDN_QUICK_DIAL) ? quick.dpmr_dst : 0;
++		if (dial != 0 && c->dpmr_call.own != 0) {
++			c->dpmr_call.dst = dial;
++			c->dpmr_can_tx = c->dpmr_call.code != DPMR_CC_NONE;
++		}
++#endif
+ 		return;
+ 	}
+ 	c->silence = dmr_ambe_silence;
+diff --git a/core/radio/radio_nxdn.h b/core/radio/radio_nxdn.h
+index a3abd3aee..a5547699e 100644
+--- a/core/radio/radio_nxdn.h
++++ b/core/radio/radio_nxdn.h
+@@ -30,6 +30,7 @@ typedef struct {
+ 	uint16_t tx_dst;
+ 	bool emergency;		// what we send has the emergency bit
+ 	uint8_t trunk;		// the VFO (nxdn-trunking.md 3): RADIO_NXDN_TRUNK_*; its RX frequency is then the control channel
++	uint32_t dpmr_dst;	// dPMR: an address dialed in Find on a channel, on air (RADIO_NXDN_QUICK_DIAL alone)
+ } radio_nxdn_settings_t;
+ 
+ #define RADIO_NXDN_TRUNK_OFF	0	// conventional
+@@ -167,6 +168,7 @@ void radio_nxdn_set_settings(const radio_nxdn_settings_t *s);	// radio task (RRE
+ #define RADIO_NXDN_QUICK_RAN	0x01u	// the RAN (receive and transmit)
+ #define RADIO_NXDN_QUICK_TG	0x02u	// the group PTT calls
+ #define RADIO_NXDN_QUICK_TRUNK	0x04u	// the VFO's trunking (RADIO_NXDN_TRUNK_*)
++#define RADIO_NXDN_QUICK_DIAL	0x08u	// dPMR: the address PTT calls in place of the channel's (dpmr_dst)
+ void radio_nxdn_set_quick(const radio_nxdn_settings_t *s, uint8_t mask, bool vfo);	// radio task
+ uint8_t radio_nxdn_quick_settings(radio_nxdn_settings_t *out);	// the mask in force, the values in out (any task)
+ void radio_nxdn_clear_quick(void);
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index 3df0ddf1d..846a4e35d 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -1983,6 +1983,11 @@ msgctxt "FIND_ROW_CREATE_CONTACT"
+ msgid "Create contact "
+ msgstr "Crear contacto "
+ 
++#: core/ui/ui_find.c
++msgctxt "FIND_ROW_CALL_DPMR"
++msgid "Call dPMR "
++msgstr "Llamar dPMR "
++
+ #: core/ui/ui_find.c
+ msgctxt "TRUNK_ROW_PHONE_CALL"
+ msgid "Phone call "
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index 15c1a0ac0..1655f2bba 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -1983,6 +1983,11 @@ msgctxt "FIND_ROW_CREATE_CONTACT"
+ msgid "Create contact "
+ msgstr "Créer le contact "
+ 
++#: core/ui/ui_find.c
++msgctxt "FIND_ROW_CALL_DPMR"
++msgid "Call dPMR "
++msgstr ""
++
+ #: core/ui/ui_find.c
+ msgctxt "TRUNK_ROW_PHONE_CALL"
+ msgid "Phone call "
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index d74f5148e..f2045653f 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -1983,6 +1983,11 @@ msgctxt "FIND_ROW_CREATE_CONTACT"
+ msgid "Create contact "
+ msgstr "Crea contatto "
+ 
++#: core/ui/ui_find.c
++msgctxt "FIND_ROW_CALL_DPMR"
++msgid "Call dPMR "
++msgstr ""
++
+ #: core/ui/ui_find.c
+ msgctxt "TRUNK_ROW_PHONE_CALL"
+ msgid "Phone call "
+diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
+index 60ae0ab9c..914eab661 100644
+--- a/core/ui/lang/zh.po
++++ b/core/ui/lang/zh.po
+@@ -1985,6 +1985,11 @@ msgctxt "FIND_ROW_CREATE_CONTACT"
+ msgid "Create contact "
+ msgstr "新建联系人 "
+ 
++#: core/ui/ui_find.c
++msgctxt "FIND_ROW_CALL_DPMR"
++msgid "Call dPMR "
++msgstr ""
++
+ #: core/ui/ui_find.c
+ msgctxt "TRUNK_ROW_PHONE_CALL"
+ msgid "Phone call "
+diff --git a/core/ui/ui_find.c b/core/ui/ui_find.c
+index 99482a07e..9f11034f6 100644
+--- a/core/ui/ui_find.c
++++ b/core/ui/ui_find.c
+@@ -1,6 +1,7 @@
+-// SPDX-License-Identifier: MIT
++// SPDX-License-Identifier: MIT AND AGPL-3.0-only
+ // Copyright (c) 2026 The RadioFoundry Authors
+ // Copyright (c) 2026 lyra XE1POC (changes)
++// Copyright (c) 2026 EA1NK (the dPMR additions, which are AGPL-3.0-only: LICENSES/AGPL-3.0-only.txt)
+ // Find (information-architecture.md 6, task-flows.md 1, 3, 5): digits typed on Home search everything at once.
+ // The keys are read both as a number and as T9 letters (2 = abc ... 9 = wxyz), matched against the start of each
+ // word. Order of the results:
+@@ -21,6 +22,9 @@
+ #include "i18n.h"
+ #include "codeplug/codeplug.h"
+ #include "config.h"
++#if CONFIG_NXDN && CONFIG_DPMR_TX
++#include "nxdn/dpmr_codeplug.h"
++#endif
+ #if CONFIG_DMR_TRUNK_GW
+ #include "dmr/trunk/t3_pdu.h"
+ #endif
+@@ -65,7 +69,7 @@ static const struct {
+ };
+ #define PLACES_N	((uint8_t)(sizeof places / sizeof places[0]))
+ 
+-typedef enum { FR_CHANNEL, FR_ZONE, FR_CONTACT, FR_TG, FR_PRIVATE, FR_SETTING, FR_PLACE, FR_FREQ, FR_NEW_CONTACT, FR_PHONE }
++typedef enum { FR_CHANNEL, FR_ZONE, FR_CONTACT, FR_TG, FR_PRIVATE, FR_SETTING, FR_PLACE, FR_FREQ, FR_NEW_CONTACT, FR_PHONE, FR_DPMR }
+ 	find_kind_t;
+ 
+ typedef struct {
+@@ -240,6 +244,23 @@ void ui_open_dmr_dial(const char *digits)
+ }
+ #endif
+ 
++#if CONFIG_NXDN && CONFIG_DPMR_TX
++// The digits typed on a dPMR channel as the address they call, 0 for none (TS 102 490 annex A.3.4.1.2): a Common ID
++// 1 to 255 (ISF), or the rightmost digits of a CSF address, the others our own (abbreviated dialling)
++static uint32_t dpmr_dial(const radio_view_t *v, const char *query)
++{
++	char full[8];
++	size_t own = strlen(v->nxdn.own_name), len = strlen(query);
++	if (v->vfo || v->ch.mode != RADIO_MODE_NXDN || !v->nxdn.dpmr || own == 0 || len > 7)
++		return 0;
++	if (own < 7)
++		return dpmr_address_parse(query, false);
++	memcpy(full, v->nxdn.own_name, 8);
++	memcpy(full + 7 - len, query, len);
++	return dpmr_address_parse(full, true);
++}
++#endif
++
+ void ui_find_run(void)
+ {
+ 	char rec_name[CODEPLUG_NAME_LEN + 1];
+@@ -262,6 +283,12 @@ void ui_find_run(void)
+ 	// 1. Channel by position in the zone
+ 	if (have_zone && len <= 3 && num >= 1 && num <= zone.count)
+ 		add(FR_CHANNEL, num - 1u);
++#if CONFIG_NXDN && CONFIG_DPMR_TX
++	// The number to call: after a channel position, before a frequency (the same digits may be either)
++	uint32_t dpmr = dpmr_dial(v, query);
++	if (dpmr != 0)
++		add(FR_DPMR, dpmr);
++#endif
+ 	// The digits as a frequency
+ 	if (CONFIG_VFO_FM || CONFIG_VFO_DMR) {
+ 		uint32_t hz = ui_freq_parse(query, (uint8_t)len);
+@@ -478,6 +505,15 @@ static void find_item(uint16_t i, ui_item_t *it)
+ 		sb_str(&b, TR(FIND_ROW_CREATE_CONTACT, "Create contact "));
+ 		sb_u32(&b, r->ref, 1);
+ 		break;
++#if CONFIG_NXDN && CONFIG_DPMR_TX
++	case FR_DPMR: {
++		char d[8];
++		sb_str(&b, TR(FIND_ROW_CALL_DPMR, "Call dPMR "));
++		(void)dpmr_address_text(r->ref, strlen(ui_view()->nxdn.own_name) == 7, d);
++		sb_str(&b, d);
++		break;
++	}
++#endif
+ 	case FR_PHONE:
+ 		sb_str(&b, TR(TRUNK_ROW_PHONE_CALL, "Phone call "));
+ 		sb_str(&b, s->query);
+@@ -542,6 +578,13 @@ static void find_select(uint16_t i, bool hold)
+ 		if (find_target(i, &t))
+ 			ui_talk(&t, false);	// a gateway with these digits: never the channel's own target
+ 		break;
++#if CONFIG_NXDN && CONFIG_DPMR_TX
++	case FR_DPMR:
++		// What PTT calls until the channel is left: a temporary change, which Back undoes. Home's talk line shows it
++		if (ui_svc_air_target(r->ref))
++			ui_go_home();
++		break;
++#endif
+ 	case FR_SETTING:
+ 		ui_open_setting((uint8_t)(r->ref >> 8), (uint8_t)r->ref);
+ 		break;
+diff --git a/core/ui/ui_svc_radio.c b/core/ui/ui_svc_radio.c
+index 71eb2fc85..01a78053d 100644
+--- a/core/ui/ui_svc_radio.c
++++ b/core/ui/ui_svc_radio.c
+@@ -221,10 +221,23 @@ bool ui_svc_air_code(uint32_t code)
+ 
+ bool ui_svc_air_target(uint32_t id)
+ {
+-	if (id == 0 || id > 0xFFFFu)
+-		return false;
+ 	radio_get_view(&ui_svc_view);
+-	if (ui_svc_view.hotspot)
++	if (id == 0 || ui_svc_view.hotspot)
++		return false;
++#if CONFIG_NXDN && CONFIG_DPMR_TX
++	if (ui_svc_view.ch.mode == RADIO_MODE_NXDN && ui_svc_view.nxdn.dpmr) {
++		if (ui_svc_view.vfo)
++			return false;	// the VFO calls the radio-wide destination (Settings > Modes > dPMR)
++		// Only Find > Call dPMR gets here with a dPMR address: on a dPMR channel the Quick TG tile opens the channel
++		// editor instead of calling this, and the VFO is refused above
++		radio_nxdn_settings_t s;	// a dPMR address, 24 bits on air
++		radio_nxdn_settings(&s);
++		s.dpmr_dst = id;
++		radio_req_nxdn_quick(&s, RADIO_NXDN_QUICK_DIAL);
++		return true;
++	}
++#endif
++	if (id > 0xFFFFu)
+ 		return false;
+ #if CONFIG_P25
+ 	if (ui_svc_view.ch.mode == RADIO_MODE_P25) {
+diff --git a/docs/spec/channel-modes.md b/docs/spec/channel-modes.md
+index cdafb36ca..0f0272a21 100644
+--- a/docs/spec/channel-modes.md
++++ b/docs/spec/channel-modes.md
+@@ -182,6 +182,11 @@ A call is played when its channel code matches and it is for the channel: ISF, o
+ the frame with the called address, so the first 80 ms of a call are lost. A block of another version or with values out
+ of range plays nothing. Digital monitor hears every call.
+ 
++A number dialed in Find (`Call dPMR`, TS 102 490 annex A.3.4.1.2: the digits typed replace the rightmost digits of the
++own CSF address; ISF takes a Common ID) replaces the destination PTT calls. It is an NXDN quick setting
++(`RADIO_NXDN_QUICK_DIAL`): a temporary change on a channel, which Back or another channel undoes and which is never
++written into the block. Not on the VFO, which calls the radio-wide destination.
++
+ | System type | Name | Short | Built when | Spec |
+ |---|---|---|---|---|
+ | 1 | DMR Tier III system | T3 | `CONFIG_DMR_TRUNK` | [dmr-trunking-codeplug.md](dmr-trunking-codeplug.md) |
+diff --git a/docs/user/07-channels-zones-vfo.md b/docs/user/07-channels-zones-vfo.md
+index 879def4cf..540245fae 100644
+--- a/docs/user/07-channels-zones-vfo.md
++++ b/docs/user/07-channels-zones-vfo.md
+@@ -455,6 +455,12 @@ a channel code (**dPMR: ID or code missing**), and is refused while anything is
+ computer can hold dPMR
+ channels too. The VFO has no dPMR mode of its own: its **AUTO** mode recognizes dPMR.
+ 
++To call another number, type it on Home: Find shows **Call dPMR** with the address, and **OK** makes it what PTT calls,
++as a temporary change: **Back** or another channel returns to the channel's destination. On the VFO, set the
++destination in **Settings > Modes > dPMR**. On a CSF channel the digits you type replace the last digits of your own ID (abbreviated
++dialling, ETSI TS 102 490 annex A): with ID 2112345, **56** calls 2112356 and **1385** calls 2111385. ISF takes a
++Common ID, 1 to 255. Talkgroups with **\*** are set in the channel's Destination: Find takes digits only.
++
+ ### YSF in the VFO
+ 
+ On a radio that runs YSF, YSF is one of the VFO's modes, after NXDN ("VFO: YSF"). It
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index ee0d88cc4..14ac0c0f6 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -10963,6 +10963,59 @@ static void test_dpmr_ptt(void)
+ 	(void)codeplug_tag_remove(3);
+ }
+ 
++// A number dialed on a dPMR channel (Find > Call dPMR): PTT calls it, even where the channel has no destination of
++// its own, until Back or another channel (TS 102 490 annex A.3.4.1)
++static void test_dpmr_dial(void)
++{
++	static uint8_t blk[DPMR_CONV_MAX];
++	dpmr_conv_t mine = { .code = 3, .own = dpmr_isf_address(1) };
++	codeplug_tag_t tag = { .kind = CODEPLUG_KIND_DPMR, .system = CODEPLUG_SYSTEM_NONE, .flags = CODEPLUG_TAG_TX };
++
++	setup_codeplug_nxdn();
++	add(3, "dPMR", 446103125, RADIO_MODE_DMR, true, 2);
++	uint16_t len = dpmr_conv_encode(&mine, blk);
++	CHECK(len != 0 && codeplug_tag_write(3, chans[3].name, &tag, blk, len));
++	start();
++	req(RREQ_ZONE_POS, 2);
++	rx_signal(120, false);
++	run(200);
++	CHECK(sm.view.ch.kind == CODEPLUG_KIND_DPMR && sm.view.nxdn.talk_name[0] == '\0');
++	req(RREQ_PTT, 1);
++	CHECK(sm.view.state == RS_TX_DENIED && sm.view.tx_deny == TXDENY_NO_ID);
++	req(RREQ_PTT, 0);
++	run(200);
++	// As the radio task takes Find's request (RREQ_NXDN_SET): the quick settings first, then the request
++	radio_nxdn_settings_t dial;
++	radio_nxdn_settings(&dial);
++	dial.dpmr_dst = dpmr_isf_address(9);
++	radio_nxdn_set_quick(&dial, RADIO_NXDN_QUICK_DIAL, false);
++	req(RREQ_NXDN_SET, RADIO_NXDN_QUICK_DIAL);
++	run(100);
++	CHECK(strcmp(sm.view.nxdn.talk_name, "9") == 0 && sm.view.temporary);
++	int keyed = (int)hw.tx_calls;
++	req(RREQ_PTT, 1);
++	CHECK(sm.view.state == RS_TX && (int)hw.tx_calls == keyed + 1);
++	run(600);
++	req(RREQ_PTT, 0);
++	run(1000);
++	CHECK(sm.view.state != RS_TX && strcmp(sm.view.nxdn.talk_name, "9") == 0);
++	// Back undoes it, as any temporary change
++	req(RREQ_CLEAR_TEMP, 0);
++	run(200);
++	CHECK(sm.view.nxdn.talk_name[0] == '\0' && !sm.view.temporary);
++	radio_nxdn_set_quick(&dial, RADIO_NXDN_QUICK_DIAL, false);
++	req(RREQ_NXDN_SET, RADIO_NXDN_QUICK_DIAL);
++	run(100);
++	CHECK(strcmp(sm.view.nxdn.talk_name, "9") == 0);
++	// Another channel and back: the channel's own (none) again
++	req(RREQ_ZONE_POS, 0);
++	run(200);
++	req(RREQ_ZONE_POS, 2);
++	run(200);
++	CHECK(sm.view.ch.kind == CODEPLUG_KIND_DPMR && sm.view.nxdn.talk_name[0] == '\0');
++	(void)codeplug_tag_remove(3);
++}
++
+ // A dPMR channel without a block of its own calls with the radio-wide record (Settings > Modes > dPMR): none set, PTT
+ // has nothing to call; set, it calls; a channel's own block wins over it
+ static void test_dpmr_radio_wide(void)
+@@ -11809,6 +11862,7 @@ static void test_nxdn(void)
+ #if CONFIG_DPMR_TX
+ 	test_dpmr_ptt();
+ 	test_dpmr_radio_wide();
++	test_dpmr_dial();
+ 	test_dpmr_vfo_mode();
+ #endif
+ #endif
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index 689231735..7b09771fa 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -111,6 +111,9 @@
+ #if CONFIG_DMR_TRUNK
+ #include "dmr/trunk/t3_ms.h"
+ #endif
++#if CONFIG_NXDN && CONFIG_DPMR_TX
++#include "nxdn/dpmr_codeplug.h"
++#endif
+ 
+ unsigned sim_arena_wraps;	// UI turns whose text outgrew the translation arena (uiFlowTest fails on any)
+ 
+@@ -2723,6 +2726,13 @@ bool ui_svc_air_code(uint32_t code)
+ bool ui_svc_air_target(uint32_t id)
+ {
+ 	to_selected();
++#if CONFIG_NXDN && CONFIG_DPMR_TX
++	if (view.ch.mode == RADIO_MODE_NXDN && view.nxdn.dpmr && !view.vfo && id != 0) {	// Find > Call dPMR
++		(void)dpmr_address_text(id, strlen(view.nxdn.own_name) == 7, view.nxdn.talk_name);
++		air_quick_changed();
++		return true;
++	}
++#endif
+ 	if (id == 0 || id > 0xFFFFu)
+ 		return false;
+ #if CONFIG_P25
+@@ -4818,6 +4828,8 @@ static bool run_token(char *t, char *err, size_t len)
+ 		view.nxdn.talk = 0xFFFF;	// what an NXDN channel without a group has: never shown here
+ 		strcpy(view.nxdn.talk_name, "7");
+ 		strcpy(view.nxdn.own_name, "5");
++		if (arg != NULL)	// dpmrch:<own CSF address>: the channel uses CSF addressing
++			snprintf(view.nxdn.own_name, sizeof view.nxdn.own_name, "%s", arg);
+ 		changed();
+ 		advance(300);
+ 		return true;
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index a18e6c066..5d69d7f71 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -2086,6 +2086,13 @@ static const flow_t flows_k[] = {
+ 	  "shows=CC shows=12 shows=ID shows=5 shows=Dest shows=7 hides=65535 hides=RAN hides=TG", 1, false },
+ 	{ "K dPMR quick settings: OK opens the channel", "nxdn dpmrch", "quick 8", "screen=channel", 2, false },
+ 	{ "K dPMR idle: receive only, no target", "nxdn", "dpmrrx", "shows=RX_only hides=RAN hides=TG", 0, false },
++	{ "K dPMR dial: a Common ID typed on an ISF channel", "nxdn dpmrch", "9 3", "screen=find shows=Call_dPMR_93", 2, false },
++	{ "K dPMR dial: ISF stops at 255", "nxdn dpmrch", "2 5 6", "screen=find hides=Call_dPMR", 3, false },
++	{ "K dPMR dial: CSF abbreviated, our own digits in front", "nxdn dpmrch:2112345", "5 6",
++	  "screen=find shows=Call_dPMR_2112356", 2, false },
++	{ "K dPMR dial: Home shows the number dialed", "nxdn dpmrch:2112345", "1 3 8 5 ok", "screen=home shows=2111385", 5, false },
++	{ "K dPMR dial: a number that can't be dialled", "nxdn dpmrch:2112345", "2 0 0 0 0 0 0",
++	  "screen=find hides=Call_dPMR", 7, false },
+ #endif
+ 	{ "K a key set to key lock", "", "lockkey", "locked=1", 1, false },
+ 	{ "K key lock unlocks too", "lockkey", "lockkey", "locked=0", 1, false },

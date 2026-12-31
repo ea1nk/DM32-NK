@@ -45,11 +45,9 @@ git -C build/eu fetch -q --depth=1 "$ROOT" "$SHA"
 	exit 1
 }
 
-rm -f "$OUT"/rfoundry-dm32-*.bin "$OUT"/rfoundry-dm32-*.json "$OUT"/SHA256SUMS
-mv "$NEW"/* "$OUT"/
-rmdir "$NEW"
-cd "$OUT"
-shasum -a 256 -c SHA256SUMS
+# Checked where it was made: a pair that fails its checksums or its modes never replaces the published one
+cd "$NEW"
+shasum -a 256 -c SHA256SUMS || { echo "checksums do not match" >&2; exit 1; }
 python3 - "rfoundry-dm32-$VERSION.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
@@ -63,5 +61,13 @@ print('version', d['version'], '| missing features:', missing or 'none', '| P25 
       '| satellites left out:', 'no' if sat else 'yes')
 sys.exit(1 if missing or p25 or sat else 0)
 PY
+if [ $? -ne 0 ]; then
+	echo "the image does not have the modes it should" >&2
+	exit 1
+fi
+cd "$ROOT"
+rm -f "$OUT"/rfoundry-dm32-*.bin "$OUT"/rfoundry-dm32-*.json "$OUT"/SHA256SUMS
+mv "$NEW"/* "$OUT"/
+rmdir "$NEW"
 echo "$OUT/rfoundry-dm32-$VERSION.json"
 echo "$OUT/rfoundry-dm32-$VERSION.bin"

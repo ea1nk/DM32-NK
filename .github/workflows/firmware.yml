@@ -2,8 +2,9 @@
 # Copyright (c) 2026 EA1NK
 # Every push and pull request builds the DM-32UV firmware and runs the full check (tools/fork/check.sh). Nothing is
 # published then.
-# A release is made only by hand (Actions > Firmware > Run workflow, with "release" ticked): both images, the normal one
-# (P25) and the EU one (TETRA receive in place of P25), without the AMBE codec and without ETSI's TETRA tables.
+# A release is made only by hand (Actions > Firmware > Run workflow, with "release" ticked): the normal image (P25), the
+# EU one (TETRA receive in place of P25) and, when it still fits the flash, the experimental all-in-one (P25 and
+# TETRA), without the AMBE codec and without ETSI's TETRA tables.
 #
 # Never fetches the stock firmware or any AMBE material: the toolchain bootstrap fetches only the compiler sources
 # (SOURCES_ONLY), the build uses no stock material, and tools/release.py refuses an image that reaches the codec.
@@ -17,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       release:
-        description: "Publish a release with both images"
+        description: "Publish a release with the images"
         type: boolean
         default: false
 
@@ -63,11 +64,13 @@ jobs:
       - name: Full check (build from scratch and every test)
         run: sh tools/fork/check.sh
 
-      - name: Package both images
+      - name: Package the images
         if: github.event_name == 'workflow_dispatch' && inputs.release
         run: |
           sh tools/fork/package.sh
           sh tools/fork/package_eu.sh
+          # The all-in-one has almost no flash to spare: a release goes on without it when it no longer fits
+          sh tools/fork/package_universal.sh || echo "::warning::the all-in-one image was not packaged (see build/logs)"
 
       - name: Publish the release
         if: github.event_name == 'workflow_dispatch' && inputs.release
@@ -80,7 +83,12 @@ jobs:
           mkdir -p dist
           cp build/release-local/*.bin build/release-local/*.json dist/
           cp build/release-local/eu/*.bin build/release-local/eu/*.json dist/
-          # The TETRA voice tools: ETSI's tables go into the EU image on the user's own computer
+          ALL_IN_ONE=no
+          if ls build/release-local/universal/*.bin >/dev/null 2>&1; then
+            cp build/release-local/universal/*.bin build/release-local/universal/*.json dist/
+            ALL_IN_ONE=yes
+          fi
+          # The TETRA voice tools: ETSI's tables go into the EU or all-in-one image on the user's own computer
           cp build/eu/tools/tetra_tables.py tools/fork/tetra_voice.py dist/
           (cd dist && sha256sum *.bin *.json *.py > SHA256SUMS)
           # The changelog: every commit since the last release's tag (the last commit alone if there is none)
@@ -95,10 +103,17 @@ jobs:
             fi
             echo
             echo "---"
-            echo "Two images for the Baofeng DM-32UV, built from ${GITHUB_SHA::8}, without the AMBE codec:"
-            echo "- normal (P25): the one without -eu in its name;"
-            echo "- EU (TETRA receive in place of P25): without ETSI's TETRA voice tables, which can't be distributed."
-            echo "  tetra_voice.py adds them on your own computer, from ETSI's ZIP: see \"TETRA voice\" in the README."
+            echo "Images for the Baofeng DM-32UV, built from ${GITHUB_SHA::8}, without the AMBE codec:"
+            echo "- normal (P25): the one without -eu or -universal in its name;"
+            echo "- EU (TETRA receive in place of P25): the -eu one;"
+            if [ "$ALL_IN_ONE" = yes ]; then
+              echo "- all-in-one (P25 and TETRA), **experimental**: the -universal one. It leaves almost no flash free;"
+              echo "  a later release may come without it."
+            else
+              echo "- no all-in-one image this time: it no longer fits the flash."
+            fi
+            echo "The EU and all-in-one images come without ETSI's TETRA voice tables, which can't be distributed."
+            echo "tetra_voice.py adds them on your own computer, from ETSI's ZIP: see \"TETRA voice\" in the README."
             echo
             echo "Read the legal notice in the README before transmitting."
             echo
