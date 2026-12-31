@@ -39,7 +39,7 @@ La imagen **todo en uno**, experimental, convierte una DM-32UV en lo que harían
 | dPMR | Kenwood NX-220E dPMR |
 | NXDN | Icom IC-F3161D |
 | M17 | Connect Systems CS7000 M17 |
-| P25 | Kenwood NX-5300 |
+| P25 fase 1 | Kenwood NX-5300 |
 
 Además: **TETRA** en recepción, **APRS** con iGate y digipeater, **buscas POCSAG** en transmisión (compatible con
 DAPNET) y en recepción con **FLEX** y **ERMES**, **ACARS** y **AIS**. Con flasher web y editor de codeplug propios. Las

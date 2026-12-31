@@ -1,5 +1,10 @@
 # P25 Phase 2 (TDMA)
 
+> [!NOTE]
+> **Not in DM32-NK's images.** Every DM32-NK release (normal, EU and all-in-one) has P25 Phase 1 only, conventional and
+> trunked. The Phase 2 build below comes from lyra's line and has not been tested in DM32-NK; DM32-NK's release
+> workflow does not build or publish it.
+
 ## Experimental radio build
 
 Build from a Linux checkout with the C-SKY toolchain installed.
@@ -8,7 +13,7 @@ Build from a Linux checkout with the C-SKY toolchain installed.
 python3 tools/build_current.py --p25-phase2
 ```
 
-The firmware workflow publishes the `p25-phase2-dm32` artifact and the matching `*-p25p2.bin` / `*.json`
+lyra's firmware workflow (not DM32-NK's) publishes the `p25-phase2-dm32` artifact and the matching `*-p25p2.bin` / `*.json`
 release assets with checksums. Their manifest uses variant `p25-phase2` and feature `P25_PHASE2`.
 The web flasher selects this experimental image by default; the standard profiles remain available.
 The Phase 2 image keeps M17 and omits DMR call replay. Its binary is unchanged by release packaging.
