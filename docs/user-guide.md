@@ -151,6 +151,8 @@ decodes:
 Tested with Motorola and Kenwood radios: IDs sent by this firmware were decoded by them, and IDs they sent were
 decoded by this firmware.
 
+The ID's deviation and spectrum, measured on the air: [mdc1200-measurements.md](mdc1200-measurements.md).
+
 ## DMR repeaters with restricted access (RAS)
 
 A repeater with RAS (restricted access to system) alters the checks of each call's header and embedded link control
