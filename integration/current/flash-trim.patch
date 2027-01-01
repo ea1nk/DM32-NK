@@ -1,0 +1,212 @@
+diff --git a/boards/dm32/board.mk b/boards/dm32/board.mk
+index 9bc75b8..520aa4c 100644
+--- a/boards/dm32/board.mk
++++ b/boards/dm32/board.mk
+@@ -14,6 +14,10 @@ BOARD_DIRS := boards/dm32 drivers/rf/rfbus drivers/rf/fd6818 drivers/rf/subaudio
+ # The 240x320 panel at full resolution in 16 colors (display_dm32.c): the frame buffer is 37.5 KB (2.5 KB under the
+ # 40 KB default) and has 320 rows
+ MCU_DEFS   += -DGFX_INDEXED=1 -DGFX_FB_BYTES=38400u -DGFX_MAX_ROWS=320u
++# Its only display: the drawing code for other sizes and depths is left out (gfx.h)
++MCU_DEFS   += -DGFX_FIXED_WIDTH=240 -DGFX_FIXED_HEIGHT=320 -DGFX_FIXED_BPP=4
++# memset(p, 0, n) without its second argument, in about 500 places
++MCU_DEFS   += -include boards/dm32/memzero.h
+ # The least time between two LCD bus bytes in ns (display_dm32.c, hardware-dm32.md 7.1). Empty: the first driver's
+ # wait after a byte, measured at start. 0, plain stores without a wait, drew clean on a DM-32UV at 37 ms a frame
+ # (the measured wait: 133 ms)
+diff --git a/boards/dm32/memzero.c b/boards/dm32/memzero.c
+new file mode 100644
+index 0000000..36cf15e
+--- /dev/null
++++ b/boards/dm32/memzero.c
+@@ -0,0 +1,8 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright (c) 2027 EA1NK
++#include "memzero.h"
++
++void *__attribute__((noinline)) memzero(void *p, size_t n)
++{
++	return __builtin_memset(p, 0, n);
++}
+diff --git a/boards/dm32/memzero.h b/boards/dm32/memzero.h
+new file mode 100644
+index 0000000..8efaec2
+--- /dev/null
++++ b/boards/dm32/memzero.h
+@@ -0,0 +1,17 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright (c) 2027 EA1NK
++// Included before every source of this board (board.mk): clearing memory is the commonest call in the image, and
++// without the 0 each one is an instruction shorter. Small fixed sizes stay with the compiler, which stores them in line
++#ifndef DM32_MEMZERO_H
++#define DM32_MEMZERO_H
++#ifndef __ASSEMBLER__
++#include <stddef.h>
++#include <string.h>
++
++void *memzero(void *p, size_t n);
++
++#define memset(p, v, n) \
++	(__builtin_constant_p(v) && (v) == 0 && !(__builtin_constant_p(n) && (n) <= 8) ? memzero((p), (n)) : \
++	 __builtin_memset((p), (v), (n)))
++#endif
++#endif
+diff --git a/core/ui/fmt.c b/core/ui/fmt.c
+index 81df2a7..a413b6e 100644
+--- a/core/ui/fmt.c
++++ b/core/ui/fmt.c
+@@ -48,6 +48,11 @@ void sb_str(sbuf_t *b, const char *s)
+ #endif
+ }
+ 
++void __attribute__((noinline)) sb_tr(sbuf_t *b, tr_id_t id)
++{
++	sb_str(b, tr(id));
++}
++
+ void sb_u32(sbuf_t *b, uint32_t v, int min_digits)
+ {
+ 	char tmp[10];
+diff --git a/core/ui/fmt.h b/core/ui/fmt.h
+index 449db17..15791d6 100644
+--- a/core/ui/fmt.h
++++ b/core/ui/fmt.h
+@@ -8,6 +8,7 @@
+ #include <stdint.h>
+ #include <stddef.h>
+ #include "hal_radio.h"
++#include "i18n.h"
+ 
+ // Appends to a fixed buffer, always terminated, silently truncated
+ typedef struct {
+@@ -20,6 +21,8 @@ void sb_init(sbuf_t *b, char *buf, size_t len);
+ // (i18n.h), whose length isn't known when the code is written
+ void str_copy(char *dst, size_t cap, const char *src);
+ void sb_str(sbuf_t *b, const char *s);
++// sb_str(b, tr(id)) in one call. tools/build_current.py writes sb_str(b, TR(KEY, "text")) this way in the build tree
++void sb_tr(sbuf_t *b, tr_id_t id);
+ void sb_chr(sbuf_t *b, char c);
+ // Unsigned decimal with at least min_digits digits (zero padded)
+ void sb_u32(sbuf_t *b, uint32_t v, int min_digits);
+diff --git a/core/ui/gfx.c b/core/ui/gfx.c
+index ef157d3..328b187 100644
+--- a/core/ui/gfx.c
++++ b/core/ui/gfx.c
+@@ -26,7 +26,14 @@ static void text_check(const char *s)
+ static uint8_t glyph_scratch[FONT_GLYPH_SCRATCH];
+ static uint32_t fb_words[GFX_FB_BYTES / 4];
+ static const hal_display_t *display;
+-static int width, height, bpp, stride;	// stride in bytes
++static int width, height, stride;	// stride in bytes
++#ifdef GFX_FIXED_HEIGHT
++enum { bpp = GFX_FIXED_BPP };
++_Static_assert(GFX_FIXED_WIDTH - CONFIG_DISPLAY_INSET_LEFT - CONFIG_DISPLAY_INSET_RIGHT >= 32 && gfx_height() >= 32,
++	       "the insets leave nothing to draw on");
++#else
++static int bpp;
++#endif
+ static int clip_x0, clip_y0, clip_x1, clip_y1;	// panel coordinates, x1, y1 exclusive
+ // The viewport (the board's safe area): every drawing call takes coordinates relative to it
+ static int ox, oy, vw, vh;
+@@ -152,7 +159,15 @@ bool gfx_init(const hal_display_t *disp)
+ 	display = disp;
+ 	width = disp->width;
+ 	height = disp->height;
++#ifdef GFX_FIXED_HEIGHT
++	if (width != GFX_FIXED_WIDTH || height != GFX_FIXED_HEIGHT || disp->bpp != GFX_FIXED_BPP) {
++		width = height = 0;
++		display = NULL;
++		return false;
++	}
++#else
+ 	bpp = disp->bpp;
++#endif
+ 	stride = bpp == 1 ? (width + 7) / 8 : bpp == 4 ? (width + 1) / 2 : width * 2;
+ 	if ((bpp != 1 && bpp != 16 && (bpp != 4 || !GFX_INDEXED || disp->flush_indexed == NULL)) ||
+ 	    (uint32_t)stride * (uint32_t)height > GFX_FB_BYTES || height > (int)GFX_MAX_ROWS) {
+@@ -190,8 +205,10 @@ void gfx_inset_x(int left, int right)
+ 	vw = vw_full - left - right;
+ 	gfx_clip_off();
+ }
++#ifndef GFX_FIXED_HEIGHT
+ int gfx_height(void) { return vh; }
+ int gfx_bpp(void) { return bpp; }
++#endif
+ const void *gfx_framebuffer(void) { return fb_words; }
+ 
+ void gfx_clip(int x, int y, int w, int h)
+diff --git a/core/ui/gfx.h b/core/ui/gfx.h
+index 7da272d..29f05ea 100644
+--- a/core/ui/gfx.h
++++ b/core/ui/gfx.h
+@@ -38,8 +38,15 @@ int gfx_width(void);
+ // Margins left and right for what is drawn next (styled Home panels): gfx_width() and x = 0 follow them, clipping
+ // too. gfx_inset_x(0, 0) restores the full viewport
+ void gfx_inset_x(int left, int right);
++#ifdef GFX_FIXED_HEIGHT
++// A build for one display (the board's file gives GFX_FIXED_WIDTH, _HEIGHT and _BPP): known to the compiler, which
++// leaves out what the other sizes and depths need. gfx_init refuses any other display
++#define gfx_height()	((int)GFX_FIXED_HEIGHT - CONFIG_DISPLAY_INSET_TOP - CONFIG_DISPLAY_INSET_BOTTOM)
++#define gfx_bpp()	GFX_FIXED_BPP
++#else
+ int gfx_height(void);
+ int gfx_bpp(void);
++#endif
+ const void *gfx_framebuffer(void);
+ 
+ // Drawing is clipped to this rectangle (and always to the screen)
+diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
+index ba148a0..77110c0 100644
+--- a/core/ui/ui_app.c
++++ b/core/ui/ui_app.c
+@@ -133,6 +133,11 @@ void ui_toast(const char *text)
+ 	dirty = true;
+ }
+ 
++void __attribute__((noinline)) ui_toast_tr(tr_id_t id)
++{
++	ui_toast(tr(id));
++}
++
+ bool ui_has_action(uint8_t action)
+ {
+ 	for (int i = 0; i < board.keymap_len; i++)
+diff --git a/core/ui/ui_nav.h b/core/ui/ui_nav.h
+index 2aa3bec..75cb095 100644
+--- a/core/ui/ui_nav.h
++++ b/core/ui/ui_nav.h
+@@ -201,6 +201,7 @@ void ui_backlight_hold(int16_t percent);
+ #endif
+ void ui_go_home(void);
+ void ui_toast(const char *text);
++void ui_toast_tr(tr_id_t id);	// ui_toast(tr(id)) in one call (fmt.h sb_tr)
+ #if CONFIG_SMART_NAV
+ // Smart Navigation (Yaesu's): a compass page pointing at a target. The source gives its name, and its position when
+ // known (false: none yet); the page asks again at every draw, so a station that moves is followed
+diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
+index 2983d3f..a04e335 100644
+--- a/core/ui/ui_screens.c
++++ b/core/ui/ui_screens.c
+@@ -95,7 +95,13 @@ static bool home_name_first;
+ 
+ bool ui_style_available(void)
+ {
++#ifdef GFX_FIXED_HEIGHT
++	_Static_assert(GFX_FIXED_BPP != 1 && GFX_FIXED_WIDTH - CONFIG_DISPLAY_INSET_LEFT - CONFIG_DISPLAY_INSET_RIGHT >= 200 &&
++		       gfx_height() >= 300, "the styled Homes need this much");
++	return true;
++#else
+ 	return gfx_bpp() != 1 && gfx_width() >= 200 && gfx_height() >= 300;
++#endif
+ }
+ 
+ void ui_visual_style_set(uint8_t style)
+@@ -161,7 +167,8 @@ static bool centered_home(void)
+ // so the 4 bpp panel's 16 entries keep room for anti-aliased edges (gfx.c PAL_SOLID_RESERVE)
+ static bool refined_ui(void)
+ {
+-	return ui_style == UI_STYLE_REFINED && ui_style_available();
++	// With only these two styles built (ui_style_built), it is the one or the other
++	return (CONFIG_UI_STYLES_ALL ? ui_style == UI_STYLE_REFINED : ui_style != UI_STYLE_CARDS) && ui_style_available();
+ }
+ 
+ static bool cards_ui(void)

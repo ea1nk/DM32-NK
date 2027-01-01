@@ -29,7 +29,7 @@ buscas, aviones y barcos, en una radio que cuesta una fracción de cualquiera de
 ## Todo en uno: siete radios en una
 
 La imagen **todo en uno**, experimental, convierte una DM-32UV en lo que harían siete equipos comerciales,
-**exprimiendo la flash al límite** (quedan menos de 100 bytes). Ocho modos de voz, en recepción y transmisión:
+**exprimiendo la flash al límite** (quedan menos de 4 KB). Ocho modos de voz, en recepción y transmisión:
 
 | Modo | El equipo al que sustituye |
 |---|---|
@@ -48,7 +48,7 @@ imágenes normal y EU siguen, con sitio de sobra: [lo que lleva cada imagen](#tr
 ## Tres imágenes: normal (P25), EU y todo en uno
 
 La radio tiene 880 KB de flash. Las imágenes normal y EU solo se diferencian en P25 o TETRA; todo lo demás está en las
-dos. La **todo en uno** lleva las dos cosas **exprimiendo la flash al límite**: quedan menos de 100 bytes libres, así
+dos. La **todo en uno** lleva las dos cosas **exprimiendo la flash al límite**: quedan menos de 4 KB libres, así
 que es **experimental**, y una release futura puede salir sin ella si un cambio ya no cabe. El seguimiento de satélites
 no está en ninguna: solo calculaba los pases, sin corregir el Doppler en los dos receptores, y su sitio fue para el resto.
 
@@ -65,12 +65,12 @@ no está en ninguna: solo calculaba los pases, sin corregir el Doppler en los do
 | Hotspot (MMDVM), red por USB | ✅ | ✅ | ✅ |
 | **P25** fase 1, convencional y trunking | ✅ | ❌ | ✅ |
 | Recepción **TETRA**, TMO y DMO, con estados y mensajes de texto (SDS) | ❌ | ✅ | ✅ |
-| Flash libre | unos 51 KB | unos 33 KB | menos de 100 bytes |
+| Flash libre | unos 55 KB | unos 37 KB | menos de 4 KB |
 | Nombre de la imagen | `rfoundry-dm32-<versión>.bin` | `…-eu.bin` | `…-universal.bin` |
 
 **Por qué:** P25 es el estándar de emergencias de América y en Europa apenas se oye. TETRA es el estándar profesional
 de Europa. Cada una de las dos imágenes principales deja fuera el que su usuario no va a oír: elígela según dónde vivas.
-Coge la todo en uno si quieres las dos y aceptas una imagen sin sitio para lo que venga.
+Coge la todo en uno si quieres las dos y aceptas una imagen con poco sitio para lo que venga.
 
 La voz TETRA necesita las tablas de ETSI, que no se pueden redistribuir: el flasher web las añade en tu navegador.
 [Cómo, y las otras formas](docs/nk/voz-tetra.md).
@@ -136,7 +136,7 @@ Todo, pantalla a pantalla: **[funciones](docs/nk/funciones.md)**.
 
 - [Guía de uso](docs/guia.md): P25 troncal, WIRES-X, escaneo, Morse, satélites, D-STAR, AES-256, PIN y más · [User guide (en inglés)](docs/user-guide.md)
 - [AIS](docs/ais.md) · [Recepción TETRA](docs/tetra-rx.md) · [Por qué no se puede transmitir TETRA](docs/tetra-tx-limites.md) · [Filtro de transmisión dPMR](docs/dpmr-filtro-tx.md) · [Estilos visuales](docs/estilos/README.md) · [La radio como hotspot](docs/radio-as-hotspot.md)
-- [Avisos POCSAG desde la radio](docs/pocsag-tx.md) · [Flash y RAM de cada cambio del 29-12-2026](docs/tamanos-2026-12-29.md): los catálogos de idioma y los formatos del enlace de depuración codificados por pares, 31 KB menos; la revisión del código del 30-12-2026
+- [Avisos POCSAG desde la radio](docs/pocsag-tx.md) · [Flash y RAM de cada cambio del 29-12-2026](docs/tamanos-2026-12-29.md): los catálogos de idioma y los formatos del enlace de depuración codificados por pares, 31 KB menos; la revisión del código del 30-12-2026 · [Flash: los cambios del 1-1-2027](docs/tamanos-2027-01-01.md): 3,8 KB menos en la todo en uno, sin quitar nada
 - [Mediciones con un HackRF](docs/mediciones/LEEME.md) · [VDL2: por qué en esta radio no decodifica](docs/vdl2-limites.md)
 - [Preparar el compilador](docs/build.md) · [Recuperación](docs/recovery.md) · [Licencias y procedencia](docs/licenses.md)
 

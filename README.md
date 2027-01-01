@@ -29,7 +29,7 @@ aircraft and ships, in a radio that costs a fraction of any one of the radios it
 ## All-in-one: seven radios in one
 
 The experimental **all-in-one** image turns one DM-32UV into what would take seven commercial radios, **pushing the
-flash to the limit** (under 100 bytes left). Eight voice modes, receive and transmit:
+flash to the limit** (under 4 KB left). Eight voice modes, receive and transmit:
 
 | Mode | The radio it stands in for |
 |---|---|
@@ -48,7 +48,7 @@ images stay, with room to spare: [what each image has](#three-images-normal-p25-
 ## Three images: normal (P25), EU and all-in-one
 
 The radio has 880 KB of flash. The normal and EU images differ only in P25 against TETRA; everything else is in both.
-The **all-in-one** image has both, **pushing the flash to the limit**: under 100 bytes are left, so it is
+The **all-in-one** image has both, **pushing the flash to the limit**: under 4 KB are left, so it is
 **experimental**, and a later release may come without it if a change no longer fits. Satellite tracking is in none: it
 only predicted passes, without correcting the Doppler on both receivers, and its room went to the rest.
 
@@ -65,12 +65,12 @@ only predicted passes, without correcting the Doppler on both receivers, and its
 | Hotspot (MMDVM), network over USB | ✅ | ✅ | ✅ |
 | **P25** Phase 1, conventional and trunked | ✅ | ❌ | ✅ |
 | **TETRA** receive, TMO and DMO, with statuses and text messages (SDS) | ❌ | ✅ | ✅ |
-| Flash left free | about 51 KB | about 33 KB | under 100 bytes |
+| Flash left free | about 55 KB | about 37 KB | under 4 KB |
 | Image name | `rfoundry-dm32-<version>.bin` | `…-eu.bin` | `…-universal.bin` |
 
 **Why:** P25 is the public safety standard of the Americas and is hardly heard in Europe. TETRA is Europe's
 professional standard. Each of the two main images gives up the one its user won't hear: choose it by where you live.
-Take the all-in-one if you want both and accept an image with no room left for what comes next.
+Take the all-in-one if you want both and accept an image with little room left for what comes next.
 
 TETRA's voice needs ETSI's tables, which can't be redistributed: the web flasher adds them in your browser.
 [How, and the other ways](docs/nk/tetra-voice.md).
@@ -136,7 +136,7 @@ Everything, screen by screen: **[features](docs/nk/features.md)**.
 - [User guide](docs/user-guide.md) · [Usage guide](docs/usage-guide.md)
 - [AIS](docs/ais.md) · [TETRA receive](docs/tetra-receive.md) · [Why TETRA can't be transmitted](docs/tetra-tx-limits.md) · [dPMR transmit filter](docs/dpmr-tx-filter.md) · [The radio as a hotspot](docs/radio-as-hotspot.md)
 - [Measurements with a HackRF](docs/mediciones/README.md) · [VDL2: why it does not decode on this radio](docs/vdl2-limits.md)
-- [POCSAG pages from the radio](docs/pocsag-transmit.md) · [Flash and RAM of each change on 2026-12-29](docs/sizes-2026-12-29.md): the language tables and the debug link's formats byte-pair coded, 31 KB less; the 2026-12-30 code review
+- [POCSAG pages from the radio](docs/pocsag-transmit.md) · [Flash and RAM of each change on 2026-12-29](docs/sizes-2026-12-29.md): the language tables and the debug link's formats byte-pair coded, 31 KB less; the 2026-12-30 code review · [Flash: the changes of 2027-01-01](docs/sizes-2027-01-01.md): 3.8 KB less in the all-in-one, nothing left out
 - [Visual styles](docs/estilos/styles.md)
 - [Toolchain set-up](docs/build.md) · [Recovery](docs/recovery.md) · [Licenses and provenance](docs/licenses.md)
 

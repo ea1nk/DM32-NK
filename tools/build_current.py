@@ -1121,6 +1121,10 @@ def main():
 	# MDC-1200 on 12.5 kHz goes out at the 25 kHz level: the modulator halves the deviation there already, so halving
 	# the level as well left the ID at 0.68 kHz peak (measured; 2.7 kHz on 25 kHz)
 	run('git', 'apply', '--binary', PATCH_DIR / 'mdc-tx-level.patch', cwd=tree)
+	# Flash the image doesn't need: drawing code for displays this radio doesn't have, sb_str(b, tr(x)) and
+	# ui_toast(tr(x)) in one call, and memset with 0 (docs/sizes-2027-01-01.md)
+	run('git', 'apply', '--binary', PATCH_DIR / 'flash-trim.patch', cwd=tree)
+	run(sys.executable, ROOT / 'tools/fold_text_calls.py', tree)
 	version = out('git', 'rev-parse', '--short=8', 'HEAD', cwd=ROOT)
 	git_time = out('git', 'log', '-1', '--format=%ct', 'HEAD', cwd=ROOT)
 	p25_phase2_options = ()
