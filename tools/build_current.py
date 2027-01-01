@@ -1114,6 +1114,10 @@ def main():
 	# a CSF address with the rest our own (TS 102 490 annex A.3.4.1.2, abbreviated dialling); OK makes it what PTT calls
 	# as a temporary change (Back or another channel undoes it)
 	run('git', 'apply', '--binary', PATCH_DIR / 'dpmr-dial.patch', cwd=tree)
+	# MDC-1200 (DM32-NK issue 2): the ID heard shows on every Home style (only the plain one drew it), the FM VFO and
+	# channels without an MDC ID type decode too with Settings > Modes > FM > MDC decode (bit 2 of rs_fm_mdc_when), and
+	# the radio-wide unit ID is typed and shown in hex, as the channel's and as other radios show it
+	run('git', 'apply', '--binary', PATCH_DIR / 'fm-mdc-show-decode.patch', cwd=tree)
 	version = out('git', 'rev-parse', '--short=8', 'HEAD', cwd=ROOT)
 	git_time = out('git', 'log', '-1', '--format=%ct', 'HEAD', cwd=ROOT)
 	p25_phase2_options = ()

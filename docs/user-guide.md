@@ -125,7 +125,15 @@ transmitting. Set it per channel, in the radio's channel menu:
 | Own ID | the unit ID, 4 hex digits (0001-FFFF). The keys type the digits, the knob or ▲▼ steps the last one through A-F |
 | Decode IDs | show the MDC-1200 ID of whoever transmits on the channel. Independent of sending: a channel can send, decode, both or neither |
 
-There is no radio-wide MDC-1200 ID: a channel without an ID sends nothing. The burst lasts about 0.2 s and the
+The FM VFO, and FM channels whose ID type is Off, use the radio-wide rows in Settings > Modes > FM instead:
+
+| Row | Values |
+|---|---|
+| MDC PTT ID | as Send ID above; off by default |
+| MDC unit ID | 4 hex digits, as on a channel. Until January 2027 this row was in decimal: 1981 typed there went out as 07BD. Check the ID after updating |
+| MDC decode | as Decode IDs above; off by default |
+
+The burst lasts about 0.2 s and the
 microphone is muted while it plays, so with the ID at the start wait a moment after pressing PTT (about 0.3 s)
 before talking.
 
