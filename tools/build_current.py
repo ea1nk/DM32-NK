@@ -1118,6 +1118,9 @@ def main():
 	# channels without an MDC ID type decode too with Settings > Modes > FM > MDC decode (bit 2 of rs_fm_mdc_when), and
 	# the radio-wide unit ID is typed and shown in hex, as the channel's and as other radios show it
 	run('git', 'apply', '--binary', PATCH_DIR / 'fm-mdc-show-decode.patch', cwd=tree)
+	# MDC-1200 on 12.5 kHz goes out at the 25 kHz level: the modulator halves the deviation there already, so halving
+	# the level as well left the ID at 0.68 kHz peak (measured; 2.7 kHz on 25 kHz)
+	run('git', 'apply', '--binary', PATCH_DIR / 'mdc-tx-level.patch', cwd=tree)
 	version = out('git', 'rev-parse', '--short=8', 'HEAD', cwd=ROOT)
 	git_time = out('git', 'log', '-1', '--format=%ct', 'HEAD', cwd=ROOT)
 	p25_phase2_options = ()

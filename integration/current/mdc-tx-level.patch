@@ -1,0 +1,62 @@
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index 1783621..0b29b6e 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -7414,9 +7414,9 @@ enum { MDC_OFF = 0, MDC_PRE_WAIT, MDC_PRE, MDC_POST };	// radio_sm_t.mdc_phase
+ #define RADIO_MDC_PRETIME_MS		100u
+ #define RADIO_MDC_PRETIME_TONE_MS	300u
+ #define RADIO_MDC_SEND_MAX_MS		600u	// a burst is 173 ms: a sender still busy by now is stuck
+-// hal_afsk_t level: about 3 kHz peak on a 25 kHz channel, half that on 12.5 kHz
+-#define RADIO_MDC_LEVEL_25K		50u
+-#define RADIO_MDC_LEVEL_12K5		25u
++// hal_afsk_t level on both bandwidths: about 3 kHz peak on a 25 kHz channel, and the modulator itself halves it on
++// 12.5 kHz (half the level there too gave a quarter: 0.68 kHz against 2.7 kHz, BENCH 2027-01-01)
++#define RADIO_MDC_LEVEL			50u
+ 
+ static void fm_released(radio_sm_t *sm, bool roger, bool keyed, uint32_t now_ms);
+ 
+@@ -7456,8 +7456,7 @@ static bool mdc_send(radio_sm_t *sm, uint8_t when, uint8_t phase, uint32_t now_m
+ 	uint8_t arg = when == CODEPLUG_ANI_POST ? MDC1200_ARG_PTT_POST : MDC1200_ARG_PTT_PRE;
+ 	uint8_t *tones = mdc_tone_buf();
+ 	uint16_t n = mdc1200_tones(MDC1200_OP_PTT_ID, arg, id, tones);
+-	uint8_t level = sm->view.ch.bw == RADIO_BW_25K ? RADIO_MDC_LEVEL_25K : RADIO_MDC_LEVEL_12K5;
+-	if (!board.afsk->tx_start(tones, n, MDC1200_BAUD, MDC1200_MARK_HZ, MDC1200_SPACE_HZ, level)) {
++	if (!board.afsk->tx_start(tones, n, MDC1200_BAUD, MDC1200_MARK_HZ, MDC1200_SPACE_HZ, RADIO_MDC_LEVEL)) {
+ 		sm->mdc_phase = MDC_OFF;
+ 		return false;
+ 	}
+diff --git a/docs/spec/radio-features.md b/docs/spec/radio-features.md
+index 91675dd..60dc26e 100644
+--- a/docs/spec/radio-features.md
++++ b/docs/spec/radio-features.md
+@@ -535,7 +535,7 @@ the switch needs `CONFIG_APRS`. The microphone is muted while a burst plays; the
+ | --- | --- |
+ | Start burst | after the carrier has been up 100 ms, 300 ms on a channel with a TX tone (the far squelch opens first) |
+ | End burst | at PTT release, before the classic roger beep and the sub-audio tail. Only when the user lets go: not at the time-out or after a 1750 Hz burst |
+-| Level | `hal_afsk_t` level 50 on a 25 kHz channel (the board's nominal, about 3 kHz peak), 25 on 12.5 kHz |
++| Level | `hal_afsk_t` level 50 on both bandwidths: the board's nominal, about 3 kHz peak on a 25 kHz channel. On 12.5 kHz the modulator halves the deviation itself |
+ | MDC roger | sends the same end burst, including in the FM VFO. It takes the channel MDC unit ID or the configured fallback. A zero ID sends nothing. It replaces the classic tone pair and shares the channel end burst |
+ | PTT released during the start burst | the burst is cut; the end burst (if set) follows |
+ | PTT pressed again during the end burst | the burst is cut and the transmission goes on, with no second start burst |
+diff --git a/tests/host/aprsRadioTest.c b/tests/host/aprsRadioTest.c
+index 61240c6..83941e6 100644
+--- a/tests/host/aprsRadioTest.c
++++ b/tests/host/aprsRadioTest.c
+@@ -2438,7 +2438,7 @@ static void test_mdc_ptt_id(void)
+ 	run(RADIO_POLL_MS);
+ 	CHECK(sm.view.state == RS_IDLE && !hw.keyed && hw.starts == 1);	// nothing at the end
+ 
+-	// A 12.5 kHz channel: half the level. With a TX tone the far squelch needs longer
++	// A 12.5 kHz channel: the same level, the modulator halves it. With a TX tone the far squelch needs longer
+ 	mdc_channel(CODEPLUG_ANI_PRE, 0x0001);
+ 	chan.bw = RADIO_BW_12K5;
+ 	chan.tx_tone = (subtone_t){ TONE_CTCSS, 1000 };
+@@ -2447,7 +2447,7 @@ static void test_mdc_ptt_id(void)
+ 	run(275);
+ 	CHECK(hw.starts == 0);
+ 	run(25);
+-	CHECK(hw.starts == 1 && mdc_sent(MDC1200_ARG_PTT_PRE, 0x0001) && hw.level == 25);
++	CHECK(hw.starts == 1 && mdc_sent(MDC1200_ARG_PTT_PRE, 0x0001) && hw.level == 50);
+ 	req(RREQ_PTT, 0);		// let go during the burst: it is cut, the transmission ends
+ 	CHECK(hw.stops == 1 && sm.view.state == RS_IDLE);
+ 
