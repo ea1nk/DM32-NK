@@ -1,0 +1,143 @@
+diff --git a/drivers/modem/hrc7000/hrc7000_air.c b/drivers/modem/hrc7000/hrc7000_air.c
+index 7cc2990..832732b 100644
+--- a/drivers/modem/hrc7000/hrc7000_air.c
++++ b/drivers/modem/hrc7000/hrc7000_air.c
+@@ -127,6 +127,17 @@ static bool fm_ram_path(const air_profile_t *p)
+ {
+ 	return gmsk_profile(p) || raw_2400(p) || pocsag_profile(p);
+ }
++
++// ... on this radio. RF-B plays the samples with the board's own modulation bytes, so C4FM's peaks can't be given more
++// headroom there (P25_BIAS_HZ): its P25 goes through the chip's 4FSK path
++static bool tx_ram_path(const hrc7000_air_t *a)
++{
++#if CONFIG_DPMR_TX && CONFIG_P25
++	if (a->dev->gmsk_rfb_raw && p25_profile(a->p))
++		return false;
++#endif
++	return fm_ram_path(a->p);
++}
+ #endif
+ 
+ uint32_t hrc7000_air_tx_fit(const air_profile_t *p)
+@@ -472,9 +483,12 @@ enum { FSK4_TAIL = TX2400_TAPS + 2u, FSK4_LIMIT = 8u };
+ #if CONFIG_DPMR_TX && CONFIG_P25
+ #include "hrc7000_tx4800.inc"
+ // C4FM's peaks: 1 % of samples past 3 kHz, the worst run about 4.1 kHz (the outer symbol 1800 Hz and the shaper's
+-// overshoot, from the table). 15 lets them through on the scale above (5 about 1.4 kHz, 8 about 2.2 kHz). The level is
+-// RF-A's measured scale; RF-B takes dPMR's unmeasured 17/21
+-enum { P25_LIMIT = 15u };
++// overshoot, from the table). 15 lets them through on the scale above (5 about 1.4 kHz, 8 about 2.2 kHz).
++// The table is for D-STAR's 1200 Hz setting of the modulation bytes, and there the chip's sample path drops to about
++// zero past some 2.9 kHz: up to four symbols of every frame sync were wrong, more than this firmware's receiver takes
++// with soft values, and about 3 bits of each voice frame (measured on the air, 2027-01-02). As for POCSAG, the bytes
++// are scaled to P25_BIAS_HZ and the samples down by the same
++enum { P25_LIMIT = 15u, P25_BIAS_HZ = 3000u };
+ #endif
+ 
+ #if CONFIG_POCSAG_TX
+@@ -540,16 +554,18 @@ static int8_t gmsk_next_symbol(hrc7000_air_t *a, uint32_t t)
+ #if CONFIG_DPMR_TX
+ // 2400 symbols/s at 8 kHz: each sample is 3/10 of a symbol on, phase in tenths of a symbol since the newest. The table
+ // is in counts for 1050 Hz on RF-A, measured on the air (gen_tx2400.py); RF-B takes 17/21 of it, the ratio D-STAR's
+-// two tables have (not measured on an RF-B radio). P25 at 4800: 6/10 of a symbol a sample, its own table (1800 Hz)
++// two tables have (not measured on an RF-B radio). P25 at 4800, RF-A: 6/10 of a symbol a sample, its own table (1800 Hz)
+ static void fsk4_fill(hrc7000_air_t *a, uint8_t half, uint32_t t)
+ {
+-	const int32_t num = a->dev->gmsk_rfb_raw ? 17 : 1, den = a->dev->gmsk_rfb_raw ? 21 : 1;
++	int32_t num = a->dev->gmsk_rfb_raw ? 17 : 1, den = a->dev->gmsk_rfb_raw ? 21 : 1;
+ 	const int32_t (*pulse)[TX2400_TAPS] = tx2400_dpmr;
+ 	unsigned step = 3u;
+ #if CONFIG_P25
+ 	if (a->gmsk.p25) {
+ 		pulse = tx4800_p25;
+ 		step = 6u;
++		num = 1200;		// RF-A only (tx_ram_path)
++		den = P25_BIAS_HZ;
+ 	}
+ #endif
+ 	volatile uint8_t *ram = gmsk_ram(a, half);
+@@ -1199,7 +1215,7 @@ bool hrc7000_air_tx_begin(hrc7000_air_t *a)
+ 		air_profile_t mod = *a->p;
+ 		bool own_path = false;
+ #if CONFIG_DSTAR_TX_GMSK
+-		own_path = fm_ram_path(a->p);
++		own_path = tx_ram_path(a);
+ #endif
+ 		if (!own_path && a->dev->dmr_dev_hz != 0u) {
+ 			// The board's DMR bytes give another outer deviation than the driver's measurement: scale to it
+@@ -1207,15 +1223,19 @@ bool hrc7000_air_tx_begin(hrc7000_air_t *a)
+ 			mod.dev_outer_hz = (uint16_t)(d > 0xFFFFu ? 0xFFFFu : d);
+ 		}
+ #if CONFIG_DSTAR_TX_GMSK
+-		if (raw_2400(a->p)) {
+-			mod.dev_outer_hz = 1200u;	// the 2400 and 4800 tables' counts are for D-STAR's setting
++		if (own_path && raw_2400(a->p)) {
++			mod.dev_outer_hz = 1200u;	// the 2400 table's counts are for D-STAR's setting
++#if CONFIG_DPMR_TX && CONFIG_P25
++			if (p25_profile(a->p))
++				mod.dev_outer_hz = P25_BIAS_HZ;	// larger modulation bytes, smaller samples (fsk4_fill)
++#endif
+ 		}
+ #if CONFIG_POCSAG_TX
+ 		if (pocsag_profile(a->p)) {
+ 			mod.dev_outer_hz = NRZ_BIAS_HZ;	// NRZ on RF-A: larger modulation bytes, smaller samples (nrz_fill)
+ 		}
+ #endif
+-		if (!(a->dev->gmsk_rfb_raw && fm_ram_path(a->p)))
++		if (!(a->dev->gmsk_rfb_raw && own_path))
+ #endif
+ 			w(a, C7_RF_MOD_BIAS, hrc7000_air_mod_bias(&mod, a->mod_bias));
+ 		a->t_begin = now(a);
+@@ -1224,7 +1244,7 @@ bool hrc7000_air_tx_begin(hrc7000_air_t *a)
+ 		a->pa = false;
+ 		a->tx = HRC7000_AIR_START;
+ #if CONFIG_DSTAR_TX_GMSK
+-		if (fm_ram_path(a->p)) {
++		if (own_path) {
+ 			gmsk_begin(a);
+ 			unlock(a);
+ 			return true;
+diff --git a/tests/host/hrc7000AirTest.c b/tests/host/hrc7000AirTest.c
+index b487f24..63b62c8 100644
+--- a/tests/host/hrc7000AirTest.c
++++ b/tests/host/hrc7000AirTest.c
+@@ -1083,12 +1083,14 @@ static void test_gmsk_raw(bool rf_a)
+ 
+ #if CONFIG_DPMR_TX
+ // P25 C4FM through the FM sample RAM: its raised cosine and inverse sinc shaper at 4800 symbols/s, 6/10 of a symbol a
+-// sample, not the chip's DMR pulse
++// sample, not the chip's DMR pulse. Samples small enough for the chip's sample path, the modulation bytes larger by the
++// same: at D-STAR's setting its peaks came out as zero on the air. RF-B keeps the chip's 4FSK path
+ static void test_p25_raw(bool rf_a)
+ {
+ 	setup();
+ 	dev.gmsk_rfb_raw = !rf_a;
+ 	dev.gmsk_rfa_raw = rf_a;
++	dev.dmr_dev_hz = 0;
+ 	prof.sym_rate = 4800;
+ 	prof.levels = 4;
+ 	prof.shape = AIR_SHAPE_C4FM;
+@@ -1105,12 +1107,21 @@ static void test_p25_raw(bool rf_a)
+ 	memset(d.syms, 0xFF, 12);
+ 	CHECK(hrc7000_air_tx_queue(A, &d));
+ 	CHECK(hrc7000_air_tx_begin(A));
++	air_profile_t mod = prof;
++	if (!rf_a) {
++		CHECK(!dev.gmsk_raw_active && REG(C7_WORK_MODE) != C7_WORK_MODE_FM);
++		CHECK(REG(C7_RF_MOD_BIAS) == hrc7000_air_mod_bias(&mod, DMR_MOD_BIAS));
++		hrc7000_air_close(A, true);
++		return;
++	}
+ 	CHECK(dev.gmsk_raw_active && REG(C7_WORK_MODE) == C7_WORK_MODE_FM && REG(C7_FM_PTT) == 1);
+ 	CHECK((REG(C7_FM_DEV_COEF) >> 16) == 15u);	// the limiter above C4FM's peaks
++	mod.dev_outer_hz = 3000;
++	CHECK(REG(C7_RF_MOD_BIAS) == hrc7000_air_mod_bias(&mod, DMR_MOD_BIAS));
+ 	fm_tx_half(2);
+ 	fm_tx_half(1);
+ 	const uint8_t *ram = &buf[C7_TX_RAM + 0x30u];
+-	const int outer = rf_a ? 4193 : 3394;	// 1800 Hz on RF-A's measured scale (gen_tx2400.py --p25), RF-B 17/21
++	const int outer = 4193 * 1200 / 3000;	// 1800 Hz on RF-A's measured scale (gen_tx2400.py --p25), at 3000 Hz's bytes
+ 	int max = 0;
+ 	for (unsigned i = 0; i < HALF; i++) {
+ 		int16_t v = (int16_t)((uint16_t)ram[2u * i] << 8 | ram[2u * i + 1u]);

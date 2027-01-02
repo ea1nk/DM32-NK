@@ -1124,6 +1124,11 @@ def main():
 	# Flash the image doesn't need: drawing code for displays this radio doesn't have, sb_str(b, tr(x)) and
 	# ui_toast(tr(x)) in one call, and memset with 0 (docs/sizes-2027-01-01.md)
 	run('git', 'apply', '--binary', PATCH_DIR / 'flash-trim.patch', cwd=tree)
+	# P25 transmit: p25-tx-filter.patch's peaks were past what the chip's FM sample path takes, and came out as zero (up
+	# to four wrong symbols in each frame sync). Smaller samples and larger modulation bytes, as POCSAG's; RF-B goes back
+	# to the chip's 4FSK path. Its lines are beside pocsag-tx.patch's, which the Phase 2 build leaves out
+	if not args.p25_phase2:
+		run('git', 'apply', '--binary', PATCH_DIR / 'p25-tx-peaks.patch', cwd=tree)
 	run(sys.executable, ROOT / 'tools/fold_text_calls.py', tree)
 	version = out('git', 'rev-parse', '--short=8', 'HEAD', cwd=ROOT)
 	git_time = out('git', 'log', '-1', '--format=%ct', 'HEAD', cwd=ROOT)

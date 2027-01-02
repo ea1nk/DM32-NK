@@ -17,6 +17,17 @@ Two transmitters compared: `c63cf904`, where P25 went out through the radio chip
 `bd74c3b1`, where it goes out through this line's own sample path with the standard's C4FM pulse (raised cosine 0.2 and
 the inverse sinc shaper, TIA-102.BAAA 9.3-9.4).
 
+> [!NOTE]
+> **Correction, 2027-01-02.** The C4FM transmitter measured below (`bd74c3b1`) had a fault this page missed. The signal's
+> peaks, past about 2.9 kHz, were lost inside the radio chip: up to four symbols of every frame sync came out wrong, and
+> about 3 bits of each voice frame. The error figure hides it, because a wrong symbol lands near another level and counts
+> as that one; and the independent receiver used here tolerated it. A receiver with a stricter sync, this firmware's own
+> among them, may not open. Fixed by giving the peaks room (smaller samples, larger modulation setting). Captured again
+> at 433.475 MHz and decoded with this firmware's own receiver code: every sync found, 0 bit errors in 171 voice frames,
+> levels ±1784 to ±1865 Hz and ±584 to ±644 Hz. With one same script, the rms error against the outer level went from
+> 5.1 % to between 2.5 and 4.4 % (three captures). Radios with the other RF section (RF-B), which I can't measure, go
+> back to the chip's 4FSK path. The table below is the one from December.
+
 **How the error is measured.** A C4FM transmitter boosts the high frequencies on purpose (the inverse sinc shaper) so
 that a P25 receiver, which integrates each symbol, gets a clean raised cosine. The levels and the error below come from
 that receiver: the discriminator integrated over one symbol, the best sampling instant, four levels by clustering. An

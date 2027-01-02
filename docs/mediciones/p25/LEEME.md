@@ -17,6 +17,18 @@ Se comparan dos transmisores: `c63cf904`, donde P25 salía por el camino 4FSK de
 `bd74c3b1`, donde sale por el camino de muestras propio de esta línea con el pulso C4FM de la norma (coseno alzado 0,2 y
 el corrector de sinc, TIA-102.BAAA 9.3-9.4).
 
+> [!NOTE]
+> **Corrección, 2 de enero de 2027.** El transmisor C4FM medido abajo (`bd74c3b1`) tenía un fallo que esta página no vio.
+> Los picos de la señal, por encima de unos 2,9 kHz, se perdían dentro del chip de la radio: salían mal hasta cuatro
+> símbolos de cada sincronismo de trama y unos 3 bits de cada trama de voz. La cifra de error lo oculta, porque un símbolo
+> equivocado cae cerca de otro nivel y cuenta como ese; y el receptor independiente usado aquí lo toleraba. Un receptor
+> con un sincronismo más estricto, el de este mismo firmware entre ellos, puede no abrir. Se corrige dando sitio a los
+> picos (muestras más pequeñas y un ajuste de modulación mayor). Capturado de nuevo en 433,475 MHz y decodificado con el
+> código de recepción del propio firmware: todos los sincronismos encontrados, 0 bits erróneos en 171 tramas de voz,
+> niveles de ±1784 a ±1865 Hz y de ±584 a ±644 Hz. Con un mismo script, el error rms respecto al nivel exterior pasó del
+> 5,1 % a entre el 2,5 y el 4,4 % (tres capturas). Las radios con la otra sección de RF (RF-B), que no puedo medir,
+> vuelven al camino 4FSK del chip. La tabla de abajo es la de diciembre.
+
 **Cómo se mide el error.** Un transmisor C4FM realza los agudos a propósito (el corrector de sinc) para que un receptor
 P25, que integra cada símbolo, reciba un coseno alzado limpio. Los niveles y el error de abajo salen de ese receptor: el
 discriminador integrado durante un símbolo, el mejor instante de muestreo y cuatro niveles por agrupamiento. Una señal
