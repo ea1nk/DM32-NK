@@ -92,11 +92,17 @@ TETRA's voice needs ETSI's tables, which can't be redistributed: the web flasher
 
 ## Install
 
-1. Put the radio in update mode: with it off, hold **PTT + SK1** while switching it on (green LED).
+1. Connect the programming cable to the computer and to the radio.
 2. Open the **[DM32-NK web flasher](https://ea1nk.github.io/DM32-NK-CPS/en/flash/)** in Chrome or Edge and choose
    **Install** (or **Update** on a radio that already runs it). It offers the images of the latest
    [release](../../releases), **Standard · P25**, **EU · TETRA** or the **all-in-one** (experimental), and checks their size and SHA-256 before writing.
-3. When it finishes, switch the radio off and on.
+3. Follow the steps on the page. The first time, it asks you to switch the radio off and then on **without holding any
+   key**: the screen stays black while it saves the backup and takes the codec. With DM32-NK already installed, there is
+   no key to press.
+4. When it finishes, switch the radio off and on.
+
+> **Do not start with PTT + SK1 (green LED).** That is Baofeng's update mode: it erases the firmware and the codec, and
+> allows no backup. Use it only if the flasher offers it because the other way fails.
 
 An image you built yourself, or one from an older release: in the same flasher, **Use my own firmware build**, with the
 `.bin` and its `.json`.

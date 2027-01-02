@@ -92,12 +92,17 @@ La voz TETRA necesita las tablas de ETSI, que no se pueden redistribuir: el flas
 
 ## Instalar
 
-1. Pon la radio en modo actualización: apagada, mantén **PTT + SK1** al encenderla (LED verde).
+1. Conecta el cable de programación al ordenador y a la radio.
 2. Abre el **[flasher web de DM32-NK](https://ea1nk.github.io/DM32-NK-CPS/flash/)** en Chrome o Edge y elige
    **Instalar** (o **Actualizar** si la radio ya lo lleva). Ofrece las imágenes de la última
    [versión publicada](../../releases), **Normal · P25**, **EU · TETRA** o la **todo en uno** (experimental), y comprueba su tamaño y su SHA-256 antes de
    escribir.
-3. Al terminar, apaga y enciende la radio.
+3. Sigue los pasos de la página. La primera vez te pide apagar la radio y encenderla **sin pulsar ninguna tecla**: la
+   pantalla se queda negra mientras guarda el respaldo y toma el códec. Con DM32-NK ya instalado, no hay que pulsar nada.
+4. Al terminar, apaga y enciende la radio.
+
+> **No empieces con PTT + SK1 (LED verde).** Es el modo de actualización de Baofeng: borra el firmware y el códec, y no
+> permite hacer el respaldo. Úsalo solo si el flasher te lo propone porque la otra vía falla.
 
 Una imagen que compilaste tú, o la de una versión anterior: en el mismo flasher, **Usar mi propia compilación del
 firmware**, con el `.bin` y su `.json`.
