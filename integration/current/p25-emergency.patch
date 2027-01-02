@@ -1,0 +1,1021 @@
+diff --git a/core/debuglink/debuglink_view_p25.c b/core/debuglink/debuglink_view_p25.c
+index b0a1820..cbb284e 100644
+--- a/core/debuglink/debuglink_view_p25.c
++++ b/core/debuglink/debuglink_view_p25.c
+@@ -43,7 +43,7 @@ void debuglink_view_p25(const radio_view_t *v, dl_text_t *t)
+ 	radio_p25_stats(&c);
+ 	dl_text(t, "p25.ev_seq=%u\np25.ev_kind=%u\np25.ev_unit=%u\np25.ev_value=%u\np25.alert_rx=%u\np25.alert_tx=%u\n",
+ 		p->ev_seq, p->ev_kind, (unsigned)p->ev_unit, p->ev_value, (unsigned)c.alert_rx, (unsigned)c.alert_tx);
+-	dl_text(t, "p25.alert_answer=%u\np25.alert_unit=%u\n", (radio_p25_alert_opts() & RADIO_P25_OPT_ANSWER) != 0,
++	dl_text(t, "p25.sos=%u\np25.alert_answer=%u\np25.alert_unit=%u\n", p->sos, (radio_p25_alert_opts() & RADIO_P25_OPT_ANSWER) != 0,
+ 		(unsigned)radio_p25_alert_unit());
+ #endif
+ 	radio_p25_settings(&s);
+diff --git a/core/p25/p25_tsbk.c b/core/p25/p25_tsbk.c
+index a7483e5..ed606a7 100644
+--- a/core/p25/p25_tsbk.c
++++ b/core/p25/p25_tsbk.c
+@@ -495,8 +495,13 @@ uint32_t p25_alert_get(const uint8_t blk[P25_TSBK_BYTES], uint32_t *who)
+ 	uint8_t op = blk[0] & 0x3F;
+ 	uint32_t a = arg(blk, 16, 24), b = arg(blk, 40, 24);
+ 
+-	if (blk[1] != 0 || (blk[0] & P25_TSBK_P) || (op != P25_OP_CALL_ALERT && op != P25_OP_ACK_RSP && op != P25_OP_EXT_FNCT))
++	if (blk[1] != 0 || (blk[0] & P25_TSBK_P) || (op != P25_OP_CALL_ALERT && op != P25_OP_ACK_RSP && op != P25_OP_EXT_FNCT &&
++						      op != P25_OP_EMRG_ALRM))
+ 		return 0;
++	if (op == P25_OP_EMRG_ALRM) {
++		*who = b;
++		return P25_ALERT_GROUP | (a & 0xFFFFu);
++	}
+ 	*who = op == P25_OP_CALL_ALERT ? b : a;
+ 	return op == P25_OP_CALL_ALERT ? a : b;
+ }
+diff --git a/core/p25/p25_tsbk.h b/core/p25/p25_tsbk.h
+index 6ecee78..fc8c14f 100644
+--- a/core/p25/p25_tsbk.h
++++ b/core/p25/p25_tsbk.h
+@@ -200,6 +200,7 @@ uint16_t p25_isp_unit(uint8_t *unit, uint16_t nac, const uint8_t blk[P25_TSBK_BY
+ #define P25_OP_CALL_ALERT	0x1F	// octets 2-3 reserved; target, sender
+ #define P25_OP_ACK_RSP		0x20	// octet 2: P25_ACK_AIV and the opcode acknowledged; sender, target
+ #define P25_OP_EXT_FNCT		0x24	// octet 2 the class (0: control command to a unit), 3 P25_XF_*; sender, target
++#define P25_OP_EMRG_ALRM	0x27	// emergency alarm: octets 2-3 what raised it (0: the key), 5-6 the group, sender
+ #define P25_ACK_AIV		0x80	// the sender's address is there
+ #define P25_ACK_EX		0x40	// ... as a system's, not a unit
+ #define P25_XF_CHECK		0x00	// radio check
+@@ -207,7 +208,9 @@ uint16_t p25_isp_unit(uint8_t *unit, uint16_t nac, const uint8_t blk[P25_TSBK_BY
+ #define P25_XF_INHIBIT		0x7F
+ #define P25_XF_CHECK_ACK	0x80
+ void p25_alert_make(uint8_t blk[P25_TSBK_BYTES], uint8_t op, uint16_t what, uint32_t a, uint32_t b);
+-// One of the three above in the clear: its target's address (*who: the sender's); 0 for any other block
++// One of the four above in the clear: its target's address (*who: the sender's); 0 for any other block. An alarm's
++// target is its group, with P25_ALERT_GROUP
++#define P25_ALERT_GROUP		0x1000000u
+ uint32_t p25_alert_get(const uint8_t blk[P25_TSBK_BYTES], uint32_t *who);
+ #endif
+ 
+diff --git a/core/p25/p25_unit.c b/core/p25/p25_unit.c
+index deb8865..d7cc095 100644
+--- a/core/p25/p25_unit.c
++++ b/core/p25/p25_unit.c
+@@ -425,12 +425,12 @@ void p25_lc_build(const p25_lc_t *lc, uint8_t raw[P25_LC_BYTES])
+ 	memset(raw, 0, P25_LC_BYTES);
+ 	raw[0] = lc->lcf;
+ 	raw[1] = lc->mfid;
++	raw[2] = lc->emergency ? 0x80 : 0;	// (the service options, in both formats)
+ 	if (lc->lcf == P25_LCF_UNIT) {
+ 		raw[3] = (uint8_t)(lc->dst >> 16);
+ 		raw[4] = (uint8_t)(lc->dst >> 8);
+ 		raw[5] = (uint8_t)lc->dst;
+ 	} else {
+-		raw[2] = lc->emergency ? 0x80 : 0;
+ 		raw[4] = (uint8_t)(lc->tgid >> 8);
+ 		raw[5] = (uint8_t)lc->tgid;
+ 	}
+diff --git a/core/radio/radio.h b/core/radio/radio.h
+index 279b051..8976fb8 100644
+--- a/core/radio/radio.h
++++ b/core/radio/radio.h
+@@ -826,8 +826,8 @@ void radio_req_p25_settings(const radio_p25_settings_t *s);
+ // VFO these are the RAM settings themselves
+ void radio_req_p25_quick(const radio_p25_settings_t *s, uint8_t mask);
+ #if CONFIG_P25_ALERT
+-// A call alert, or a radio check, to the unit Modes > P25 names (radio_p25_alert_unit)
+-void radio_req_p25_alert(bool check);
++// A call alert or a radio check to the unit Modes > P25 names, our emergency or its end (RADIO_P25_SEND_*)
++void radio_req_p25_alert(uint8_t kind);
+ #endif
+ #if CONFIG_P25_TRUNK
+ void radio_req_p25_hold(uint16_t channel, uint16_t tg);
+diff --git a/core/radio/radio_nxdn.h b/core/radio/radio_nxdn.h
+index a554769..f856615 100644
+--- a/core/radio/radio_nxdn.h
++++ b/core/radio/radio_nxdn.h
+@@ -95,6 +95,9 @@ enum {
+ 	RADIO_NXDN_EV_EMERGENCY,	// an emergency status (to us or a group): ev_value the status, NXDN_STATUS_EMERG_*
+ 	RADIO_NXDN_EV_TEXT,		// a text message to us or a group, put in the Messages list
+ 	RADIO_NXDN_EV_TEXT_SENT,	// ours went out (unconfirmed)
++	RADIO_P25_EV_ALARM_SENT,	// our P25 emergency alarm went out the first time
++	RADIO_P25_EV_ALARM_OK,		// ... acknowledged: ev_unit its talk group
++	RADIO_P25_EV_ALARM_NONE,	// ... no acknowledgment
+ };
+ enum { RADIO_NXDN_TS_OFF, RADIO_NXDN_TS_CONTROL, RADIO_NXDN_TS_VOICE, RADIO_NXDN_TS_TALK, RADIO_NXDN_TS_UNREG };
+ 
+diff --git a/core/radio/radio_p25.c b/core/radio/radio_p25.c
+index e5fc6a4..b2cbf32 100644
+--- a/core/radio/radio_p25.c
++++ b/core/radio/radio_p25.c
+@@ -714,6 +714,8 @@ void radio_p25_trunk_burst_drop(void)
+ #define ALERT_ANSWER_MS	100u	// an answer waits this long after the block heard, for the sender to turn round
+ #define ALERT_RETRY_MS	1000u	// ours is sent again after this and up to half a second more, until it is answered
+ #define ALERT_TRIES	5u
++#define ALARM_TRIES	10u	// an emergency alarm: the first ALERT_TRIES over someone else's carrier too
++#define ALARM_MAX_MS	30000u
+ #define ALERT_MAX_MS	10000u	// ours is given up after this, sent or not (the channel stayed busy)
+ #define ALERT_EVENT_MS	300u	// an event stays this long in the view before one that can wait
+ #define ALERT_AGAIN_MS	10000u	// the same unit's same block within this is a repeat: answered, not shown again
+@@ -725,9 +727,13 @@ static uint8_t ans_op;			// the block to answer (0: none), its sender, when
+ static uint32_t ans_to, ans_ms;
+ static bool ans_show;			// ... a radio check not shown yet: once it is known whether its answer went out
+ static uint8_t my_op, my_tries;		// ours until it is answered or given up (0: none), the times sent
+-static uint32_t my_to, my_ms, my_start;	// ... its unit, when it goes next, when it was asked
++static bool sos;			// in emergency, on every channel until it is canceled
++static uint32_t my_to, my_ms, my_start;	// ... its unit (an alarm: its group), when it goes next, when it was asked
+ static enum { AL_NONE, AL_ANSWER, AL_MINE } al_staged;	// what the next transmission is, until it is on air
+ static bool al_sending;
++static struct {				// the alarms shown, by sender: several radios can be in emergency at once
++	uint32_t unit, ms;
++} alarms[4];
+ static uint8_t heard_op;		// the last one shown, for its repeats
+ static uint32_t heard_unit, heard_ms;
+ static uint8_t ev_seq, ev_kind, ev_value;
+@@ -745,8 +751,14 @@ static void alert_unit(const p25_rx_unit_t *u, void *ctx)
+ 	    p25_block_get(u->air, 0, blk) < 0)
+ 		return;
+ 	uint32_t to = p25_alert_get(blk, &who);
+-	if (to == 0 || to != mem->eng.cfg.unit_id)
++	if (to & P25_ALERT_GROUP) {
++		// An alarm: for the groups whose calls we hear, and not ours repeated
++		uint16_t tg = (uint16_t)to, mine = mem->eng.cfg.rx_tgid;
++		if (who == mem->eng.cfg.unit_id || (mine != 0 && tg != mine && tg != 0 && tg != P25_TGID_EVERYONE))
++			return;
++	} else if (to == 0 || to != mem->eng.cfg.unit_id) {
+ 		return;
++	}
+ 	memcpy(al_in, blk, sizeof al_in);
+ 	__atomic_store_n(&al_seq, (uint8_t)(al_seq + 1u), __ATOMIC_RELEASE);
+ }
+@@ -786,10 +798,11 @@ static void alert_in(uint32_t now)
+ 	stats.alert_rx++;
+ 	(void)p25_alert_get(al_in, &who);
+ 	if (op == P25_OP_ACK_RSP) {
+-		// (without the sender's address it can only be for the one we wait for)
+-		if (my_op == P25_OP_CALL_ALERT && my_tries != 0 && (al_in[2] & 0x3F) == P25_OP_CALL_ALERT &&
+-		    !(al_in[2] & P25_ACK_EX) && (who == my_to || !(al_in[2] & P25_ACK_AIV))) {
+-			alert_event(RADIO_NXDN_EV_ALERT_OK, my_to, 0);
++		// (without the sender's address it can only be for the one we wait for; an alarm has no unit to wait for)
++		if (my_tries != 0 && (al_in[2] & 0x3F) == my_op &&
++		    (my_op == P25_OP_EMRG_ALRM || (my_op == P25_OP_CALL_ALERT && !(al_in[2] & P25_ACK_EX) &&
++						   (who == my_to || !(al_in[2] & P25_ACK_AIV))))) {
++			alert_event(my_op == P25_OP_EMRG_ALRM ? RADIO_P25_EV_ALARM_OK : RADIO_NXDN_EV_ALERT_OK, my_to, 0);
+ 			my_op = 0;
+ 		}
+ 		return;
+@@ -813,11 +826,25 @@ static void alert_in(uint32_t now)
+ 	}
+ 	bool answer = (radio_p25_alert_opts() & RADIO_P25_OPT_ANSWER) != 0 && who != 0;
+ 	bool first = op != heard_op || who != heard_unit || now - heard_ms >= ALERT_AGAIN_MS;
++	if (op == P25_OP_EMRG_ALRM) {
++		// An alarm is repeated for longer: it is new ALERT_AGAIN_MS after the last time it was heard
++		uint8_t k = 0, old = 0;
++		for (; k < sizeof alarms / sizeof alarms[0] && alarms[k].unit != who; k++)
++			if (now - alarms[k].ms > now - alarms[old].ms)
++				old = k;
++		first = k == sizeof alarms / sizeof alarms[0] || now - alarms[k].ms >= ALERT_AGAIN_MS;
++		k = k == sizeof alarms / sizeof alarms[0] ? old : k;
++		alarms[k].unit = who;
++		alarms[k].ms = now;
++		if (first)
++			alert_event(RADIO_NXDN_EV_EMERGENCY, who, 0);
++		return;			// (the system's to acknowledge, not ours)
++	}
+ 	if (first) {
+ 		heard_op = op;
+ 		heard_unit = who;
+ 		heard_ms = now;
+-		if (op == P25_OP_CALL_ALERT || !answer)
++		if (op != P25_OP_EXT_FNCT || !answer)
+ 			alert_event(op == P25_OP_CALL_ALERT ? RADIO_NXDN_EV_ALERT : RADIO_NXDN_EV_CHECK, who, 0);
+ 	}
+ 	if (answer) {
+@@ -837,6 +864,16 @@ static void answer_over(bool sent)
+ 	ans_show = false;
+ }
+ 
++static uint8_t my_tries_max(void)
++{
++	return my_op == P25_OP_EMRG_ALRM ? ALARM_TRIES : ALERT_TRIES;
++}
++
++static uint32_t my_time_max(void)
++{
++	return my_op == P25_OP_EMRG_ALRM ? ALARM_MAX_MS : ALERT_MAX_MS;
++}
++
+ // The radio task, every poll
+ static void alert_tick(uint32_t now)
+ {
+@@ -849,26 +886,66 @@ static void alert_tick(uint32_t now)
+ 			return;
+ 		al_sending = false;
+ 	}
++	if (my_op && (my_tries == 0 || my_op == P25_OP_EMRG_ALRM) && p25_engine_tx_state(&mem->eng) != AIR_TX_IDLE)
++		my_start = now;		// while we talk its time waits: asked for then, or an alarm already going
+ 	if (ans_op && (int32_t)(now - ans_ms) >= (int32_t)ALERT_RETRY_MS)
+ 		answer_over(false);	// too late to be heard as an answer
+ 	// Once sent, its answer has its time whatever the clock says. (The screens see one event at a time: this one waits)
+ 	if (my_op && (my_tries == 0 || (int32_t)(now - my_ms) >= 0) &&
+-	    (my_tries >= ALERT_TRIES || now - my_start >= ALERT_MAX_MS) && now - ev_ms >= ALERT_EVENT_MS) {
+-		alert_event(my_tries == 0 ? RADIO_NXDN_EV_NOT_SENT : my_op == P25_OP_CALL_ALERT ?
+-			    RADIO_NXDN_EV_ALERT_NONE : RADIO_NXDN_EV_CHECK_NONE, my_to, 0);
++	    (my_tries >= my_tries_max() || now - my_start >= my_time_max()) && now - ev_ms >= ALERT_EVENT_MS) {
++		alert_event(my_tries == 0 ? RADIO_NXDN_EV_NOT_SENT : my_op == P25_OP_EMRG_ALRM ?
++			    RADIO_P25_EV_ALARM_NONE : my_op == P25_OP_CALL_ALERT ? RADIO_NXDN_EV_ALERT_NONE : RADIO_NXDN_EV_CHECK_NONE, my_to, 0);
+ 		my_op = 0;
+ 	}
+ }
+ 
+-void radio_p25_alert_send(bool check)
++void radio_p25_alert_view(radio_p25_view_t *v)
+ {
+-	uint32_t unit = radio_p25_alert_unit();
++	v->ev_seq = ev_seq;
++	v->ev_kind = ev_kind;
++	v->ev_value = ev_value;
++	v->ev_unit = ev_unit;
++	v->sos = sos;
++}
+ 
++void radio_p25_sos_denied(void)
++{
++	alert_event(RADIO_NXDN_EV_NOT_SENT, 0, 0);
++}
++
++static uint32_t alarm_group(void)
++{
++	const p25_lc_t *lc = &mem->eng.cfg.tx_lc;
++
++	return lc->lcf == P25_LCF_GROUP ? lc->tgid : 0;
++}
++
++void radio_p25_alert_send(uint8_t kind)
++{
++	if (kind == RADIO_P25_SEND_SOS_END) {
++		sos = false;
++		if (my_op == P25_OP_EMRG_ALRM)
++			my_op = 0;
++		return;
++	}
++	if (kind == RADIO_P25_SEND_SOS && (mem == NULL || trunk))
++		radio_p25_sos_denied();
+ 	if (mem == NULL || trunk)
+ 		return;			// (the screens offer it on a conventional P25 channel only)
+-	my_op = check ? P25_OP_EXT_FNCT : P25_OP_CALL_ALERT;
++	if (kind == RADIO_P25_SEND_SOS) {
++		sos = true;
++		my_op = P25_OP_EMRG_ALRM;
++		my_to = alarm_group();
++		if (p25_engine_tx_state(&mem->eng) != AIR_TX_IDLE && !mem->eng.tx_ended)
++			mem->eng.tx.lc[2] |= 0x80;	// the call on air now, from its next link control word
++	} else if (my_op == P25_OP_EMRG_ALRM) {
++		alert_event(RADIO_NXDN_EV_NOT_SENT, radio_p25_alert_unit(), 0);	// (the alarm goes first)
++		return;
++	} else {
++		my_op = kind == RADIO_P25_SEND_CHECK ? P25_OP_EXT_FNCT : P25_OP_CALL_ALERT;
++		my_to = radio_p25_alert_unit();
++	}
+ 	my_tries = 0;
+-	my_to = unit;
+ 	my_ms = my_start = hal_millis();
+ }
+ 
+@@ -878,7 +955,8 @@ bool radio_p25_alert_due(uint32_t now_ms, bool carrier)
+ 		return false;
+ 	if (ans_op)		// (ours waits for it)
+ 		return (int32_t)(now_ms - ans_ms) >= 0;
+-	return my_op && my_tries < ALERT_TRIES && !carrier && now_ms - my_start < ALERT_MAX_MS &&
++	return my_op && my_tries < my_tries_max() && now_ms - my_start < my_time_max() &&
++	       (!carrier || (my_op == P25_OP_EMRG_ALRM && my_tries < ALERT_TRIES)) &&
+ 	       (int32_t)(now_ms - my_ms) >= 0;
+ }
+ 
+@@ -892,6 +970,8 @@ void radio_p25_alert_refused(void)
+ {
+ 	if (al_staged == AL_ANSWER) {
+ 		answer_over(false);
++	} else if (al_staged == AL_MINE && my_op == P25_OP_EMRG_ALRM) {
++		my_ms = hal_millis() + ALERT_RETRY_MS;	// tried again while its time lasts
+ 	} else if (al_staged == AL_MINE) {
+ 		alert_event(RADIO_NXDN_EV_NOT_SENT, my_to, 0);
+ 		my_op = 0;
+@@ -911,12 +991,14 @@ static bool alert_prepare(void)
+ 	uint32_t own = mem->eng.cfg.unit_id;
+ 	bool mine = al_staged == AL_MINE;
+ 
++	if (mine && my_op == P25_OP_EMRG_ALRM)
++		my_to = alarm_group();	// (of this channel, if we have changed)
+ 	if (!mine && ans_op == P25_OP_CALL_ALERT)
+ 		p25_alert_make(blk, P25_OP_ACK_RSP, (P25_ACK_AIV | P25_OP_CALL_ALERT) << 8, own, ans_to);
+ 	else if (!mine)
+ 		p25_alert_make(blk, P25_OP_EXT_FNCT, P25_XF_CHECK_ACK, own, ans_to);
+-	else if (my_op == P25_OP_CALL_ALERT)
+-		p25_alert_make(blk, P25_OP_CALL_ALERT, 0, my_to, own);
++	else if (my_op != P25_OP_EXT_FNCT)
++		p25_alert_make(blk, my_op, 0, my_to, own);	// (a call alert and an alarm, both with the sender last)
+ 	else
+ 		p25_alert_make(blk, P25_OP_EXT_FNCT, P25_XF_CHECK, own, my_to);
+ 	air_session_tx_preamble(&mem->eng.session, 0x77, 50);
+@@ -929,7 +1011,8 @@ static void alert_gone(void)
+ 	uint32_t now = hal_millis();
+ 
+ 	if (al_staged == AL_MINE) {
+-		my_tries++;
++		if (my_tries++ == 0 && my_op == P25_OP_EMRG_ALRM)
++			alert_event(RADIO_P25_EV_ALARM_SENT, my_to, 0);
+ 		my_ms = now + ALERT_RETRY_MS + ((now ^ mem->eng.cfg.unit_id) & 0x1FFu);	// (two radios that sent at once part)
+ 	} else {
+ 		answer_over(true);
+@@ -1115,9 +1198,11 @@ void radio_p25_end(void)
+ 	p25_engine_view(&mem->eng, &ev);
+ 	count(&ev);
+ #if CONFIG_P25_ALERT
+-	// Nothing heard, due or waited for outlives the channel
++	// Nothing heard, due or waited for outlives the channel, but our emergency alarm: it goes on with the next one
+ 	al_done = al_seq;
+-	ans_op = my_op = heard_op = 0;
++	ans_op = heard_op = 0;
++	if (my_op != P25_OP_EMRG_ALRM)
++		my_op = 0;
+ 	ans_show = false;
+ 	al_staged = AL_NONE;
+ 	al_sending = false;
+@@ -1178,10 +1263,7 @@ static void settings_view(radio_p25_view_t *n)
+ #endif
+ 	n->talk = s.tx_dst;
+ #if CONFIG_P25_ALERT
+-	n->ev_seq = ev_seq;
+-	n->ev_kind = ev_kind;
+-	n->ev_value = ev_value;
+-	n->ev_unit = ev_unit;
++	radio_p25_alert_view(n);
+ #endif
+ 	if (s.unit_call)
+ 		n->flags |= RADIO_P25_TALK_UNIT;
+@@ -1320,6 +1402,9 @@ bool radio_p25_tx_prepare(void)
+ 		}
+ 		trunk_tx_nac(mem);
+ 	}
++#endif
++#if CONFIG_P25_ALERT
++	mem->eng.cfg.tx_lc.emergency = sos && !trunk;
+ #endif
+ 	if (!radio_p25_trunked())
+ 		air_session_tx_preamble(&mem->eng.session, 0x77, 200);
+diff --git a/core/radio/radio_p25.h b/core/radio/radio_p25.h
+index a8d928b..d0ee2b3 100644
+--- a/core/radio/radio_p25.h
++++ b/core/radio/radio_p25.h
+@@ -98,6 +98,7 @@ typedef struct {
+ 	// The last call alert or radio check event: ev_seq moves on with each, for the screens
+ 	uint8_t ev_seq, ev_kind, ev_value;	// RADIO_NXDN_EV_* (radio_nxdn.h); ev_value 1: a radio check answered
+ 	uint32_t ev_unit;
++	bool sos;		// we are in emergency: our calls say so, until it is canceled
+ #endif
+ } radio_p25_view_t;
+ 
+@@ -126,8 +127,12 @@ typedef struct {
+ uint8_t radio_p25_alert_opts(void);
+ uint32_t radio_p25_alert_unit(void);
+ void radio_p25_set_alert_opts(uint8_t opts, uint32_t unit);	// any task; the caller stores them
+-// The radio task (RREQ_P25_ALERT): a call alert, or a radio check, to the unit set
+-void radio_p25_alert_send(bool check);
++// The radio task (RREQ_P25_ALERT): a call alert, or a radio check, to the unit set; our emergency (the alarm to the talk
++// group PTT calls, and every call of ours with the emergency bit), and its end
++enum { RADIO_P25_SEND_ALERT, RADIO_P25_SEND_CHECK, RADIO_P25_SEND_SOS, RADIO_P25_SEND_SOS_END };
++void radio_p25_alert_send(uint8_t kind);
++void radio_p25_sos_denied(void);	// asked for where we can't transmit
++void radio_p25_alert_view(radio_p25_view_t *v);	// ev_* and sos alone, for where nothing polls the view
+ // The radio task's air tick: one of ours is due (carrier: the channel has one, and only an answer goes over it, as a
+ // repeater's tail would be there); stage it for the next transmission (true: staged); it was refused; it is the one on
+ // air now
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index b140543..dc79444 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -12716,3 +12716,35 @@ static void tetra_tick(radio_sm_t *sm, uint32_t now_ms)
+ 
++#if CONFIG_P25_ALERT
++static void p25_alert_request(radio_sm_t *sm, uint8_t kind, uint32_t now_ms)
++{
++	if (kind == RADIO_P25_SEND_SOS) {
++		// An emergency ends a scan or a dual watch; where we can't transmit it says so and does not begin
++		scan_stop(sm, dual_running(sm), now_ms);
++		if (sm->hotspot || sm->view.ch.mode != RADIO_MODE_P25 || tx_check(sm) != TXDENY_NONE) {
++			radio_p25_sos_denied();
++			kind = UINT8_MAX;
++		}
++	}
++	if (kind != UINT8_MAX)
++		radio_p25_alert_send(kind);
++	radio_p25_alert_view(&sm->view.p25);
++	changed(sm);
++}
++#endif
++
++static void request_run(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms);
++
++void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
++{
++#if CONFIG_P25_ALERT
++	// Our emergency ends from any mode, whatever has the receiver
++	if (req->type == RREQ_P25_ALERT && req->arg == RADIO_P25_SEND_SOS_END) {
++		p25_alert_request(sm, RADIO_P25_SEND_SOS_END, now_ms);
++		return;
++	}
++#endif
++	request_run(sm, req, now_ms);
++}
++
+-void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
++static void request_run(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
+ {
+@@ -13655,7 +13687,7 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
+ #endif
+ #if CONFIG_P25_ALERT
+ 	case RREQ_P25_ALERT:
+-		radio_p25_alert_send(req->arg != 0);
++		p25_alert_request(sm, (uint8_t)req->arg, now_ms);
+ 		break;
+ #endif
+ #if CONFIG_NXDN
+diff --git a/core/radio/radio_sm.h b/core/radio/radio_sm.h
+index 31c68cc..a5ad6e0 100644
+--- a/core/radio/radio_sm.h
++++ b/core/radio/radio_sm.h
+@@ -223,7 +223,7 @@ typedef enum {
+ 	RREQ_AIR_TX,		// ... arg 1 key (arg2: the longest time in ms), 0 unkey
+ 	RREQ_NXDN_SET,		// radio_task.c: the pending NXDN settings were copied (radio_nxdn_set_settings); applied here
+ 	RREQ_NXDN_STATUS,	// NXDN status call (CONFIG_NXDN_STATUS): arg RADIO_NXDN_SEND_*, to the unit set
+-	RREQ_P25_ALERT,		// P25 (CONFIG_P25_ALERT): arg 1 a radio check, 0 a call alert, to the unit set
++	RREQ_P25_ALERT,		// P25 (CONFIG_P25_ALERT): arg RADIO_P25_SEND_*
+ 	RREQ_POCSAG_SEND,	// the POCSAG page queued (radio_pocsag_text_set) on the tuned FM channel (CONFIG_POCSAG_TX)
+ 	RREQ_YSF_WX,		// WIRES-X command and room ID, tied to the channel shown at submission
+ 	RREQ_YSF_SET,		// radio_task.c: the pending YSF settings were copied (radio_ysf_set_settings); applied here
+diff --git a/core/radio/radio_task.c b/core/radio/radio_task.c
+index dbcec21..bbbca15 100644
+--- a/core/radio/radio_task.c
++++ b/core/radio/radio_task.c
+@@ -1003,7 +1003,7 @@ void radio_req_p25_hold(uint16_t channel, uint16_t tg)
+ #endif
+ #endif
+ #if CONFIG_P25_ALERT
+-void radio_req_p25_alert(bool check) { post(RREQ_P25_ALERT, check, 0); }
++void radio_req_p25_alert(uint8_t kind) { post(RREQ_P25_ALERT, kind, 0); }
+ #endif
+ #if CONFIG_NXDN
+ static void nxdn_post(const radio_nxdn_settings_t *s, uint8_t quick)
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index 18cf829..b96032a 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -178,6 +178,21 @@ msgctxt "NXDN_EV_TEXT"
+ msgid "Message from "
+ msgstr "Mensaje de "
+ 
++#: core/ui/ui_app.c
++msgctxt "EMERG_TOAST_SENT"
++msgid "EMERGENCY sent: hold again to cancel"
++msgstr "EMERGENCIA enviada: mantener para cancelar"
++
++#: core/ui/ui_app.c
++msgctxt "P25_EV_ALARM_OK"
++msgid "Emergency received, TG "
++msgstr "Alarma recibida, TG "
++
++#: core/ui/ui_app.c
++msgctxt "P25_EV_ALARM_NONE"
++msgid "Emergency not confirmed, TG "
++msgstr "Emergencia no confirmada, TG "
++
+ #: core/ui/ui_app.c
+ msgctxt "NXDN_EV_TEXT_SENT"
+ msgid "Message sent to "
+@@ -868,6 +883,11 @@ msgctxt "SET_TOAST_RX_PAST_BANDS"
+ msgid "Receive only. Sensitivity not rated"
+ msgstr "Solo recepción. Sensibilidad no especificada"
+ 
++#: core/ui/ui_app.c
++msgctxt "EMERG_TOAST_CANCELED"
++msgid "Emergency canceled"
++msgstr "Emergencia cancelada"
++
+ #: core/ui/ui_app.c core/ui/ui_menus.c
+ msgctxt "WHY_EMERGENCY_NOT_IN_BUILD"
+ msgid "Emergency: not in this build"
+@@ -878,16 +898,6 @@ msgctxt "EMERG_WHY_NEEDS_DMR_AND_ID"
+ msgid "Emergency needs a DMR channel and ID"
+ msgstr "Emergencia requiere canal DMR e ID"
+ 
+-#: core/ui/ui_app.c
+-msgctxt "EMERG_TOAST_SENT"
+-msgid "EMERGENCY sent: hold again to cancel"
+-msgstr "EMERGENCIA enviada: mantener para cancelar"
+-
+-#: core/ui/ui_app.c
+-msgctxt "EMERG_TOAST_CANCELED"
+-msgid "Emergency canceled"
+-msgstr "Emergencia cancelada"
+-
+ #: core/ui/ui_app.c
+ msgctxt "DSTAR_REPLY_OFF"
+ msgid "Reply off: channel URCALL"
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index 0e35680..b1fc94c 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -178,6 +178,21 @@ msgctxt "NXDN_EV_TEXT"
+ msgid "Message from "
+ msgstr ""
+ 
++#: core/ui/ui_app.c
++msgctxt "EMERG_TOAST_SENT"
++msgid "EMERGENCY sent: hold again to cancel"
++msgstr "Urgence: tenir ann."
++
++#: core/ui/ui_app.c
++msgctxt "P25_EV_ALARM_OK"
++msgid "Emergency received, TG "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "P25_EV_ALARM_NONE"
++msgid "Emergency not confirmed, TG "
++msgstr ""
++
+ #: core/ui/ui_app.c
+ msgctxt "NXDN_EV_TEXT_SENT"
+ msgid "Message sent to "
+@@ -868,6 +883,11 @@ msgctxt "SET_TOAST_RX_PAST_BANDS"
+ msgid "Receive only. Sensitivity not rated"
+ msgstr "Réception seule. Sensibilité non garantie"
+ 
++#: core/ui/ui_app.c
++msgctxt "EMERG_TOAST_CANCELED"
++msgid "Emergency canceled"
++msgstr "Urgence annulée"
++
+ #: core/ui/ui_app.c core/ui/ui_menus.c
+ msgctxt "WHY_EMERGENCY_NOT_IN_BUILD"
+ msgid "Emergency: not in this build"
+@@ -878,16 +898,6 @@ msgctxt "EMERG_WHY_NEEDS_DMR_AND_ID"
+ msgid "Emergency needs a DMR channel and ID"
+ msgstr "Urgence : besoin DMR"
+ 
+-#: core/ui/ui_app.c
+-msgctxt "EMERG_TOAST_SENT"
+-msgid "EMERGENCY sent: hold again to cancel"
+-msgstr "Urgence: tenir ann."
+-
+-#: core/ui/ui_app.c
+-msgctxt "EMERG_TOAST_CANCELED"
+-msgid "Emergency canceled"
+-msgstr "Urgence annulée"
+-
+ #: core/ui/ui_app.c
+ msgctxt "DSTAR_REPLY_OFF"
+ msgid "Reply off: channel URCALL"
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index a3f93a5..7d72b76 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -178,6 +178,21 @@ msgctxt "NXDN_EV_TEXT"
+ msgid "Message from "
+ msgstr ""
+ 
++#: core/ui/ui_app.c
++msgctxt "EMERG_TOAST_SENT"
++msgid "EMERGENCY sent: hold again to cancel"
++msgstr "EMERGENZA inviata: tieni per annullare"
++
++#: core/ui/ui_app.c
++msgctxt "P25_EV_ALARM_OK"
++msgid "Emergency received, TG "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "P25_EV_ALARM_NONE"
++msgid "Emergency not confirmed, TG "
++msgstr ""
++
+ #: core/ui/ui_app.c
+ msgctxt "NXDN_EV_TEXT_SENT"
+ msgid "Message sent to "
+@@ -868,6 +883,11 @@ msgctxt "SET_TOAST_RX_PAST_BANDS"
+ msgid "Receive only. Sensitivity not rated"
+ msgstr "Solo ricezione. Sensibilità non specificata"
+ 
++#: core/ui/ui_app.c
++msgctxt "EMERG_TOAST_CANCELED"
++msgid "Emergency canceled"
++msgstr "Emergenza annullata"
++
+ #: core/ui/ui_app.c core/ui/ui_menus.c
+ msgctxt "WHY_EMERGENCY_NOT_IN_BUILD"
+ msgid "Emergency: not in this build"
+@@ -878,16 +898,6 @@ msgctxt "EMERG_WHY_NEEDS_DMR_AND_ID"
+ msgid "Emergency needs a DMR channel and ID"
+ msgstr "Emergenza richiede canale DMR e ID"
+ 
+-#: core/ui/ui_app.c
+-msgctxt "EMERG_TOAST_SENT"
+-msgid "EMERGENCY sent: hold again to cancel"
+-msgstr "EMERGENZA inviata: tieni per annullare"
+-
+-#: core/ui/ui_app.c
+-msgctxt "EMERG_TOAST_CANCELED"
+-msgid "Emergency canceled"
+-msgstr "Emergenza annullata"
+-
+ #: core/ui/ui_app.c
+ msgctxt "DSTAR_REPLY_OFF"
+ msgid "Reply off: channel URCALL"
+diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
+index c1f8432..d6684aa 100644
+--- a/core/ui/lang/zh.po
++++ b/core/ui/lang/zh.po
+@@ -180,6 +180,21 @@ msgctxt "NXDN_EV_TEXT"
+ msgid "Message from "
+ msgstr ""
+ 
++#: core/ui/ui_app.c
++msgctxt "EMERG_TOAST_SENT"
++msgid "EMERGENCY sent: hold again to cancel"
++msgstr "紧急已发：再长按取消"
++
++#: core/ui/ui_app.c
++msgctxt "P25_EV_ALARM_OK"
++msgid "Emergency received, TG "
++msgstr ""
++
++#: core/ui/ui_app.c
++msgctxt "P25_EV_ALARM_NONE"
++msgid "Emergency not confirmed, TG "
++msgstr ""
++
+ #: core/ui/ui_app.c
+ msgctxt "NXDN_EV_TEXT_SENT"
+ msgid "Message sent to "
+@@ -870,6 +885,11 @@ msgctxt "SET_TOAST_RX_PAST_BANDS"
+ msgid "Receive only. Sensitivity not rated"
+ msgstr "仅接收。灵敏度未标定"
+ 
++#: core/ui/ui_app.c
++msgctxt "EMERG_TOAST_CANCELED"
++msgid "Emergency canceled"
++msgstr "紧急呼叫已取消"
++
+ #: core/ui/ui_app.c core/ui/ui_menus.c
+ msgctxt "WHY_EMERGENCY_NOT_IN_BUILD"
+ msgid "Emergency: not in this build"
+@@ -880,16 +900,6 @@ msgctxt "EMERG_WHY_NEEDS_DMR_AND_ID"
+ msgid "Emergency needs a DMR channel and ID"
+ msgstr "紧急需 DMR 信道和 ID"
+ 
+-#: core/ui/ui_app.c
+-msgctxt "EMERG_TOAST_SENT"
+-msgid "EMERGENCY sent: hold again to cancel"
+-msgstr "紧急已发：再长按取消"
+-
+-#: core/ui/ui_app.c
+-msgctxt "EMERG_TOAST_CANCELED"
+-msgid "Emergency canceled"
+-msgstr "紧急呼叫已取消"
+-
+ #: core/ui/ui_app.c
+ msgctxt "DSTAR_REPLY_OFF"
+ msgid "Reply off: channel URCALL"
+diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
+index 6f66078..609078f 100644
+--- a/core/ui/ui_app.c
++++ b/core/ui/ui_app.c
+@@ -731,6 +731,13 @@ static void call_event(uint8_t *seen, uint8_t seq, uint8_t kind, int value, uint
+ 	case RADIO_NXDN_EV_ALERT_NONE: sb_tr(&b, TRN(NXDN_EV_ALERT_NONE, "Call alert not confirmed: ")); break;
+ 	case RADIO_NXDN_EV_EMERGENCY: sb_tr(&b, TRN(NXDN_EV_EMERGENCY, "Emergency from ")); break;
+ 	case RADIO_NXDN_EV_TEXT: sb_tr(&b, TRN(NXDN_EV_TEXT, "Message from ")); break;
++#if CONFIG_P25_ALERT
++	case RADIO_P25_EV_ALARM_SENT:
++		ui_toast_tr(TRN(EMERG_TOAST_SENT, "EMERGENCY sent: hold again to cancel"));
++		return;
++	case RADIO_P25_EV_ALARM_OK: sb_tr(&b, TRN(P25_EV_ALARM_OK, "Emergency received, TG ")); break;
++	case RADIO_P25_EV_ALARM_NONE: sb_tr(&b, TRN(P25_EV_ALARM_NONE, "Emergency not confirmed, TG ")); break;
++#endif
+ 	case RADIO_NXDN_EV_TEXT_SENT: sb_tr(&b, TRN(NXDN_EV_TEXT_SENT, "Message sent to ")); break;
+ 	default: return;
+ 	}
+@@ -3518,6 +3525,16 @@ static bool emergency_key(const input_event_t *ev)
+ {
+ 	if (ev->action != ACT_EMERGENCY || ev->gesture != GESTURE_LONG)
+ 		return false;
++#if CONFIG_P25_ALERT
++	// On a conventional P25 channel its own (docs/spec/p25.md 4.4); once on, the key ends it from anywhere
++	if (view->p25.sos || (view->ch.mode == RADIO_MODE_P25 && view->p25.trunk == RADIO_P25_TRUNK_OFF &&
++			      !ui_svc_emergency_active())) {
++		radio_req_p25_alert(view->p25.sos ? RADIO_P25_SEND_SOS_END : RADIO_P25_SEND_SOS);
++		if (view->p25.sos)	// (its start is said once the alarm has gone out: call_event)
++			ui_toast_tr(TRN(EMERG_TOAST_CANCELED, "Emergency canceled"));
++		return true;
++	}
++#endif
+ 	bool on = ui_svc_emergency_active();	// the radio core's state: a cancel over the debug link counts too
+ 	if (!(ui_svc_features() & UI_FEAT_EMERGENCY)) {
+ 		ui_toast_tr(TRN(WHY_EMERGENCY_NOT_IN_BUILD, "Emergency: not in this build"));
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index 19ff7d2..b20c968 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -12511,7 +12511,7 @@ static void group_select(uint16_t i, bool hold)
+ 				ui_toast_tr(TRN(P25_TOAST_NOT_P25, "On a conventional P25 channel only"));
+ 				break;
+ 			}
+-			radio_req_p25_alert(s->id == SA_P25_CHECK);
++			radio_req_p25_alert(s->id == SA_P25_CHECK ? RADIO_P25_SEND_CHECK : RADIO_P25_SEND_ALERT);
+ 			ui_toast(s->id == SA_P25_CHECK ? TR(NXDN_TOAST_CHECKING, "Radio check sent") :
+ 				TR(NXDN_TOAST_ALERT_SENT, "Call alert sent"));
+ 			break;
+diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
+index 14afe43..6a8fd4c 100644
+--- a/core/ui/ui_screens.c
++++ b/core/ui/ui_screens.c
+@@ -967,6 +967,13 @@ static int draw_top_as(const radio_view_t *v, radio_state_t st, const ui_state_t
+ 	const char *word = scan_pill ? TR(TOP_CHIP_SCAN, "SCAN") : TR(TOP_STATE_IDLE, "IDLE");
+ 	bool single_hue = ui_theme_is_night(ui_theme) || ui_theme == UI_THEME_BLACK_ORANGE;
+ 	color_t pbg = ui_col.idle, pfg = single_hue ? ui_col.fg : ui_col.pill_fg;
++#if CONFIG_P25_ALERT
++	if (v->p25.sos) {	// our P25 emergency is on: said on every screen until it is canceled
++		word = "SOS";
++		pbg = ui_col.warn;
++		pfg = colored_pill_fg();
++	}
++#endif
+ 	// FM with the monitor holding the squelch open shows RX, as the green LED does (radio_sm.c outputs()); MON stays
+ 	// beside the mode
+ 	if (st == RS_IDLE && v->monitor && v->ch.mode != RADIO_MODE_DMR)
+diff --git a/docs/spec/p25.md b/docs/spec/p25.md
+index 14421f7..59b6c8b 100644
+--- a/docs/spec/p25.md
++++ b/docs/spec/p25.md
+@@ -271,9 +271,32 @@ Octet 1 is the manufacturer (0), 10-11 the CRC. A block of a manufacturer, prote
+ - Not on a trunked channel, nor while scanning or on dual watch (nothing is sent). Leaving the channel drops what is
+   waiting.
+ 
++### 4.4 Emergency (`CONFIG_P25_ALERT`)
++
++The emergency key (Settings > Keys, a key's hold set to Emergency; none is from the factory), held 1.5 s on a
++conventional P25 channel:
++
++- The **alarm**: one block, octet 0 `0xA7`, 2-4 zero, 5-6 the talk group PTT calls (0 where it calls a unit), 7-9 our
++  unit (TIA-102.AABC-E 6.1.6). Up to ten times 1 to 1.5 s apart, the first five over someone else's carrier too (never
++  over a P25 call we hear), until an acknowledgment for it comes or 30 s go by (counted from the end of our own call, if we
++  talk meanwhile); the screen says when the first one has gone out, and how it ended. Only the system acknowledges one, so on
++  simplex it ends "not confirmed". It goes on with the next conventional P25 channel if we change; a scan or a dual
++  watch ends; where the radio can't transmit it says "Not sent" and no emergency begins.
++- From then on **our calls**, the one on air included, go out with the emergency bit of the link control, on every
++  conventional P25 channel, and the strip says SOS, until the key is held again (in any mode) or the radio is turned
++  off. The microphone is never opened by itself. The cancellation is not sent (CAN_SRV_REQ is the system's, and
++  optional).
++- An alarm **heard** for a talk group whose calls we hear is shown and rings, once however long it is repeated. It is
++  never acknowledged by us.
++
++`view`: `p25.sos`, and `p25.ev_kind` as for the call alert.
++
++### 4.5 Settings and debug view of 4.3 and 4.4
++
+ The setting and the unit are codeplug key `0x3007` (options, unit as 24 bits). In `view`: `p25.ev_*` (the last event, a
+ `RADIO_NXDN_EV_*`), `p25.alert_rx`, `p25.alert_tx`, `p25.alert_answer`, `p25.alert_unit`. Checked with host tests
+-(`p25TrunkTest`, `radioCoreTestP25T`); not yet against another maker's radio.
++(`p25TrunkTest`, `radioCoreTestP25T`); not yet against another maker's
++radio. The call alert and the radio check were tried on the radio, both ways, on 2027-01-02.
+ 
+ ## 5. Voice
+ 
+diff --git a/tests/host/p25TrunkTest.c b/tests/host/p25TrunkTest.c
+index 0032667..a1b15c6 100644
+--- a/tests/host/p25TrunkTest.c
++++ b/tests/host/p25TrunkTest.c
+@@ -69,6 +69,8 @@ static void testAlert(void)
+ 		  { 0xA4, 0, 0, 0x00, 0xAB, 0xCD, 0xEF, 0x12, 0x34, 0x56 }, 0x123456, 0xABCDEF },
+ 		{ P25_OP_EXT_FNCT, P25_XF_CHECK_ACK, 0x123456, 0xABCDEF,
+ 		  { 0xA4, 0, 0, 0x80, 0x12, 0x34, 0x56, 0xAB, 0xCD, 0xEF }, 0xABCDEF, 0x123456 },
++		{ P25_OP_EMRG_ALRM, 0, 0x4321, 0xABCDEF,
++		  { 0xA7, 0, 0, 0, 0, 0x43, 0x21, 0xAB, 0xCD, 0xEF }, P25_ALERT_GROUP | 0x4321, 0xABCDEF },
+ 	};
+ 	uint8_t b[P25_TSBK_BYTES], got[P25_TSBK_BYTES], unit[P25_UNIT_BYTES_MAX];
+ 	uint32_t who = 0;
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index 6a2d2c4..c203ab4 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -8270,6 +8270,172 @@ static void test_p25_alert(void)
+ 	far_stop();
+ 	radio_p25_set_alert_opts(0, 1);
+ }
++
++// Emergency: the alarm to PTT's talk group, over a carrier at first, until acknowledged, given up or canceled; our
++// calls with the emergency bit until it is canceled; someone else's alarm shown
++static void test_p25_emergency(void)
++{
++	const radio_p25_view_t *v = &sm.view.p25;
++	uint32_t own = own_dmr_id, who;
++
++	setup_codeplug_p25();
++	start();
++	p25_defaults();
++	aud.feed = true;
++	req(RREQ_ZONE_POS, 2);
++	far_begin(P25_NAC_DEFAULT, 1001, false, 1);
++	run(100);
++	far_blks = 0;
++	// A carrier that isn't ours doesn't stop the first five; the rest wait for it to go
++	rx_signal(20, false);
++	run(200);
++	req(RREQ_P25_ALERT, RADIO_P25_SEND_SOS);
++	CHECK(v->sos);
++	run(300);
++	CHECK(v->ev_kind == RADIO_P25_EV_ALARM_SENT);
++	CHECK(far_blks == 1 && far_blk[0] == (0x80 | P25_OP_EMRG_ALRM) && far_blk[2] == 0 && far_blk[3] == 0);
++	CHECK(p25_alert_get(far_blk, &who) == (P25_ALERT_GROUP | 1) && who == own);
++	run(11000);
++	CHECK(far_blks == 5);
++	rx_signal(200, false);
++	run(1000);
++	CHECK(far_blks == 6);
++	// A call alert doesn't take its place; the acknowledgment ends it, the emergency goes on
++	req(RREQ_P25_ALERT, RADIO_P25_SEND_ALERT);
++	far_alert(P25_OP_ACK_RSP, (P25_ACK_AIV | P25_OP_EMRG_ALRM) << 8, 1, own);
++	run(200);
++	CHECK(v->ev_kind == RADIO_P25_EV_ALARM_OK && v->ev_unit == 1 && v->sos);
++	unsigned blks = far_blks;
++	run(4000);
++	CHECK(far_blks == blks && far_blk[0] == (0x80 | P25_OP_EMRG_ALRM));
++	// Our calls carry the bit, on another channel's return too, until it is canceled
++	req(RREQ_ZONE_POS, 0);
++	run(300);
++	req(RREQ_ZONE_POS, 2);
++	run(300);
++	req(RREQ_PTT, 1);
++	run(800);
++	CHECK(far_heard.call.lc.emergency && far_heard.call.lc.tgid == 1);
++	req(RREQ_PTT, 0);
++	run(1000);
++	req(RREQ_ZONE_POS, 0);
++	run(100);
++	req(RREQ_P25_ALERT, RADIO_P25_SEND_SOS_END);	// canceled off P25
++	CHECK(!v->sos);
++	req(RREQ_ZONE_POS, 2);
++	run(300);
++	req(RREQ_PTT, 1);
++	run(800);
++	CHECK(far_heard.starts == 2 && !far_heard.call.lc.emergency);
++	req(RREQ_PTT, 0);
++	run(1000);
++	// A long call of ours after the first one: the alarm goes on once it ends
++	far_blks = 0;
++	req(RREQ_P25_ALERT, RADIO_P25_SEND_SOS);
++	run(300);
++	CHECK(far_blks == 1);
++	req(RREQ_PTT, 1);
++	run(32000);
++	CHECK(far_blks == 1 && v->ev_kind == RADIO_P25_EV_ALARM_SENT);
++	req(RREQ_PTT, 0);
++	run(18000);
++	CHECK(far_blks == 10 && v->ev_kind == RADIO_P25_EV_ALARM_NONE);
++	req(RREQ_P25_ALERT, RADIO_P25_SEND_SOS_END);
++	// Nobody acknowledges: ten times, told, still in emergency; canceled on the way: no more, nothing said
++	far_blks = 0;
++	req(RREQ_P25_ALERT, RADIO_P25_SEND_SOS);
++	run(18000);
++	CHECK(far_blks == 10 && v->ev_kind == RADIO_P25_EV_ALARM_NONE && v->ev_unit == 1 && v->sos);
++	req(RREQ_P25_ALERT, RADIO_P25_SEND_SOS);
++	run(1500);
++	uint8_t seq = v->ev_seq;
++	req(RREQ_P25_ALERT, RADIO_P25_SEND_SOS_END);
++	run(300);
++	blks = far_blks;
++	run(4000);
++	CHECK(blks > 10 && far_blks == blks && v->ev_seq == seq && !v->sos);
++	// Someone else's: shown once however long it is repeated, never answered; ours repeated back is not
++	radio_p25_set_alert_opts(RADIO_P25_OPT_ANSWER, 1001);
++	uint16_t keys = hw.tx_calls;
++	for (int i = 0; i < 3; i++) {
++		far_alert(P25_OP_EMRG_ALRM, 0, 7, 1001);
++		run(6000);
++	}
++	CHECK((uint8_t)(v->ev_seq - seq) == 1 && v->ev_kind == RADIO_NXDN_EV_EMERGENCY && v->ev_unit == 1001);
++	far_alert(P25_OP_EMRG_ALRM, 0, 1, own);
++	run(500);
++	CHECK((uint8_t)(v->ev_seq - seq) == 1 && hw.tx_calls == keys);
++	// Two radios in emergency, one block after the other: each shown once
++	run(10100);
++	seq = v->ev_seq;
++	for (int i = 0; i < 6; i++) {
++		far_alert(P25_OP_EMRG_ALRM, 0, 1, 1003 + (i & 1));
++		run(500);
++	}
++	CHECK((uint8_t)(v->ev_seq - seq) == 2 && hw.tx_calls == keys);
++	seq--;
++	// A selective channel: only its talk group's
++	radio_p25_settings_t s = { .rx_nac = P25_NAC_DEFAULT, .tx_nac = P25_NAC_DEFAULT, .rx_tgid = 1, .tx_dst = 1 };
++	radio_req_p25_settings(&s);
++	run(10100);
++	far_alert(P25_OP_EMRG_ALRM, 0, 7, 1002);
++	run(300);
++	CHECK((uint8_t)(v->ev_seq - seq) == 3);
++	far_alert(P25_OP_EMRG_ALRM, 0, 1, 1002);
++	run(300);
++	CHECK((uint8_t)(v->ev_seq - seq) == 4 && v->ev_unit == 1002);
++	// Asked for while we talk: the call says so from then on, and the alarm has its time once it ends
++	p25_defaults();
++	run(50);
++	req(RREQ_PTT, 1);
++	run(800);
++	CHECK(!far_heard.call.lc.emergency);
++	req(RREQ_P25_ALERT, RADIO_P25_SEND_SOS);
++	far_blks = 0;
++	run(31000);
++	CHECK(far_heard.call.lc.emergency && far_blks == 0);
++	req(RREQ_PTT, 0);
++	run(1500);
++	CHECK(far_blks > 0 && v->sos);
++	req(RREQ_P25_ALERT, RADIO_P25_SEND_SOS_END);
++	run(500);
++	// A call to a unit says so too; its alarm names no talk group
++	radio_p25_settings_t u = { .rx_nac = P25_NAC_DEFAULT, .tx_nac = P25_NAC_DEFAULT, .unit_call = true, .tx_dst = 1001 };
++	radio_req_p25_settings(&u);
++	req(RREQ_P25_ALERT, RADIO_P25_SEND_SOS);
++	run(300);
++	CHECK(p25_alert_get(far_blk, &who) == P25_ALERT_GROUP && who == own);
++	req(RREQ_PTT, 1);
++	run(800);
++	CHECK(far_heard.call.lc.lcf == P25_LCF_UNIT && far_heard.call.lc.emergency);
++	req(RREQ_PTT, 0);
++	run(500);
++	req(RREQ_P25_ALERT, RADIO_P25_SEND_SOS_END);
++	p25_defaults();
++	run(500);
++	// The board refuses once: tried again. Changing channel with the alarm unsent: it goes out back on P25
++	tx_fail = true;
++	req(RREQ_P25_ALERT, RADIO_P25_SEND_SOS);
++	run(300);
++	CHECK(v->sos && sm.view.state == RS_IDLE);
++	req(RREQ_ZONE_POS, 0);
++	run(300);
++	tx_fail = false;
++	far_blks = 0;
++	req(RREQ_ZONE_POS, 2);
++	run(2500);
++	CHECK(far_blks > 0 && v->sos);
++	req(RREQ_P25_ALERT, RADIO_P25_SEND_SOS_END);
++	run(500);
++	// Where we can't transmit no emergency begins, and it is said
++	sm.set.tx_inhibit = true;
++	req(RREQ_P25_ALERT, RADIO_P25_SEND_SOS);
++	CHECK(!v->sos && v->ev_kind == RADIO_NXDN_EV_NOT_SENT);
++	sm.set.tx_inhibit = false;
++	far_stop();
++	p25_defaults();
++	radio_p25_set_alert_opts(0, 1);
++}
+ #endif
+ 
+ static void test_p25_tx(void)
+@@ -10057,6 +10223,7 @@ static void test_p25(void)
+ 	test_p25_tx();
+ #if CONFIG_P25_ALERT
+ 	test_p25_alert();
++	test_p25_emergency();
+ #endif
+ 	test_p25_denied();
+ 	test_p25_leave();
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index a484790..6edcb0a 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -1676,9 +1676,13 @@ static void changed(void)
+ 
+ #if CONFIG_P25_ALERT
+ unsigned sim_p25_alert_reqs;	// call alerts and radio checks asked for
+-void radio_req_p25_alert(bool check)
++void radio_req_p25_alert(uint8_t kind)
+ {
+-	(void)check;
++	if (kind == RADIO_P25_SEND_SOS) {
++		view.p25.ev_kind = RADIO_P25_EV_ALARM_SENT;	// (the radio says so once it is on air)
++		view.p25.ev_seq++;
++	}
++	view.p25.sos = kind == RADIO_P25_SEND_SOS || (view.p25.sos && kind != RADIO_P25_SEND_SOS_END);
+ 	sim_p25_alert_reqs++;
+ }
+ #endif
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index a04dd7c..81d659b 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -1595,6 +1595,9 @@ static const flow_t flows[] = {
+ 	{ "X P25 alert unit typed", MODES_NXDN " back down ok up up up up", "down ok 2 1 4 1 1 4 4 ok", "focus=Unit_to_check shows=2141144", 10, false },
+ 	{ "X P25 call alert off P25", MODES_NXDN " back down ok up", "dlmode:dmr ok", "focus=Call_alert toast=On_a_conventional_P25_channel_only", 2, false },
+ 	{ "X P25 call alert sent", "dlmode:p25 wait:500 " MODES_NXDN " back down ok up", "ok", "focus=Call_alert toast=Call_alert_sent", 1, false },
++	// The emergency key on a conventional P25 channel: SOS in the strip until it is held again, from any mode
++	{ "E P25 emergency", "dlmode:p25 wait:500", "long:emerg", "toast=EMERGENCY_sent shows=SOS", 1, false },
++	{ "E P25 emergency canceled", "dlmode:p25 wait:500 long:emerg dlmode:fm", "long:emerg", "toast=Emergency_canceled shows=IDLE", 1, false },
+ 	{ "X P25 radio check sent", "dlmode:p25 wait:500 " MODES_NXDN " back down ok up up", "ok", "focus=Radio_check toast=Radio_check_sent", 1, false },
+ #endif
+ 	// Unit to check, up from the last row (Answer radio check, below Call alert): typed past 32767, the row's int16_t bound (it read 65519

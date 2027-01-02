@@ -1,0 +1,179 @@
+diff --git a/core/ui/font.h b/core/ui/font.h
+index 3439bea..82c92d2 100644
+--- a/core/ui/font.h
++++ b/core/ui/font.h
+@@ -40,7 +40,9 @@ typedef struct {
+ 	uint8_t bpp;		// 1 or 2
+ 	bool latin1;		// has the Latin-1 glyphs (after the extras)
+ 	// Glyph after glyph: its first inked row, the number of rows from there, then those rows of (w * bpp + 7) / 8
+-	// bytes, MSB = left (the blank rows above and below aren't stored). index: where each glyph starts in bits
++	// bytes, MSB = left (the blank rows above and below aren't stored). index: where each glyph starts in bits.
++	// 128 added to the first number: the rows are packed (font_glyph). To the second too: after another glyph,
++	// whose number comes next, and that they can copy from: an accented letter from the plain one
+ 	const uint8_t *bits;
+ 	const uint16_t *index;
+ } font_t;
+@@ -81,7 +83,9 @@ extern const font_t font_9x18;
+ 
+ // Rows of a glyph from row *top of the cell, *rows of them (0 for a space), or NULL for a byte the font can't draw
+ // (shown as a box) or a missing extra
+-#define FONT_GLYPH_SCRATCH 128u
++#define FONT_GLYPH_BYTES 128u				// the largest glyph's rows
++#define FONT_GLYPH_SCRATCH (2u * FONT_GLYPH_BYTES)	// and those of the glyph it is packed after
++#define FONT_GLYPH_CHAIN 3u				// glyphs unpacked for one: its base and the base's (tools/pack_ui_assets.py)
+ const uint8_t *font_glyph(const font_t *f, uint8_t c, int *top, int *rows, uint8_t scratch[FONT_GLYPH_SCRATCH]);
+ // A Latin-1 byte (0xA0..0xFF) as plain ASCII, the letter without its accent ("\xF3" is 'o'); any other byte as it is
+ char font_fold(char c);
+diff --git a/core/ui/fonts.c b/core/ui/fonts.c
+index 6138519..9e78ef5 100644
+--- a/core/ui/fonts.c
++++ b/core/ui/fonts.c
+@@ -7,6 +7,7 @@
+ // CJK SC 2.004 (OFL-1.1, core/ui/cjk_font_data.c and LICENSES/OFL-1.1.txt), which tools/cjkfont.py builds from the
+ // catalogs themselves.
+ #include "font.h"
++#include <string.h>
+ 
+ #define FONT(var, n, N, bpp) \
+ 	const font_t var = { N##_W, N##_H, N##_ASCENT, N##_MISSING, bpp, FONT_LATIN1 && N##_LATIN1, n##_bits, n##_index }
+@@ -83,27 +84,43 @@ const uint8_t *font_glyph(const font_t *f, uint8_t c, int *top, int *rows, uint8
+ 	} else {
+ 		return NULL;
+ 	}
+-	const uint8_t *g = f->bits + f->index[slot];
++	const uint8_t *g = f->bits + f->index[slot], *chain[FONT_GLYPH_CHAIN];
++	unsigned stride = (f->w * f->bpp + 7u) / 8u, n = 0, have = 0;
+ 	*top = g[0] & 127;
+-	*rows = g[1];
++	*rows = g[1] & 127;
+ 	if (!(g[0] & 128u))
+ 		return g + 2;
+-	unsigned len = (unsigned)*rows * ((f->w * f->bpp + 7u) / 8u);
+-	if (len > FONT_GLYPH_SCRATCH)
+-		return NULL;
+-	g += 2;
+-	unsigned pos = 0;
+-	while (pos < len) {
+-		unsigned t = *g++, n = t < 128u ? t + 1u : t - 128u + 3u;
+-		if (n > len - pos)
++	for (chain[n++] = g; g[1] & 128u; chain[n++] = g) {
++		if (n == FONT_GLYPH_CHAIN)
++			return NULL;
++		g = f->bits + f->index[g[2]];
++	}
++	// From the one that stands alone to the one asked for, each written behind the one before and moved over it
++	while (n--) {
++		g = chain[n];
++		unsigned len = (g[1] & 127u) * stride, pos = have, end = have + len;
++		if (len > FONT_GLYPH_BYTES)
+ 			return NULL;
+-		if (t < 128u) {
+-			while (n--) scratch[pos++] = *g++;
+-		} else {
+-			unsigned dist = *g++ + 1u;
+-			if (dist > pos) return NULL;
+-			while (n--) { scratch[pos] = scratch[pos - dist]; pos++; }
++		bool packed = (g[0] & 128u) != 0;
++		g += g[1] & 128u ? 3 : 2;
++		if (!packed) {
++			memcpy(scratch, g, len);
++			pos = end;
++		}
++		while (pos < end) {
++			unsigned t = *g++, k = t < 128u ? t + 1u : t - 128u + 3u;
++			if (k > end - pos)
++				return NULL;
++			if (t < 128u) {
++				while (k--) scratch[pos++] = *g++;
++			} else {
++				unsigned dist = *g++ + 1u;
++				if (dist > pos) return NULL;
++				while (k--) { scratch[pos] = scratch[pos - dist]; pos++; }
++			}
+ 		}
++		memmove(scratch, scratch + have, len);
++		have = len;
+ 	}
+ 	return scratch;
+ }
+diff --git a/tests/host/Makefile b/tests/host/Makefile
+index 776994a..6f558e0 100644
+--- a/tests/host/Makefile
++++ b/tests/host/Makefile
+@@ -907,11 +907,11 @@ gfxTestZh: gfxTest.c $(UI) $(CJK) $(CORE)/radio/radio_am.c $(CORE)/radio/radio_b
+ TESTS   += i18nTest i18nTestNoLang i18nTestDefault
+ I18N    := $(CORE)/ui/i18n.c $(CORE)/ui/fonts.c
+ i18nTest: i18nTest.c $(I18N) $(LANG_H) $(wildcard $(CORE)/ui/*.h $(CORE)/ui/fonts/*.inc)
+-	$(CC) $(CFLAGS) -Iout/gen -Wshadow -DCONFIG_FONT_XL=1 -DFONT_BOTH -DLANG_ARENA_POISON=1 -o $@ i18nTest.c $(I18N) -lz
++	$(CC) $(CFLAGS) -Iout/gen -Wshadow -DCONFIG_FONT_XL=1 -DCONFIG_FONT_BIG=1 -DFONT_BOTH -DLANG_ARENA_POISON=1 -o $@ i18nTest.c $(I18N) -lz
+ i18nTestNoLang: i18nTest.c $(I18N) $(LANG_H) $(wildcard $(CORE)/ui/*.h $(CORE)/ui/fonts/*.inc)
+-	$(CC) $(CFLAGS) -Iout/gen -Wshadow -DCONFIG_FONT_XL=1 -DFONT_BOTH -DCONFIG_LANG_ES=0 -DLANG_ARENA_POISON=1 -o $@ i18nTest.c $(I18N) -lz
++	$(CC) $(CFLAGS) -Iout/gen -Wshadow -DCONFIG_FONT_XL=1 -DCONFIG_FONT_BIG=1 -DFONT_BOTH -DCONFIG_LANG_ES=0 -DLANG_ARENA_POISON=1 -o $@ i18nTest.c $(I18N) -lz
+ i18nTestDefault: i18nTest.c $(I18N) $(LANG_H) $(wildcard $(CORE)/ui/*.h $(CORE)/ui/fonts/*.inc)
+-	$(CC) $(CFLAGS) -Iout/gen -Wshadow -DCONFIG_FONT_XL=1 -DFONT_BOTH -DCONFIG_LANG_DEFAULT_ES=1 -o $@ i18nTest.c $(I18N) -lz
++	$(CC) $(CFLAGS) -Iout/gen -Wshadow -DCONFIG_FONT_XL=1 -DCONFIG_FONT_BIG=1 -DFONT_BOTH -DCONFIG_LANG_DEFAULT_ES=1 -o $@ i18nTest.c $(I18N) -lz
+ 
+ # The UI host simulator (tests/host/sim/ui_sim.c): the whole of core/ui against a simulated radio, codeplug and
+ # board at any display geometry and key map. uiFlowTest runs the task flows of docs/ux/task-flows.md against their
+diff --git a/tests/host/i18nTest.c b/tests/host/i18nTest.c
+index 09c4c04..bb5b01d 100644
+--- a/tests/host/i18nTest.c
++++ b/tests/host/i18nTest.c
+@@ -12,8 +12,8 @@
+ static int fails;
+ #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
+ 
+-#if CONFIG_LANG_ANY
+ #include <zlib.h>
++#if CONFIG_LANG_ANY
+ // The CRC-32 tools/i18n.py took of a table's strings, NUL-separated, from the decoder's output
+ static uint32_t table_crc(uint8_t lang, tr_id_t last)
+ {
+@@ -37,8 +37,47 @@ static bool same_glyph(const font_t *f, uint8_t a, uint8_t b)
+ 	return ga != NULL && gb != NULL && ta == tb && ra == rb && memcmp(ga, gb, (size_t)ra * ((f->w * f->bpp + 7u) / 8u)) == 0;
+ }
+ 
++// Every glyph of the packed fonts is the one of the font's own file (core/ui/fonts/jbmono_*.inc before
++// tools/pack_ui_assets.py packs it): the CRC-32 of first row, rows and bytes, glyph after glyph
++static uint32_t glyphs_crc(const font_t *f, unsigned from, unsigned to)
++{
++	uint32_t crc = 0;
++	for (unsigned c = from; c <= to; c++) {
++		uint8_t scratch[FONT_GLYPH_SCRATCH], head[2];
++		int top, rows;
++		const uint8_t *g = font_glyph(f, (uint8_t)c, &top, &rows, scratch);
++		if (g == NULL)
++			continue;
++		head[0] = (uint8_t)top;
++		head[1] = (uint8_t)rows;
++		crc = (uint32_t)crc32(crc, head, 2);
++		crc = (uint32_t)crc32(crc, g, (uInt)rows * ((f->w * f->bpp + 7u) / 8u));
++	}
++	return crc;
++}
++
++static void check_glyphs(void)
++{
++	static const struct { const font_t *f; uint32_t plain, latin1; } want[] = {
++		{ &font_aa_6x12, 0x51A83D5Cu, 0x6A888D44u },
++		{ &font_aa_8x16, 0x0F470FB6u, 0x81E16ECFu },
++		{ &font_aa_12x24, 0xD25BB874u, 0x42C2A4EFu },
++		{ &font_aa_16x32, 0x10297C89u, 0xB7FFDADFu },
++#if CONFIG_FONT_BIG
++		{ &font_aa_9x18, 0xA4213A73u, 0x687A6E99u },
++#endif
++	};
++	for (size_t i = 0; i < sizeof want / sizeof want[0]; i++) {
++		CHECK(glyphs_crc(want[i].f, 0x20, 0x9F) == want[i].plain);
++#if FONT_LATIN1
++		CHECK(glyphs_crc(want[i].f, 0xA0, 0xFF) == want[i].latin1);
++#endif
++	}
++}
++
+ int main(void)
+ {
++	check_glyphs();
+ 	// The list: English first and always built, then each catalog by code
+ 	CHECK(lang_count() >= 2);
+ 	CHECK(strcmp(lang_code(LANG_ENGLISH), "en") == 0 && lang_built(LANG_ENGLISH));

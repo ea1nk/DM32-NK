@@ -73,7 +73,8 @@ fabricante. El Kenwood también hace DMR.
 
 El XTS 2500 es el portátil P25 fase 1 de Motorola de su generación. Descatalogado. ? = no consta en la página del
 producto de Motorola ni en su manual de usuario. Todas las imágenes de DM32-NK con P25 (normal y todo en uno) tienen lo que dice la columna del
-DM-32UV.
+DM-32UV. † en el código desde el 2-1-2027, todavía en ninguna versión publicada; en canales convencionales, probado en la
+radio con un HackRF y un decodificador en el PC, aún no contra un equipo de otro fabricante.
 
 | Función | XTS 2500 | DM-32UV | Notas sobre el DM-32UV |
 |---|:---:|:---:|---|
@@ -86,12 +87,13 @@ DM-32UV.
 | DES-OFB | ✅ | ✅ | Como AES-256 |
 | ADP (el ARC4 de Motorola) | ✅ | ✅ | Como AES-256 |
 | Emergencias recibidas, mostradas | ? | ✅ | |
-| Alarma y llamada de emergencia, enviadas | ✅ | ❌ | Se muestran al recibirlas; no se envían por P25 |
+| Alarma y llamada de emergencia, enviadas | ✅ | ✅ † | La alarma hasta diez veces hasta que la confirman; después, nuestras llamadas llevan la marca de emergencia. Hace falta una tecla asignada a Emergencia; de fábrica no hay ninguna |
 | Llamadas privadas (a unidad) | ✅ | ✅ | En convencional |
-| Aviso de llamada (call alert) | ✅ | ❌ | |
+| Aviso de llamada (call alert) | ✅ | ✅ † | Enviado y recibido; también el radio check. Contestar solo viene apagado |
 | Llamadas telefónicas (trunking) | ✅ | ❌ | |
-| Mensajes de texto | ✅ | ❌ | |
-| Posición GPS por P25 | ? | ❌ | La radio tiene GPS; en estas imágenes P25 no la envía |
+| Mensajes de texto | ✅ | 🟡 † | Hasta 80 caracteres, en el formato de texto de Motorola y en paquetes sin confirmar, enviados dos veces; nunca cifrados, sin aviso de entrega. No se sabe si un XTS 2500 los muestra |
+| Nombre de quien llama (Soft ID) | ? | ✅ † | Recibido y enviado |
+| Posición GPS por P25 | ? | ✅ † | Dentro de la llamada de voz, recibida y enviada; el envío viene apagado |
 | Hombre caído | opción | ❌ | Sin sensor de movimiento |
 | Programación por el aire (OTAP) | ✅ | ❌ | |
 | Bandas | VHF, UHF, 700/800 MHz | VHF, UHF | |

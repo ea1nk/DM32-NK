@@ -1,0 +1,91 @@
+diff --git a/core/ui/ui.c b/core/ui/ui.c
+index 0d23cf0..75e9ac5 100644
+--- a/core/ui/ui.c
++++ b/core/ui/ui.c
+@@ -171,7 +171,8 @@ static void ui_task(void *arg)
+ 			was_off = was_off && ui_app_backlight_hold() < 0;	// a key wakes the light, but not in the tests
+ #endif
+ 			set_backlight(ui_app_brightness());
+-			if (!was_off || ev.action == ACT_PTT || ev.action == ACT_MONITOR || ui_app_soft_off())
++			if (!was_off || ev.action == ACT_PTT || ev.action == ACT_MONITOR || ui_app_soft_off() ||
++			    ui_app_is_emergency(&ev))	// the emergency key acts in the dark too
+ 				ui_app_key(&ev);	// soft off: the first key wakes the radio (ui_app_key consumes it)
+ 			dirty = true;
+ 		}
+diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
+index 609078f..0877945 100644
+--- a/core/ui/ui_app.c
++++ b/core/ui/ui_app.c
+@@ -3521,6 +3521,14 @@ void ui_apply_setting(uint8_t id, int32_t v)
+ 	dirty = true;
+ }
+ 
++bool ui_app_is_emergency(const input_event_t *ev)
++{
++	uint8_t a = ev->action;
++	if (a >= ACT_HOME_KEY_1 && a <= ACT_HOME_KEY_4)
++		a = ui_svc_home_key(a, ev->gesture, sp == 0 && !ui_st.entry);
++	return a == ACT_EMERGENCY && ev->gesture == GESTURE_LONG;
++}
++
+ static bool emergency_key(const input_event_t *ev)
+ {
+ 	if (ev->action != ACT_EMERGENCY || ev->gesture != GESTURE_LONG)
+diff --git a/core/ui/ui_app.h b/core/ui/ui_app.h
+index 5ef462f..6e1842b 100644
+--- a/core/ui/ui_app.h
++++ b/core/ui/ui_app.h
+@@ -34,6 +34,7 @@ bool ui_app_power_off_due(void);
+ // Soft off: auto power off couldn't switch the radio off (the knob holds the supply), so the radio went quiet
+ // instead — black screen, receiver asleep, any key wakes it. The UI task's backlight stays off while it holds
+ bool ui_app_soft_off(void);
++bool ui_app_is_emergency(const input_event_t *ev);	// the emergency key's hold, on a home key (P1, P2) too
+ #if CONFIG_RSSI_GRAPH
+ bool ui_app_rssi_graph_open(void);
+ #else
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index 81d659b..915bd25 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -4034,6 +4034,33 @@ static void zone_vfo_stop_checks(void)
+ }
+ #endif
+ 
++// The emergency key acts with the light off (ui.c gives ui_app_key no other key then): a side key's hold, and a home
++// key's that has the function
++static bool home_key_sos;
++uint8_t ui_svc_home_key(uint8_t action, uint8_t gesture, bool home)
++{
++	(void)gesture;
++	(void)home;
++	return home_key_sos && action == ACT_HOME_KEY_1 ? ACT_EMERGENCY : action;
++}
++
++static void dark_key_checks(void)
++{
++	static const struct { uint8_t action, gesture; bool sos, want; } c[] = {
++		{ ACT_EMERGENCY, GESTURE_LONG, false, true }, { ACT_EMERGENCY, GESTURE_PRESS, false, false },
++		{ ACT_SELECT, GESTURE_LONG, false, false }, { ACT_HOME_KEY_1, GESTURE_LONG, false, false },
++		{ ACT_HOME_KEY_1, GESTURE_LONG, true, true }, { ACT_HOME_KEY_2, GESTURE_LONG, true, false },
++	};
++	for (unsigned i = 0; i < sizeof c / sizeof c[0]; i++) {
++		home_key_sos = c[i].sos;
++		if (ui_app_is_emergency(&(input_event_t){ c[i].action, c[i].gesture, 0, false }) != c[i].want) {
++			printf("FAIL emergency key in the dark, case %u\n", i);
++			fails++;
++		}
++	}
++	home_key_sos = false;
++}
++
+ int main(int argc, char **argv)
+ {
+     (void)argc; (void)argv;
+@@ -4112,6 +4139,7 @@ int main(int argc, char **argv)
+ #if CONFIG_UI_COLOR
+ 	black_orange_checks();
+ #endif
++	dark_key_checks();
+ 	scan_and_dv_checks();
+ #if CONFIG_VFO_FM || CONFIG_VFO_DMR
+ 	zone_vfo_stop_checks();

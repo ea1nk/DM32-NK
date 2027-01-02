@@ -1,0 +1,1703 @@
+diff --git a/core/config.h b/core/config.h
+index 14f1efa..28dda33 100644
+--- a/core/config.h
++++ b/core/config.h
+@@ -19,6 +19,9 @@
+ #ifndef CONFIG_P25_ALERT
+ #define CONFIG_P25_ALERT 0
+ #endif
++#ifndef CONFIG_P25_TEXT		// text messages over P25 packet data: DMR's text format, the APRS Messages list
++#define CONFIG_P25_TEXT		(CONFIG_P25_ALERT && CONFIG_DMR_TMS && CONFIG_APRS_RX)
++#endif
+ #ifndef CONFIG_NXDN_STATUS
+ #define CONFIG_NXDN_STATUS 0
+ #endif
+diff --git a/core/debuglink/debuglink_view_p25.c b/core/debuglink/debuglink_view_p25.c
+index cbb284e..9f923df 100644
+--- a/core/debuglink/debuglink_view_p25.c
++++ b/core/debuglink/debuglink_view_p25.c
+@@ -41,8 +41,8 @@ void debuglink_view_p25(const radio_view_t *v, dl_text_t *t)
+ #if CONFIG_P25_ALERT
+ 	// Call alert and radio check: the last event (RADIO_NXDN_EV_*), blocks to us and sent, the options
+ 	radio_p25_stats(&c);
+-	dl_text(t, "p25.ev_seq=%u\np25.ev_kind=%u\np25.ev_unit=%u\np25.ev_value=%u\np25.alert_rx=%u\np25.alert_tx=%u\n",
+-		p->ev_seq, p->ev_kind, (unsigned)p->ev_unit, p->ev_value, (unsigned)c.alert_rx, (unsigned)c.alert_tx);
++	dl_text(t, "p25.ev_seq=%u\np25.ev_kind=%u\np25.ev_unit=%u\np25.ev_value=%u\np25.alert_rx=%u\np25.alert_tx=%u\np25.text_rx=%u\n",
++		p->ev_seq, p->ev_kind, (unsigned)p->ev_unit, p->ev_value, (unsigned)c.alert_rx, (unsigned)c.alert_tx, (unsigned)c.text_rx);
+ 	dl_text(t, "p25.sos=%u\np25.alert_answer=%u\np25.alert_unit=%u\n", p->sos, (radio_p25_alert_opts() & RADIO_P25_OPT_ANSWER) != 0,
+ 		(unsigned)radio_p25_alert_unit());
+ #endif
+diff --git a/core/dmr/dmrData.c b/core/dmr/dmrData.c
+index bf9c5ba..1d127f5 100644
+--- a/core/dmr/dmrData.c
++++ b/core/dmr/dmrData.c
+@@ -388,29 +388,29 @@ static uint8_t ipTtl(bool group, uint8_t ttl)
+ 	return group ? 1 : (ttl != DMR_IP_TTL_DEFAULT) ? ttl : 64;
+ }
+ 
+-// The IPv4 header in front of the length bytes of layer 4 already at ipPacket[20]. A UDP checksum covers the addresses,
++// The IPv4 header in front of the length bytes of layer 4 already at pkt[20]. A UDP checksum covers the addresses,
+ // so it is worked out here over the ones in the header; ICMP and SCTP checksums don't, they are kept
+-static int ipHeader(uint32_t dstIp, uint32_t srcIp, uint8_t ttl, uint8_t protocol, int length, uint16_t ipId)
++int dmrDataIpHeader(uint8_t *pkt, uint32_t dstIp, uint32_t srcIp, uint8_t ttl, uint8_t protocol, int length, uint16_t ipId)
+ {
+ 	int total = 20 + length;
+ 
+-	memset(ipPacket, 0, 20);
+-	ipPacket[0] = 0x45;// IPv4, 20 byte header
+-	putU16(&ipPacket[2], total);
+-	putU16(&ipPacket[4], ipId);
+-	ipPacket[8] = ttl;
+-	ipPacket[9] = protocol;
+-	putU32(&ipPacket[12], srcIp);
+-	putU32(&ipPacket[16], dstIp);
+-	putU16(&ipPacket[10], ~onesComplementSum(0, ipPacket, 20));
++	memset(pkt, 0, 20);
++	pkt[0] = 0x45;// IPv4, 20 byte header
++	putU16(&pkt[2], total);
++	putU16(&pkt[4], ipId);
++	pkt[8] = ttl;
++	pkt[9] = protocol;
++	putU32(&pkt[12], srcIp);
++	putU32(&pkt[16], dstIp);
++	putU16(&pkt[10], ~onesComplementSum(0, pkt, 20));
+ 
+ 	if (protocol == DMR_IP_PROTO_UDP)
+ 	{
+ 		// Over the pseudo header (addresses, protocol, UDP length) and the datagram
+-		putU16(&ipPacket[26], 0);
+-		uint16_t sum = onesComplementSum(DMR_IP_PROTO_UDP + length, &ipPacket[12], 8);
+-		sum = ~onesComplementSum(sum, &ipPacket[20], length);
+-		putU16(&ipPacket[26], (sum == 0) ? 0xFFFF : sum);
++		putU16(&pkt[26], 0);
++		uint16_t sum = onesComplementSum(DMR_IP_PROTO_UDP + length, &pkt[12], 8);
++		sum = ~onesComplementSum(sum, &pkt[20], length);
++		putU16(&pkt[26], (sum == 0) ? 0xFFFF : sum);
+ 	}
+ 
+ 	return total;
+@@ -531,7 +531,7 @@ static int encodeUDP(bool group, uint32_t dst, uint32_t src, uint32_t dstIp, uin
+ 	putU16(&ipPacket[22], dstPort);
+ 	putU16(&ipPacket[24], 8 + length);
+ 	*sap = DMR_SAP_IP;
+-	return ipHeader(dstIp, srcIp, ipTtl(group, ttl), DMR_IP_PROTO_UDP, 8 + length, ipId);
++	return dmrDataIpHeader(ipPacket, dstIp, srcIp, ipTtl(group, ttl), DMR_IP_PROTO_UDP, 8 + length, ipId);
+ }
+ 
+ int dmrDataEncodeIP(bool group, uint32_t dst, uint32_t src, uint32_t dstIp, uint32_t srcIp, uint8_t ttl, uint8_t protocol,
+@@ -561,7 +561,7 @@ int dmrDataEncodeIP(bool group, uint32_t dst, uint32_t src, uint32_t dstIp, uint
+ 	}
+ 	memmove(&ipPacket[20], l4, length);
+ 	*sap = DMR_SAP_IP;
+-	return ipHeader(dstIp, srcIp, ipTtl(group, ttl), protocol, length, ipId);
++	return dmrDataIpHeader(ipPacket, dstIp, srcIp, ipTtl(group, ttl), protocol, length, ipId);
+ }
+ 
+ static int blocksFor(int length, int perBlock)
+diff --git a/core/dmr/dmrData.h b/core/dmr/dmrData.h
+index 5040440..b349e3a 100644
+--- a/core/dmr/dmrData.h
++++ b/core/dmr/dmrData.h
+@@ -154,6 +154,8 @@ int dmrDataBuildPreambles(bool group, uint32_t dst, uint32_t src, int count, int
+ // The CAI address of a DMR ID: 12.x.y.z for a radio, 225.x.y.z for a talkgroup (the ID's 24 bits). The compressed
+ // header (SAP 3) has no addresses: a receiver rebuilds these from the source and destination IDs
+ uint32_t dmrDataIdAddress(bool group, uint32_t id);
++// The IPv4 header ahead of length bytes of layer 4 at pkt + 20 (a UDP checksum is worked out): the packet's length
++int dmrDataIpHeader(uint8_t *pkt, uint32_t dstIp, uint32_t srcIp, uint8_t ttl, uint8_t protocol, int length, uint16_t ipId);
+ // On receive: true when an address is the ID's CAI address (dmrDataIdAddress), so a packet with it is for the ID
+ // itself, not for a host the ID routes to. Exact: an off-net address may have the same 24 bits under another first
+ // octet
+diff --git a/core/p25/p25.h b/core/p25/p25.h
+index 1670c5f..3a67f93 100644
+--- a/core/p25/p25.h
++++ b/core/p25/p25.h
+@@ -50,7 +50,11 @@ uint8_t p25_cipher_key_bytes(uint8_t alg);
+ #define P25_LDU_SYMS		864
+ #define P25_TDU_SYMS		72
+ #define P25_TDULC_SYMS		216
++#if CONFIG_P25_TEXT
++#define P25_UNIT_SYMS_MAX	1980	// a data packet of 19 blocks (p25_tsbk.h P25_PDU_BLOCKS_MAX)
++#else
+ #define P25_UNIT_SYMS_MAX	P25_LDU_SYMS
++#endif
+ #define P25_UNIT_BYTES_MAX	(P25_UNIT_SYMS_MAX / 4)
+ #define P25_HEAD_SYMS		57	// frame sync and NID, with the status symbol inside the NID
+ 
+@@ -259,7 +263,7 @@ typedef struct {
+ 	uint8_t nvoice;		// voice frames in the LDU in hand
+ 	bool ending;
+ 	uint16_t nsyms, ready, sent;	// of the unit in hand: its length, how far it is final, how far it went out
+-	uint8_t unit[P25_UNIT_BYTES_MAX];
++	uint8_t unit[P25_LDU_SYMS / 4];
+ #if CONFIG_P25_ALIAS
+ 	uint8_t lsd_msg[P25_LSD_NAME_BYTES];	// our name message (p25_call_tx_name); first octet 0: none, 00 00 go out
+ 	uint8_t lsd_at;		// its octet the next LDU starts with
+diff --git a/core/p25/p25_engine.c b/core/p25/p25_engine.c
+index d37c724..1e37ffc 100644
+--- a/core/p25/p25_engine.c
++++ b/core/p25/p25_engine.c
+@@ -3,6 +3,7 @@
+ // Copyright (c) 2026 lyra XE1POC (changes)
+ // P25 conventional voice on a channel (p25_engine.h).
+ #include "p25_engine.h"
++#include "p25_text.h"
+ 
+ #include <string.h>
+ 
+@@ -166,7 +167,12 @@ static void tx_fill(void *ctx)
+ 			return;
+ 		if (n > space)
+ 			n = space;
+-		if (!air_session_tx(&e->session, e->tx.unit, first, n))
++		const uint8_t *unit = e->tx.unit;
++#if CONFIG_P25_TEXT
++		if (e->text)
++			unit = e->text;
++#endif
++		if (!air_session_tx(&e->session, unit, first, n))
+ 			return;
+ 		p25_call_tx_sent(&e->tx, n);
+ 	}
+@@ -188,7 +194,11 @@ bool p25_engine_begin(p25_engine_t *e, const hal_air_t *air, const p25_engine_cf
+ #if CONFIG_P25_TRUNK
+ 	e->rx.rx.trunk = cfg->trunk;
+ #endif
+-	return air_session_open(&e->session, air, &p25_air_mode, &e->rx.rx, e->frame, NULL, P25_UNIT_SYMS_MAX, &ops, e);
++#if CONFIG_P25_TEXT
++	if (cfg->frame)
++		return air_session_open(&e->session, air, &p25_air_mode, &e->rx.rx, cfg->frame, NULL, P25_UNIT_SYMS_MAX, &ops, e);
++#endif
++	return air_session_open(&e->session, air, &p25_air_mode, &e->rx.rx, e->frame, NULL, P25_LDU_SYMS, &ops, e);
+ }
+ 
+ void p25_engine_end(p25_engine_t *e)
+@@ -231,6 +241,9 @@ bool p25_engine_tx_prepare(p25_engine_t *e)
+ 	if (air_session_tx_state(&e->session) == AIR_TX_IDLE) {
+ 		lc.src = e->cfg.unit_id;
+ 		e->tx_stop = e->tx_ended = false;
++#if CONFIG_P25_TEXT
++		e->text = NULL;
++#endif
+ 		if (e->cfg.enc_tx) {
+ #if CONFIG_AIR_AES
+ 			uint8_t mi[P25_MI_CIPHER_BYTES];
+@@ -261,6 +274,9 @@ bool p25_engine_tx_burst(p25_engine_t *e, const uint8_t blk[P25_TSBK_BYTES])
+ 	    air_session_tx_state(&e->session) != AIR_TX_IDLE)
+ 		return false;
+ 	e->tx_stop = e->tx_ended = true;	// one unit: nothing to end
++#if CONFIG_P25_TEXT
++	e->text = NULL;
++#endif
+ 	p25_call_tx_single(&e->tx, p25_isp_unit(e->tx.unit, e->cfg.tx_nac, blk));
+ #if CONFIG_P25_ALERT
+ 	// Unit to unit: the status symbols say so, as our voice's do
+@@ -271,6 +287,20 @@ bool p25_engine_tx_burst(p25_engine_t *e, const uint8_t blk[P25_TSBK_BYTES])
+ #endif
+ 	return air_session_tx_prime(&e->session);
+ }
++
++#if CONFIG_P25_TEXT
++bool p25_engine_tx_text(p25_engine_t *e, uint32_t dst, const char *text, uint8_t seq, uint8_t *unit, uint8_t *buf)
++{
++	if (!air_session_is_open(&e->session) || !(e->session.fit & AIR_FIT_TX) ||
++	    air_session_tx_state(&e->session) != AIR_TX_IDLE)
++		return false;
++	e->tx_stop = e->tx_ended = true;
++	e->text = unit;
++	p25_call_tx_single(&e->tx, p25_text_unit(unit, e->cfg.tx_nac, e->cfg.talkaround ? P25_SS_TALKAROUND : P25_SS_UNKNOWN,
++						 dst, e->cfg.unit_id, text, seq, buf));
++	return air_session_tx_prime(&e->session);
++}
++#endif
+ #endif
+ 
+ bool p25_engine_tx_go(p25_engine_t *e)
+diff --git a/core/p25/p25_engine.h b/core/p25/p25_engine.h
+index 0a93a54..c108e4d 100644
+--- a/core/p25/p25_engine.h
++++ b/core/p25/p25_engine.h
+@@ -53,6 +53,9 @@ bool enc_tx;		// refuse PTT if this channel requires encryption and cannot encry
+ #if CONFIG_P25_ALIAS
+ 	char tx_name[P25_LSD_NAME_MAX + 1];	// our name in the low speed data of a clear call (p25_call_tx_name), "" none
+ #endif
++#if CONFIG_P25_TEXT
++	uint8_t *frame;		// P25_UNIT_BYTES_MAX for the packets received, read at begin; NULL: none longer than an LDU
++#endif
+ #if CONFIG_P25_TRUNK
+ 	bool trunk;		// trunking signaling is received too (a control channel, or a voice channel it granted)
+ #endif
+@@ -81,7 +84,10 @@ typedef struct {
+ 	volatile bool recheck;		// p25_engine_set changed what passes it
+ 	volatile uint8_t seq;		// odd while the provider's task writes view
+ 	p25_engine_view_t view;
+-	uint8_t frame[P25_UNIT_BYTES_MAX];	// the framer's unit buffer
++	uint8_t frame[P25_LDU_SYMS / 4];	// the framer's unit buffer, where cfg gives no longer one
++#if CONFIG_P25_TEXT
++	const uint8_t *text;		// the unit going out is this one (p25_engine_tx_text), not tx's; NULL: tx's
++#endif
+ } p25_engine_t;
+ 
+ // What the board's provider gives P25: AIR_FIT_xxx, 0 = this board can't
+@@ -109,6 +115,10 @@ void p25_engine_tx_clear(p25_engine_t *e);
+ // An inbound trunking block (p25_tsbk.h, sealed) as a one-block TSDU on the tx NAC, in place of a call: prepare as
+ // p25_engine_tx_prepare, then the same hal_radio_t.tx(), go, state and clear
+ bool p25_engine_tx_burst(p25_engine_t *e, const uint8_t blk[12]);
++#if CONFIG_P25_TEXT
++// The same with a text message to a unit (p25_text.h: unit, kept until it is sent, and buf, its work space)
++bool p25_engine_tx_text(p25_engine_t *e, uint32_t dst, const char *text, uint8_t seq, uint8_t *unit, uint8_t *buf);
++#endif
+ #endif
+ 
+ // A copy of the state for the radio core's task
+diff --git a/core/p25/p25_rx.c b/core/p25/p25_rx.c
+index 168604d..f47af1c 100644
+--- a/core/p25/p25_rx.c
++++ b/core/p25/p25_rx.c
+@@ -25,10 +25,11 @@ static bool is_blocks(uint8_t duid)
+ }
+ 
+ // The units of blocks a receiver takes: all on a trunked channel; on a conventional one the signaling unit, which
+-// carries the call alert and the radio check
++// carries the call alert and the radio check, and the data packet, which carries text messages
+ static bool takes_blocks(const p25_rx_t *rx, uint8_t duid)
+ {
+-	return rx->trunk ? is_blocks(duid) : CONFIG_P25_ALERT && duid == P25_DUID_TSDU;
++	return rx->trunk ? is_blocks(duid) : (CONFIG_P25_ALERT && duid == P25_DUID_TSDU) ||
++		(CONFIG_P25_TEXT && duid == P25_DUID_PDU);
+ }
+ 
+ // The length of a unit of trunking blocks, which its NID does not give: a TSDU's blocks are read one at a time until
+@@ -139,7 +140,7 @@ const air_mode_t p25_air_mode = {
+ 		.dev_outer_hz = 1800,		// table 9-1
+ 		.timing = AIR_TIMING_CONTINUOUS,
+ 		.bw = RADIO_BW_12K5,
+-		.sync_every_syms = P25_LDU_SYMS,	// the longest unit: a frame sync opens every one
++		.sync_every_syms = P25_LDU_SYMS,	// the longest unit (but a text's packet): a frame sync opens every one
+ 		.idle = 0x5F,			// +3 +3 -3 -3: the deviation test pattern (9.4.1), nothing a receiver frames
+ 		.nsyncs = 1,
+ 		.sync = { {
+diff --git a/core/p25/p25_text.c b/core/p25/p25_text.c
+new file mode 100644
+index 0000000..7e74dce
+--- /dev/null
++++ b/core/p25/p25_text.c
+@@ -0,0 +1,125 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 The RadioFoundry Authors
++// Text messages over P25 packet data (p25_text.h)
++
++#include "p25_text.h"
++
++#if CONFIG_P25_TEXT
++#include <string.h>
++
++#include "../dmr/dmrData.h"
++
++#define FMT_UNCONFIRMED	0x15	// octet 0: the data packet without an answer (5.6)
++#define TO_UNIT		0x20	// ... its I/O bit: the address is the destination's
++#define SAP_BITS	0xC0	// octet 1's two fixed bits
++#define SAP_IP		4	// packet data: an IP datagram (TIA-102.BAAC-D table 7)
++#define SAP_EA		31	// enhanced addressing: the next block is a header with the source (5.7)
++#define IP_AT		P25_TSBK_BYTES	// the datagram is behind the second header
++#define HEAD_OCTETS	28	// IPv4 and UDP headers
++
++// 5.3.3: register from 0, the remainder inverted, first octet first
++static uint32_t crc32(const uint8_t *d, uint16_t n)
++{
++	uint32_t r = 0;
++
++	for (uint16_t i = 0; i < n; i++) {
++		r ^= (uint32_t)d[i] << 24;
++		for (unsigned b = 0; b < 8; b++)
++			r = (r & 0x80000000u) ? (r << 1) ^ 0x04C11DB7u : r << 1;
++	}
++	return ~r;
++}
++
++static void head(uint8_t *h, uint8_t octet0, uint8_t sap, uint32_t unit)
++{
++	memset(h, 0, P25_TSBK_BYTES);
++	h[0] = octet0;
++	h[1] = SAP_BITS | sap;
++	h[3] = (uint8_t)(unit >> 16);
++	h[4] = (uint8_t)(unit >> 8);
++	h[5] = (uint8_t)unit;
++}
++
++static uint32_t head_unit(const uint8_t *h)
++{
++	return (uint32_t)h[3] << 16 | (uint32_t)h[4] << 8 | h[5];
++}
++
++uint16_t p25_text_unit(uint8_t *unit, uint16_t nac, uint8_t ss, uint32_t dst, uint32_t src, const char *text, uint8_t seq,
++		       uint8_t *buf)
++{
++	uint8_t h[P25_TSBK_BYTES];
++	char t[P25_TEXT_MAX + 1];
++
++	strncpy(t, text, P25_TEXT_MAX);
++	t[P25_TEXT_MAX] = 0;
++	memset(buf, 0, P25_TEXT_OCTETS);
++	head(buf, FMT_UNCONFIRMED, SAP_IP, src);
++	p25_tsbk_seal(buf);
++	int l4 = dmrDataTMSUDP(t, seq, false, &buf[IP_AT + 20]);
++	uint16_t n = (uint16_t)(IP_AT + dmrDataIpHeader(&buf[IP_AT], dmrDataIdAddress(false, dst), dmrDataIdAddress(false, src),
++							64, DMR_IP_PROTO_UDP, l4, dmrDataNextIpId()));
++	uint8_t blocks = (uint8_t)((n + 4 + P25_TSBK_BYTES - 1) / P25_TSBK_BYTES);
++	uint16_t end = (uint16_t)(blocks * P25_TSBK_BYTES - 4);
++	uint32_t crc = crc32(buf, end);
++
++	for (unsigned i = 0; i < 4; i++)
++		buf[end + i] = (uint8_t)(crc >> (24 - 8 * i));
++	head(h, TO_UNIT | FMT_UNCONFIRMED, SAP_EA, dst);
++	h[6] = 0x80 | blocks;
++	h[7] = (uint8_t)(end - n);	// padding
++	p25_tsbk_seal(h);
++
++	uint16_t nsyms = p25_blocks_syms((uint8_t)(blocks + 1));
++
++	p25_unit_begin(unit, nsyms, nac, P25_DUID_PDU, ss);
++	p25_block_put(unit, 0, h);
++	for (uint8_t k = 0; k < blocks; k++)
++		p25_block_put(unit, (uint8_t)(k + 1), &buf[k * P25_TSBK_BYTES]);
++	return nsyms;
++}
++
++uint16_t p25_text_packet(const p25_rx_unit_t *u, uint32_t own, uint32_t *src, uint8_t *buf)
++{
++	uint8_t h[P25_TSBK_BYTES];
++
++	if (p25_block_get(u->air, 0, h) < 0 || (h[0] & 0x7F) != (TO_UNIT | FMT_UNCONFIRMED) || (h[1] & 0x3F) != SAP_EA || h[2] != 0 ||
++	    head_unit(h) != own)
++		return 0;
++	uint8_t blocks = h[6] & 0x7F, pad = h[7] & 0x1F;
++	uint16_t end = (uint16_t)(blocks * P25_TSBK_BYTES - 4);
++
++	if (blocks < 2 || blocks >= P25_PDU_BLOCKS_MAX || u->nsyms < p25_blocks_syms((uint8_t)(blocks + 1)) ||
++	    end < IP_AT + HEAD_OCTETS + pad)
++		return 0;
++	for (uint8_t k = 0; k < blocks; k++) {
++		int r = p25_block_get(u->air, (uint8_t)(k + 1), &buf[k * P25_TSBK_BYTES]);	// (only the second header has this CRC)
++		if (k == 0 && (r < 0 || (buf[0] & 0x7F) != FMT_UNCONFIRMED || (buf[1] & 0x3F) != SAP_IP || buf[2] != 0))
++			return 0;
++	}
++	if (crc32(buf, end) != ((uint32_t)buf[end] << 24 | (uint32_t)buf[end + 1] << 16 | (uint32_t)buf[end + 2] << 8 | buf[end + 3]))
++		return 0;
++	*src = head_unit(buf);
++	return (uint16_t)(end - pad);
++}
++
++bool p25_text_get(const uint8_t *buf, uint16_t n, char *text, uint8_t size)
++{
++	const uint8_t *ip = &buf[IP_AT];
++	uint16_t len = (uint16_t)(n - IP_AT), hl = (uint16_t)((ip[0] & 0x0F) * 4);
++	static dmrDataTMS_t tms;	// (the radio task's only)
++
++	// Version 4, whole (no fragment), UDP, to or from the text port
++	if ((ip[0] >> 4) != 4 || hl < 20 || len < hl + 8u || ((ip[6] & 0x3F) | ip[7]) != 0 || ip[9] != DMR_IP_PROTO_UDP)
++		return false;
++	const uint8_t *udp = &ip[hl];
++	uint16_t dl = (uint16_t)(udp[4] << 8 | udp[5]);
++
++	if ((udp[2] << 8 | udp[3]) != DMR_UDP_PORT_TMS || dl < 8 || dl > len - hl ||
++	    !dmrDataDecodeTMS(&udp[8], dl - 8, &tms) || tms.isAck || !tms.text[0])
++		return false;
++	strncpy(text, tms.text, size - 1u);
++	text[size - 1u] = 0;
++	return true;
++}
++#endif
+diff --git a/core/p25/p25_text.h b/core/p25/p25_text.h
+new file mode 100644
+index 0000000..7936c47
+--- /dev/null
++++ b/core/p25/p25_text.h
+@@ -0,0 +1,33 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 The RadioFoundry Authors
++// Text messages over P25 packet data on a conventional channel, radio to radio (docs/spec/p25.md 4.6): Motorola's text
++// message (TMS, as on DMR: core/dmr/dmrData.h) in UDP and IPv4, in an unconfirmed data packet with both addresses.
++// Clause numbers are TIA-102.BAAA-B's; the IP datagram's place in the packet is TIA-102.BAEB-C 4.1's.
++#ifndef RFOUNDRY_P25_TEXT_H
++#define RFOUNDRY_P25_TEXT_H
++
++#include <stdbool.h>
++#include <stdint.h>
++
++#include "p25.h"
++
++#define P25_TEXT_MAX		80	// characters we send: the Messages list keeps 81
++
++#if CONFIG_P25_TEXT
++#include "p25_tsbk.h"
++
++// The octets after the header block: the second header, then the datagram, its padding and the packet CRC
++#define P25_TEXT_OCTETS		((P25_PDU_BLOCKS_MAX - 1) * P25_TSBK_BYTES)
++
++// A message as a whole unit (its length in symbols) into unit, which holds P25_UNIT_BYTES_MAX. buf: P25_TEXT_OCTETS of
++// work space. seq tells a message from its own repeat
++uint16_t p25_text_unit(uint8_t *unit, uint16_t nac, uint8_t ss, uint32_t dst, uint32_t src, const char *text, uint8_t seq,
++		       uint8_t *buf);
++// A packet heard (duid P25_DUID_PDU) for the unit own: its octets after the header block into buf, their number; 0 for
++// one that is not ours, not clear IP data, or that fails a CRC. src: who sent it
++uint16_t p25_text_packet(const p25_rx_unit_t *u, uint32_t own, uint32_t *src, uint8_t *buf);
++// The text in it, in Latin-1, cut to size - 1. False: another kind of datagram
++bool p25_text_get(const uint8_t *buf, uint16_t n, char *text, uint8_t size);
++#endif
++
++#endif
+diff --git a/core/p25/p25_tsbk.h b/core/p25/p25_tsbk.h
+index fc8c14f..7135a3f 100644
+--- a/core/p25/p25_tsbk.h
++++ b/core/p25/p25_tsbk.h
+@@ -18,7 +18,11 @@
+ // A block: 12 octets on air, the 80 bits of a message and a CRC-CCITT, sent as 196 bits of the rate 1/2 trellis
+ #define P25_TSBK_BYTES		12
+ #define P25_TSDU_BLOCKS_MAX	3
+-#define P25_PDU_BLOCKS_MAX	8	// a packet the unit buffer holds: the header and up to 7 more
++#if CONFIG_P25_TEXT
++#define P25_PDU_BLOCKS_MAX	19	// a packet the unit buffer holds: the header and up to 18 more
++#else
++#define P25_PDU_BLOCKS_MAX	8	// ... up to 7 more
++#endif
+ // A unit of n blocks in symbols, status symbols included: the frame sync, NID and blocks, filled up with null bits to
+ // the next status symbol (one block 180, two 288, three 360). The symbols it takes to hold block k (from 0)
+ uint16_t p25_blocks_syms(uint8_t n);
+diff --git a/core/radio/radio_p25.c b/core/radio/radio_p25.c
+index b2cbf32..e052999 100644
+--- a/core/radio/radio_p25.c
++++ b/core/radio/radio_p25.c
+@@ -27,6 +27,10 @@
+ #include "hal_time.h"
+ #include "p25/p25_follow.h"
+ #include "p25/p25_tsbk.h"
++#if CONFIG_P25_TEXT
++#include "p25/p25_text.h"
++#include "aprs/aprs.h"		// the Messages list
++#endif
+ #include "radio/radio_nxdn.h"	// RADIO_NXDN_EV_*
+ #include "codeplug/codeplug_kv.h"
+ #include "codeplug/codeplug_tag.h"
+@@ -738,6 +742,17 @@ static uint8_t heard_op;		// the last one shown, for its repeats
+ static uint32_t heard_unit, heard_ms;
+ static uint8_t ev_seq, ev_kind, ev_value;
+ static uint32_t ev_unit, ev_ms;
++#if CONFIG_P25_TEXT
++#define OP_TEXT		0x80u	// my_op: a text message, in place of a signaling block
++#define TEXT_TRIES	2u	// nobody acknowledges one: it goes twice, and is kept once where it is heard
++static uint8_t tx_buf[P25_TEXT_OCTETS], rx_buf[P25_TEXT_OCTETS];	// the packet sent; the one heard, for the radio task
++static uint8_t tx_unit[P25_UNIT_BYTES_MAX], rx_frame[P25_UNIT_BYTES_MAX];	// longer than the engine's own
++static char my_text[P25_TEXT_MAX + 1];
++static uint32_t text_dst, text_src;
++static uint16_t text_n;			// the octets in rx_buf (0: free)
++static uint8_t my_seq;
++static bool text_new;			// the screens have written the next one, its request on its way: none goes until then
++#endif
+ 
+ // Engine hook (provider's task): a signaling unit's block to us, for the radio task
+ static void alert_unit(const p25_rx_unit_t *u, void *ctx)
+@@ -746,6 +761,13 @@ static void alert_unit(const p25_rx_unit_t *u, void *ctx)
+ 	uint32_t who;
+ 
+ 	(void)ctx;
++#if CONFIG_P25_TEXT
++	if (u->duid == P25_DUID_PDU && mem != NULL && __atomic_load_n(&text_n, __ATOMIC_ACQUIRE) == 0) {
++		uint16_t n = p25_text_packet(u, mem->eng.cfg.unit_id, &text_src, rx_buf);
++		__atomic_store_n(&text_n, n, __ATOMIC_RELEASE);
++		return;
++	}
++#endif
+ 	if (u->duid != P25_DUID_TSDU || mem == NULL ||
+ 	    __atomic_load_n(&al_seq, __ATOMIC_ACQUIRE) != __atomic_load_n(&al_done, __ATOMIC_ACQUIRE) ||
+ 	    p25_block_get(u->air, 0, blk) < 0)
+@@ -864,8 +886,52 @@ static void answer_over(bool sent)
+ 	ans_show = false;
+ }
+ 
++#if CONFIG_P25_TEXT
++void radio_p25_text_set(uint32_t dst, const char *text)
++{
++	__atomic_store_n(&text_new, true, __ATOMIC_SEQ_CST);
++	strncpy(my_text, text, P25_TEXT_MAX);
++	my_text[P25_TEXT_MAX] = 0;
++	text_dst = dst;
++}
++
++// A packet to us, in the radio task: into the Messages list
++static void text_in(uint32_t now)
++{
++	char text[P25_TEXT_MAX + 1], from[9];
++
++	if (!p25_text_get(rx_buf, text_n, text, sizeof text))
++		return;
++	uint8_t n = 0;
++	for (uint32_t v = text_src; v != 0 && n < 8; v /= 10)
++		from[n++] = (char)('0' + v % 10);
++	from[n] = 0;
++	for (uint8_t i = 0; i < n / 2; i++) {
++		char c = from[i];
++		from[i] = from[n - 1 - i];
++		from[n - 1 - i] = c;
++	}
++	stats.text_rx++;
++	if (aprs_msg_add_p25(from, text, now))
++		alert_event(RADIO_NXDN_EV_TEXT, text_src, 0);
++}
++#endif
++
++#if CONFIG_P25_TEXT
++// Our text goes no more: told as sent if it went out once
++static void text_over(void)
++{
++	alert_event(my_tries == 0 ? RADIO_NXDN_EV_NOT_SENT : RADIO_NXDN_EV_TEXT_SENT, my_to, 0);
++	my_op = 0;
++}
++#endif
++
+ static uint8_t my_tries_max(void)
+ {
++#if CONFIG_P25_TEXT
++	if (my_op == OP_TEXT)
++		return TEXT_TRIES;
++#endif
+ 	return my_op == P25_OP_EMRG_ALRM ? ALARM_TRIES : ALERT_TRIES;
+ }
+ 
+@@ -881,6 +947,12 @@ static void alert_tick(uint32_t now)
+ 		alert_in(now);
+ 		__atomic_store_n(&al_done, al_seq, __ATOMIC_RELEASE);
+ 	}
++#if CONFIG_P25_TEXT
++	if (__atomic_load_n(&text_n, __ATOMIC_ACQUIRE) != 0) {
++		text_in(now);
++		__atomic_store_n(&text_n, 0, __ATOMIC_RELEASE);
++	}
++#endif
+ 	if (al_sending) {
+ 		if (p25_engine_tx_state(&mem->eng) != AIR_TX_IDLE)
+ 			return;
+@@ -893,7 +965,11 @@ static void alert_tick(uint32_t now)
+ 	// Once sent, its answer has its time whatever the clock says. (The screens see one event at a time: this one waits)
+ 	if (my_op && (my_tries == 0 || (int32_t)(now - my_ms) >= 0) &&
+ 	    (my_tries >= my_tries_max() || now - my_start >= my_time_max()) && now - ev_ms >= ALERT_EVENT_MS) {
+-		alert_event(my_tries == 0 ? RADIO_NXDN_EV_NOT_SENT : my_op == P25_OP_EMRG_ALRM ?
++		alert_event(my_tries == 0 ? RADIO_NXDN_EV_NOT_SENT :
++#if CONFIG_P25_TEXT
++			    my_op == OP_TEXT ? RADIO_NXDN_EV_TEXT_SENT :
++#endif
++			    my_op == P25_OP_EMRG_ALRM ?
+ 			    RADIO_P25_EV_ALARM_NONE : my_op == P25_OP_CALL_ALERT ? RADIO_NXDN_EV_ALERT_NONE : RADIO_NXDN_EV_CHECK_NONE, my_to, 0);
+ 		my_op = 0;
+ 	}
+@@ -928,10 +1004,18 @@ void radio_p25_alert_send(uint8_t kind)
+ 			my_op = 0;
+ 		return;
+ 	}
++#if CONFIG_P25_TEXT
++	if (kind == RADIO_P25_SEND_TEXT)
++		__atomic_store_n(&text_new, false, __ATOMIC_RELEASE);	// (its words are all there)
++#endif
+ 	if (kind == RADIO_P25_SEND_SOS && (mem == NULL || trunk))
+ 		radio_p25_sos_denied();
+ 	if (mem == NULL || trunk)
+ 		return;			// (the screens offer it on a conventional P25 channel only)
++#if CONFIG_P25_TEXT
++	if (my_op == OP_TEXT)
++		text_over();		// this one takes its place
++#endif
+ 	if (kind == RADIO_P25_SEND_SOS) {
+ 		sos = true;
+ 		my_op = P25_OP_EMRG_ALRM;
+@@ -939,8 +1023,19 @@ void radio_p25_alert_send(uint8_t kind)
+ 		if (p25_engine_tx_state(&mem->eng) != AIR_TX_IDLE && !mem->eng.tx_ended)
+ 			mem->eng.tx.lc[2] |= 0x80;	// the call on air now, from its next link control word
+ 	} else if (my_op == P25_OP_EMRG_ALRM) {
+-		alert_event(RADIO_NXDN_EV_NOT_SENT, radio_p25_alert_unit(), 0);	// (the alarm goes first)
++		uint32_t unit = radio_p25_alert_unit();
++#if CONFIG_P25_TEXT
++		if (kind == RADIO_P25_SEND_TEXT)
++			unit = text_dst;
++#endif
++		alert_event(RADIO_NXDN_EV_NOT_SENT, unit, 0);	// (the alarm goes first)
+ 		return;
++#if CONFIG_P25_TEXT
++	} else if (kind == RADIO_P25_SEND_TEXT) {
++		my_op = OP_TEXT;
++		my_to = text_dst;
++		my_seq++;
++#endif
+ 	} else {
+ 		my_op = kind == RADIO_P25_SEND_CHECK ? P25_OP_EXT_FNCT : P25_OP_CALL_ALERT;
+ 		my_to = radio_p25_alert_unit();
+@@ -955,6 +1050,10 @@ bool radio_p25_alert_due(uint32_t now_ms, bool carrier)
+ 		return false;
+ 	if (ans_op)		// (ours waits for it)
+ 		return (int32_t)(now_ms - ans_ms) >= 0;
++#if CONFIG_P25_TEXT
++	if (my_op == OP_TEXT && __atomic_load_n(&text_new, __ATOMIC_ACQUIRE))
++		return false;
++#endif
+ 	return my_op && my_tries < my_tries_max() && now_ms - my_start < my_time_max() &&
+ 	       (!carrier || (my_op == P25_OP_EMRG_ALRM && my_tries < ALERT_TRIES)) &&
+ 	       (int32_t)(now_ms - my_ms) >= 0;
+@@ -972,6 +1071,10 @@ void radio_p25_alert_refused(void)
+ 		answer_over(false);
+ 	} else if (al_staged == AL_MINE && my_op == P25_OP_EMRG_ALRM) {
+ 		my_ms = hal_millis() + ALERT_RETRY_MS;	// tried again while its time lasts
++#if CONFIG_P25_TEXT
++	} else if (al_staged == AL_MINE && my_op == OP_TEXT) {
++		text_over();
++#endif
+ 	} else if (al_staged == AL_MINE) {
+ 		alert_event(RADIO_NXDN_EV_NOT_SENT, my_to, 0);
+ 		my_op = 0;
+@@ -991,6 +1094,12 @@ static bool alert_prepare(void)
+ 	uint32_t own = mem->eng.cfg.unit_id;
+ 	bool mine = al_staged == AL_MINE;
+ 
++#if CONFIG_P25_TEXT
++	if (mine && my_op == OP_TEXT) {
++		air_session_tx_preamble(&mem->eng.session, 0x77, 50);
++		return p25_engine_tx_text(&mem->eng, my_to, my_text, my_seq, tx_unit, tx_buf);
++	}
++#endif
+ 	if (mine && my_op == P25_OP_EMRG_ALRM)
+ 		my_to = alarm_group();	// (of this channel, if we have changed)
+ 	if (!mine && ans_op == P25_OP_CALL_ALERT)
+@@ -1137,6 +1246,9 @@ bool radio_p25_begin(const channel_t *ch, uint16_t number, uint32_t own_id)
+ 		hooks = &th;
+ 	}
+ #endif
++#endif
++#if CONFIG_P25_TEXT
++	cfg.frame = rx_frame;
+ #endif
+ 	if (!p25_engine_begin(&mem->eng, board.air, &cfg, hooks, NULL)) {
+ #if CONFIG_P25_TRUNK
+@@ -1201,6 +1313,14 @@ void radio_p25_end(void)
+ 	// Nothing heard, due or waited for outlives the channel, but our emergency alarm: it goes on with the next one
+ 	al_done = al_seq;
+ 	ans_op = heard_op = 0;
++#if CONFIG_P25_TEXT
++	// ... a text is not lost: one heard goes to the list now, one of ours still to go is told
++	if (text_n != 0)
++		text_in(hal_millis());
++	text_n = 0;
++	if (my_op == OP_TEXT)
++		text_over();
++#endif
+ 	if (my_op != P25_OP_EMRG_ALRM)
+ 		my_op = 0;
+ 	ans_show = false;
+diff --git a/core/radio/radio_p25.h b/core/radio/radio_p25.h
+index d0ee2b3..482b6af 100644
+--- a/core/radio/radio_p25.h
++++ b/core/radio/radio_p25.h
+@@ -114,7 +114,8 @@ typedef struct {
+ 	uint32_t trunk_retunes, trunk_untuned, trunk_skips;
+ 	// Inbound bursts the follower asked: sent, and refused by the radio's transmit checks
+ 	uint32_t trunk_bursts, trunk_burst_refused;
+-	uint32_t alert_rx, alert_tx;	// call alert and radio check blocks to us, and sent (CONFIG_P25_ALERT)
++	uint32_t alert_rx, alert_tx;	// call alert and radio check blocks to us, and sent (CONFIG_P25_ALERT; texts too)
++	uint32_t text_rx;		// text messages to us (CONFIG_P25_TEXT)
+ } radio_p25_stats_t;
+ 
+ #if CONFIG_P25
+@@ -129,7 +130,11 @@ uint32_t radio_p25_alert_unit(void);
+ void radio_p25_set_alert_opts(uint8_t opts, uint32_t unit);	// any task; the caller stores them
+ // The radio task (RREQ_P25_ALERT): a call alert, or a radio check, to the unit set; our emergency (the alarm to the talk
+ // group PTT calls, and every call of ours with the emergency bit), and its end
+-enum { RADIO_P25_SEND_ALERT, RADIO_P25_SEND_CHECK, RADIO_P25_SEND_SOS, RADIO_P25_SEND_SOS_END };
++enum { RADIO_P25_SEND_ALERT, RADIO_P25_SEND_CHECK, RADIO_P25_SEND_SOS, RADIO_P25_SEND_SOS_END, RADIO_P25_SEND_TEXT };
++#if CONFIG_P25_TEXT
++// A text message (docs/spec/p25.md 4.6): its unit and text, then RREQ_P25_ALERT with RADIO_P25_SEND_TEXT
++void radio_p25_text_set(uint32_t dst, const char *text);
++#endif
+ void radio_p25_alert_send(uint8_t kind);
+ void radio_p25_sos_denied(void);	// asked for where we can't transmit
+ void radio_p25_alert_view(radio_p25_view_t *v);	// ev_* and sos alone, for where nothing polls the view
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index dc79444..7601b13 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -8240,6 +8240,9 @@ static void air_stop(radio_sm_t *sm)
+ #if CONFIG_P25
+ 	sm->p25_open_tries = 0;
+ 	radio_p25_end();
++#if CONFIG_P25_TEXT
++	radio_p25_alert_view(&sm->view.p25);	// (a text of ours that goes no more)
++#endif
+ #endif
+ #if CONFIG_NXDN
+ 	radio_nxdn_end();
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index b96032a..445b376 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -2458,6 +2458,11 @@ msgctxt "NXDN_TOAST_NOT_NXDN"
+ msgid "On an NXDN channel only"
+ msgstr "Solo en un canal NXDN"
+ 
++#: core/ui/ui_menus.c
++msgctxt "P25_TOAST_NOT_P25"
++msgid "On a conventional P25 channel only"
++msgstr "Solo en un canal P25 convencional"
++
+ #: core/ui/ui_menus.c
+ msgctxt "POCSAG_TOAST_NOT_FM"
+ msgid "On an FM channel only"
+@@ -2603,6 +2608,11 @@ msgctxt "MSG_ROW_NEW_NXDN"
+ msgid "New NXDN message"
+ msgstr "Nuevo mensaje NXDN"
+ 
++#: core/ui/ui_menus.c
++msgctxt "MSG_ROW_NEW_P25"
++msgid "New P25 message"
++msgstr "Nuevo mensaje P25"
++
+ #: core/ui/ui_menus.c
+ msgctxt "MSG_ROW_NEW_POCSAG"
+ msgid "New POCSAG page"
+@@ -6543,11 +6553,6 @@ msgctxt "SET_VALUE_PRIVACY_CHANNEL"
+ msgid "Channel's"
+ msgstr "Del canal"
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "P25_TOAST_NOT_P25"
+-msgid "On a conventional P25 channel only"
+-msgstr "Solo en un canal P25 convencional"
+-
+ #: core/ui/ui_menus.c
+ msgctxt "NXDN_TOAST_CHECKING"
+ msgid "Radio check sent"
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index b1fc94c..8959a30 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -2458,6 +2458,11 @@ msgctxt "NXDN_TOAST_NOT_NXDN"
+ msgid "On an NXDN channel only"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "P25_TOAST_NOT_P25"
++msgid "On a conventional P25 channel only"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "POCSAG_TOAST_NOT_FM"
+ msgid "On an FM channel only"
+@@ -2603,6 +2608,11 @@ msgctxt "MSG_ROW_NEW_NXDN"
+ msgid "New NXDN message"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "MSG_ROW_NEW_P25"
++msgid "New P25 message"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "MSG_ROW_NEW_POCSAG"
+ msgid "New POCSAG page"
+@@ -6543,11 +6553,6 @@ msgctxt "SET_VALUE_PRIVACY_CHANNEL"
+ msgid "Channel's"
+ msgstr ""
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "P25_TOAST_NOT_P25"
+-msgid "On a conventional P25 channel only"
+-msgstr ""
+-
+ #: core/ui/ui_menus.c
+ msgctxt "NXDN_TOAST_CHECKING"
+ msgid "Radio check sent"
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index 7d72b76..bc9c73b 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -2458,6 +2458,11 @@ msgctxt "NXDN_TOAST_NOT_NXDN"
+ msgid "On an NXDN channel only"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "P25_TOAST_NOT_P25"
++msgid "On a conventional P25 channel only"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "POCSAG_TOAST_NOT_FM"
+ msgid "On an FM channel only"
+@@ -2603,6 +2608,11 @@ msgctxt "MSG_ROW_NEW_NXDN"
+ msgid "New NXDN message"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "MSG_ROW_NEW_P25"
++msgid "New P25 message"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "MSG_ROW_NEW_POCSAG"
+ msgid "New POCSAG page"
+@@ -6543,11 +6553,6 @@ msgctxt "SET_VALUE_PRIVACY_CHANNEL"
+ msgid "Channel's"
+ msgstr ""
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "P25_TOAST_NOT_P25"
+-msgid "On a conventional P25 channel only"
+-msgstr ""
+-
+ #: core/ui/ui_menus.c
+ msgctxt "NXDN_TOAST_CHECKING"
+ msgid "Radio check sent"
+diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
+index d6684aa..835b710 100644
+--- a/core/ui/lang/zh.po
++++ b/core/ui/lang/zh.po
+@@ -2460,6 +2460,11 @@ msgctxt "NXDN_TOAST_NOT_NXDN"
+ msgid "On an NXDN channel only"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "P25_TOAST_NOT_P25"
++msgid "On a conventional P25 channel only"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "POCSAG_TOAST_NOT_FM"
+ msgid "On an FM channel only"
+@@ -2605,6 +2610,11 @@ msgctxt "MSG_ROW_NEW_NXDN"
+ msgid "New NXDN message"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "MSG_ROW_NEW_P25"
++msgid "New P25 message"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "MSG_ROW_NEW_POCSAG"
+ msgid "New POCSAG page"
+@@ -6545,11 +6555,6 @@ msgctxt "SET_VALUE_PRIVACY_CHANNEL"
+ msgid "Channel's"
+ msgstr ""
+ 
+-#: core/ui/ui_menus.c
+-msgctxt "P25_TOAST_NOT_P25"
+-msgid "On a conventional P25 channel only"
+-msgstr ""
+-
+ #: core/ui/ui_menus.c
+ msgctxt "NXDN_TOAST_CHECKING"
+ msgid "Radio check sent"
+diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
+index e0a66be..10e2bfa 100644
+--- a/core/ui/ui_svc.h
++++ b/core/ui/ui_svc.h
+@@ -114,6 +114,7 @@ bool ui_svc_ysf_dt(uint8_t dt);
+ bool ui_svc_ysf_text(const char *to, const char *to_id, const char *text);
+ // A text message to an NXDN unit (to: its number, 1-65519), on the NXDN channel in use. False: not on one, or not a unit
+ bool ui_svc_nxdn_text(const char *to, const char *text);
++bool ui_svc_p25_text(const char *to, const char *text);	// (CONFIG_P25_TEXT)
+ // A POCSAG page to the number `to` (digits) on the tuned FM channel (CONFIG_POCSAG_TX). False: not a number, or not a
+ // channel it can go out on; how it went comes in the view (cw.pocsag_tx)
+ bool ui_svc_pocsag_text(const char *to, const char *text);
+diff --git a/core/ui/ui_svc_radio.c b/core/ui/ui_svc_radio.c
+index f9c0f0c..0399d52 100644
+--- a/core/ui/ui_svc_radio.c
++++ b/core/ui/ui_svc_radio.c
+@@ -8,6 +8,10 @@
+ #include "ui_svc.h"
+ #include "board.h"
+ #include "radio/radio.h"
++#if CONFIG_P25_TEXT
++#include "radio/radio_p25.h"
++#include "p25/p25_codeplug.h"
++#endif
+ #include "radio/beep.h"
+ #include "radio/vibe.h"
+ #include "radio/mic_gain.h"
+@@ -345,6 +349,25 @@ bool ui_svc_ysf_text(const char *to, const char *to_id, const char *text)
+ #endif
+ }
+ 
++#if CONFIG_P25_TEXT
++bool ui_svc_p25_text(const char *to, const char *text)
++{
++	uint32_t unit = 0;
++
++	for (const char *p = to; *p; p++) {
++		if (*p < '0' || *p > '9')
++			return false;
++		unit = unit * 10u + (uint32_t)(*p - '0');	// (eight digits at most)
++	}
++	radio_get_view(&ui_svc_view);
++	if (unit == 0 || unit > P25_CP_UNIT_MAX || ui_svc_view.hotspot || ui_svc_view.ch.mode != RADIO_MODE_P25)
++		return false;
++	radio_p25_text_set(unit, text);
++	radio_req_p25_alert(RADIO_P25_SEND_TEXT);
++	return true;
++}
++#endif
++
+ bool ui_svc_nxdn_text(const char *to, const char *text)
+ {
+ #if RADIO_NXDN_TEXT
+diff --git a/docs/build-config.md b/docs/build-config.md
+index 3c0b5d3..7061e83 100644
+--- a/docs/build-config.md
++++ b/docs/build-config.md
+@@ -188,6 +188,7 @@ below are for an STM32F4 radio.
+ | `CONFIG_VOLUME_BAR` | y | the volume bar over the screen for 3 s when a knob the MCU reads turns (`docs/spec/radio-features.md` 4.2). About 0.3 KB flash. Off, turning the knob shows nothing |
+ | `CONFIG_P25_GPS` | = `P25` and `GPS` | The caller's position in a P25 voice call (`docs/spec/p25.md` 4.1): read from a manufacturer-specific link control word (MFID `0x90`) some radios send in every second LDU1, and shown on Home with distance and bearing. Ours is sent the same way with Settings > Modes > P25 > Send my position (off by default). About 0.5 KB flash. Needs `CONFIG_P25` and `CONFIG_GPS` |
+ | `CONFIG_P25_ALERT` | = `P25_TRUNK` | Call alert and radio check on a conventional P25 channel (`docs/spec/p25.md` 4.3): heard and shown, answered where Settings > Modes > P25 > Answer radio check is on (off by default), and sent to the unit set there. About 2.3 KB flash. Needs `CONFIG_P25_TRUNK` (its signaling blocks) |
++| `CONFIG_P25_TEXT` | = `P25_ALERT` with `DMR_TMS` and APRS receive | Text messages on a conventional P25 channel (`docs/spec/p25.md` 4.6), in DMR's text format and in the APRS Messages list. About 1.9 KB flash, 1.5 KB RAM. Set by `core/config.h`, not a make option |
+ | `CONFIG_P25_ALIAS` | = `P25` | The caller's name in a P25 voice call (`docs/spec/p25.md` 4.2): read from the manufacturer-specific message some radios repeat in the low speed data, checked by its two Reed-Solomon octets, and shown where the contacts have no name for the ID. Also sends our radio name the same way on a stored conventional channel whose Talker alias row is on (off by default). About 0.7 KB flash. Needs `CONFIG_P25` |
+ | `CONFIG_ZONE_EDIT` | = `CHANNEL_EDIT` | the zone editor in a zone's list: add, move, copy here and remove channels; rename, copy and delete zones (`docs/spec/ui.md` 2.2). Needs `CONFIG_CHANNEL_EDIT`; without it a zone's list only goes to its channels |
+ | `CONFIG_CONTACT_EDIT` | = `CHANNEL_EDIT` and `DMR` | the contact editor: a new contact from Find's Create contact or Save as contact in actions (`docs/spec/ui.md` 2.4). Needs `CONFIG_CHANNEL_EDIT` and `CONFIG_DMR`; without it contacts come only from a CPS |
+diff --git a/docs/spec/p25.md b/docs/spec/p25.md
+index 59b6c8b..80293f8 100644
+--- a/docs/spec/p25.md
++++ b/docs/spec/p25.md
+@@ -291,13 +291,37 @@ conventional P25 channel:
+ 
+ `view`: `p25.sos`, and `p25.ev_kind` as for the call alert.
+ 
+-### 4.5 Settings and debug view of 4.3 and 4.4
++### 4.5 Settings and debug view of 4.3, 4.4 and 4.6
+ 
+ The setting and the unit are codeplug key `0x3007` (options, unit as 24 bits). In `view`: `p25.ev_*` (the last event, a
+-`RADIO_NXDN_EV_*`), `p25.alert_rx`, `p25.alert_tx`, `p25.alert_answer`, `p25.alert_unit`. Checked with host tests
++`RADIO_NXDN_EV_*`), `p25.alert_rx`, `p25.alert_tx` (texts too), `p25.text_rx`, `p25.alert_answer`, `p25.alert_unit`. Checked with host tests
+ (`p25TrunkTest`, `radioCoreTestP25T`); not yet against another maker's
+ radio. The call alert and the radio check were tried on the radio, both ways, on 2027-01-02.
+ 
++### 4.6 Text messages (`CONFIG_P25_TEXT`)
++
++Free text of up to 80 characters, radio to radio on a conventional channel, in one data packet (`core/p25/p25_text.c`):
++
++| Layer | What |
++|---|---|
++| Packet (TIA-102.BAAA-B 5.6, 5.7) | DUID `0xC`, unconfirmed, rate 1/2, with both addresses: a header block (`0x35`, SAP 31, the unit called, blocks to follow, padding), a second header as the first data block (`0x15`, SAP 4, the sender), the datagram, padding, the packet CRC-32. Up to 19 blocks, 0.4 s |
++| IPv4 (TIA-102.BAEB-C 4.1, no offset) | from `12.x.y.z` to `12.x.y.z`, each unit's 24 bits after the 12, as on DMR |
++| UDP 4007 | Motorola's text message (TMS), the one DMR sends (`core/dmr/dmrData.c`) |
++
++- **Heard**: goes into the Messages list with the sender's unit and "(P25)", with the notice the other modes' messages give.
++  The same text from the same unit within a minute is kept once. Not acknowledged. Shown only if the packet CRC is
++  good.
++- **Sent** from Messages > New P25 message (to the unit in Settings > Modes > P25 > Unit to check, which can be changed
++  before writing) or as the answer to one heard: once the channel has no carrier, twice, 1 to 1.5 s apart, as nobody
++  acknowledges it. "Sent" says it went out, not that it arrived. Our emergency alarm goes first: a text asked for meanwhile
++  is refused.
++- **Not done**: confirmed packets (rate 3/4), which the standard requires of a data terminal and some radios may use alone;
++  encrypted ones; group messages; a trunked channel. The standard says how the datagram travels, not what the text looks
++  like in it, so which other radios show it is not known.
++
++Checked with host tests (`p25TextTest`, `airSoftmodemTest`, `radioCoreTestP25T`, `uiFlowTestDstar`); not yet on the air, nor against another
++maker's radio.
++
+ ## 5. Voice
+ 
+ A voice frame is 88 bits (11 bytes): the IMBE vocoder's words u0 to u7 after the frame's FEC. On transmit, bit 87
+diff --git a/tests/host/Makefile b/tests/host/Makefile
+index bf8a47a..98d4a5c 100644
+--- a/tests/host/Makefile
++++ b/tests/host/Makefile
+@@ -213,10 +213,16 @@ imbeEncTest: imbeEncTest.c $(MBE) $(wildcard $(CORE)/mbe/*.h) $(CORE)/dsp/fxp.h
+ # The receive-only P25 trunking follower (CONFIG_P25_TRUNK): its signaling, and whole systems through the soft modem
+ TESTS   += p25TrunkTest
+ P25TRUNK := $(CORE)/p25/p25_tsbk.c $(CORE)/p25/p25_follow.c $(CORE)/p25/p25_engine.c $(CORE)/air/air_session.c \
+-            $(CORE)/air/air_framer.c $(CORE)/air/air_softmodem.c $(P25) $(FEC)
++            $(CORE)/air/air_framer.c $(CORE)/air/air_softmodem.c $(P25) $(FEC) $(CORE)/p25/p25_text.c $(DATA)
+ p25TrunkTest: p25TrunkTest.c $(P25TRUNK) $(wildcard $(CORE)/p25/*.h) $(wildcard $(CORE)/air/*.h) $(ROOT)/hal/hal_air.h
+ 	$(CC) $(CFLAGS) -I$(ROOT)/hal -Wshadow -DCONFIG_AIR=1 -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_P25_ALERT=1 -o $@ p25TrunkTest.c $(P25TRUNK) -lm
+ 
++# Text messages over P25 packet data (core/p25/p25_text.c), in DMR's text format
++TESTS   += p25TextTest
++P25TEXT := p25TextTest.c $(CORE)/p25/p25_text.c $(CORE)/p25/p25_tsbk.c $(CORE)/air/air_framer.c $(P25) $(DATA)
++p25TextTest: $(P25TEXT) $(wildcard $(CORE)/p25/*.h) $(wildcard $(CORE)/air/*.h) $(CORE)/dmr/dmrData.h
++	$(CC) $(CFLAGS) -I$(ROOT)/hal -Wshadow -DCONFIG_AIR=1 -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_P25_ALERT=1 -DCONFIG_P25_TEXT=1 -DCONFIG_DMR_SMS=1 -DCONFIG_DMR_TMS=1 -o $@ $(P25TEXT) $(FEC) -lm
++
+ # The P25 voice path: engine frames through the full-rate decoder to PCM blocks (core/p25/p25Voice.c)
+ TESTS   += p25VoiceTest
+ P25VOICE := p25VoiceTest.c $(CORE)/p25/p25Voice.c $(CORE)/radio/digital_rx_trim.c $(MBE)
+@@ -236,7 +242,8 @@ fxpTest: fxpTest.c $(CORE)/dsp/fxp.h
+ # The soft modem's receiver on a modeled tap, alone and under the framer and the P25 receive hooks
+ TESTS   += airSoftmodemTest
+ airSoftmodemTest: airSoftmodemTest.c $(CORE)/air/air_softmodem.c $(CORE)/air/air_softmodem.h $(CORE)/dsp/fxp.h $(CORE)/air/air_framer.c $(P25) $(YSF) $(FEC) $(ROOT)/hal/hal_baseband.h
+-	$(CC) $(CFLAGS) -I$(ROOT)/hal -Wshadow -o $@ airSoftmodemTest.c $(CORE)/air/air_softmodem.c $(CORE)/air/air_framer.c $(P25) $(YSF) $(FEC) -lm
++	$(CC) $(CFLAGS) -I$(ROOT)/hal -Wshadow -DCONFIG_AIR=1 -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_P25_ALERT=1 -DCONFIG_P25_TEXT=1 -DCONFIG_DMR_SMS=1 -DCONFIG_DMR_TMS=1 -DCONFIG_YSF=1 \
++		-o $@ airSoftmodemTest.c $(CORE)/air/air_softmodem.c $(CORE)/air/air_framer.c $(P25) $(CORE)/p25/p25_tsbk.c $(CORE)/p25/p25_text.c $(DATA) $(YSF) $(FEC) -lm
+ 
+ airFramerTest: airFramerTest.c $(CORE)/air/air_framer.c $(CORE)/air/air_framer.h $(CORE)/air/air_syms.h $(ROOT)/hal/hal_air.h
+ 	$(CC) $(CFLAGS) -Wshadow -o $@ airFramerTest.c $(CORE)/air/air_framer.c
+@@ -333,6 +340,7 @@ run: $(TESTS)
+ 	./m17VoiceTestUp | tail -1
+ 	./codec2HifiDecTest | tail -1
+ 	./p25TrunkTest
++	./p25TextTest
+ 	./p25VoiceTest
+ 	./digitalRxAgcTest
+ 	./hrc6000AirTest
+@@ -475,11 +483,11 @@ endif
+ 
+ # The same with P25 trunking (CONFIG_P25_TRUNK): a trunked site on the fake air, the follower in the radio core
+ TESTS   += radioCoreTestP25T
+-RCP25T  := $(RCP25) $(CORE)/p25/p25_tsbk.c $(CORE)/p25/p25_follow.c
++RCP25T  := $(RCP25) $(CORE)/p25/p25_tsbk.c $(CORE)/p25/p25_follow.c $(CORE)/p25/p25_text.c
+ radioCoreTestP25T: $(RCP25T) $(wildcard $(CORE)/radio/*.h) $(wildcard $(CORE)/dmr/call/*.h) $(CORE)/dmr/dmrDataService.h \
+                    $(CORE)/ui/ui_svc.h $(wildcard $(CORE)/p25/*.h) $(wildcard $(CORE)/air/*.h)
+ 	$(CC) $(CFLAGS) $(CORE_HAL) -I. -DDMR_RX_TRACE=0 -DCONFIG_DMR_IP_GATEWAY=0 -DCONFIG_SFR=1 -DCONFIG_APRS=0 \
+-		-DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_P25_ALERT=1 -DCONFIG_AIR_RAW=1 -DHAL_VOCODER_LEND_BYTES=0x4000 -o $@ $(RCP25T) -lm
++		-DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_P25_ALERT=1 -DCONFIG_P25_TEXT=1 -DCONFIG_AIR_RAW=1 -DHAL_VOCODER_LEND_BYTES=0x4000 -o $@ $(RCP25T) -lm
+ 
+ # The same with NXDN conventional (CONFIG_NXDN): the far end is an NXDN engine on the fake board.air; the voice goes
+ # through the DMR side's vocoder path. No vocoder lends memory (as on the STM32 platform)
+diff --git a/tests/host/airSoftmodemTest.c b/tests/host/airSoftmodemTest.c
+index 03e52fe..7ab6870 100644
+--- a/tests/host/airSoftmodemTest.c
++++ b/tests/host/airSoftmodemTest.c
+@@ -667,6 +667,59 @@ static void testCall(void)
+ 	}
+ }
+ 
++#if CONFIG_P25_TEXT
++// ── The longest text message: one sync, then 1956 symbols without another, to the packet's own CRC ──
++#include "p25/p25_text.h"
++static void testText(void)
++{
++	static const char text[] = "12345678901234567890123456789012345678901234567890123456789012345678901234567890";
++	static const struct { double off, sigma; uint16_t told; } t[] = {
++		{ 0, 0, 2000 }, { 800, 250, 2000 }, { -500, 250, 0 }, { 1200, 100, 0 }, { -1200, 250, 2000 },
++	};
++	static uint8_t fbuf[P25_UNIT_BYTES_MAX], unit[P25_UNIT_BYTES_MAX], buf[P25_TEXT_OCTETS];
++	static int16_t all[WAVE_MAX / 30 + 8000];
++	air_profile_t p = p25_air_mode.profile;
++	air_softmodem_t m;
++	air_framer_t fr;
++	p25_rx_t rx;
++
++	air_n = 0;
++	for (uint16_t i = 0; i < 240; i++)
++		air[air_n++] = (uint8_t)((i & 2) ? 3 : 1);
++	uint16_t nsyms = p25_text_unit(unit, 0x293, P25_SS_TALKAROUND, 1001, 2141001, text, 1, buf);
++	CHECK(nsyms == P25_UNIT_SYMS_MAX, "the longest: %u", nsyms);
++	air_add(unit, nsyms);
++	for (uint16_t i = 0; i < 20; i++)
++		air[air_n++] = (uint8_t)((i & 2) ? 3 : 1);
++	modulate(&p, 0);
++	for (uint8_t i = 0; i < sizeof t / sizeof t[0]; i++) {
++		char got_text[P25_TEXT_MAX + 1] = "";
++		uint32_t n = 0, src = 0;
++
++		sample_tap(8000, 3 + 8 * i, 3600, 2000, t[i].off, t[i].sigma);
++		for (uint32_t j = 0; j < 4000; j++)
++			all[n++] = (int16_t)lround(t[i].off + 5000 * gauss());
++		memcpy(&all[n], tap, tap_n * sizeof tap[0]);
++		n += tap_n;
++		for (uint32_t j = 0; j < 2000; j++)
++			all[n++] = (int16_t)lround(t[i].off + 5000 * gauss());
++		ngot = nlost = 0;
++		p25_rx_init(&rx, 0x293, on_unit, on_lost, NULL);
++		air_framer_init(&fr, &p25_air_mode, &rx, fbuf, NULL, P25_UNIT_SYMS_MAX);
++		CHECK(air_softmodem_rx_open(&m, &p, 8000, t[i].told, on_chunk, NULL), "open");
++		out_reset();
++		out_framer = &fr;
++		for (uint32_t from = 0; from < n; from += 256)
++			air_softmodem_rx(&m, all + from, (uint16_t)(n - from < 256 ? n - from : 256), T0 + from * 125u);
++		out_framer = NULL;
++		got[0].air = got_air[0];
++		uint16_t len = ngot == 1 ? p25_text_packet(&got[0], 1001, &src, buf) : 0;
++		CHECK(len != 0 && p25_text_get(buf, len, got_text, sizeof got_text) && strcmp(got_text, text) == 0 && src == 2141001,
++		      "text %u: %u units, %u octets", i, ngot, len);
++	}
++}
++#endif
++
+ // ── A YSF call through the tap, the modem, the framer and the receive hooks ──
+ static ysf_rx_frame_t ysf_got[16];
+ static uint8_t ysf_ngot, ysf_nlost;
+@@ -958,6 +1011,9 @@ int main(void)
+ 	testGate();
+ 	testShapes();
+ 	testCall();
++#if CONFIG_P25_TEXT
++	testText();
++#endif
+ 	testYsfCall();
+ 	testHole();
+ 	testWiresXDownlink();
+diff --git a/tests/host/p25TextTest.c b/tests/host/p25TextTest.c
+new file mode 100644
+index 0000000..7d9e335
+--- /dev/null
++++ b/tests/host/p25TextTest.c
+@@ -0,0 +1,132 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 The RadioFoundry Authors
++// Text messages over P25 packet data (core/p25/p25_text.c, docs/spec/p25.md 4.6)
++#include <stdio.h>
++#include <string.h>
++
++#include "p25/p25_text.h"
++#include "air/air_syms.h"
++#include "dmr/dmrData.h"
++
++static unsigned checks, fails;
++#define CHECK(c) do { checks++; if (!(c)) { fails++; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
++
++#define DST	2141144u
++#define SRC	2141001u
++
++// CRC-32/CKSUM without the length, bit by bit
++static uint32_t crc(const uint8_t *d, unsigned n)
++{
++	uint32_t r = 0;
++	for (unsigned i = 0; i < 8 * n; i++) {
++		unsigned b = (d[i / 8] >> (7 - i % 8) & 1u) ^ (r >> 31);
++		r = r << 1 ^ (b ? 0x04C11DB7u : 0);
++	}
++	return ~r;
++}
++
++static uint8_t rxbuf[P25_TEXT_OCTETS];
++static unsigned heard, units;
++static uint32_t who, me = DST;
++static char text[P25_TEXT_MAX + 1];
++
++static void on_unit(const p25_rx_unit_t *u, void *ctx)
++{
++	(void)ctx;
++	units++;
++	uint16_t n = u->duid == P25_DUID_PDU ? p25_text_packet(u, me, &who, rxbuf) : 0;
++	if (n && p25_text_get(rxbuf, n, text, sizeof text))
++		heard++;
++}
++
++static void play(const uint8_t *unit, uint16_t nsyms)
++{
++	static uint8_t fb[P25_UNIT_BYTES_MAX];
++	static air_framer_t fr;
++	static p25_rx_t rx;
++	uint8_t c[4];
++
++	p25_rx_init(&rx, P25_NAC_DEFAULT, on_unit, NULL, NULL);
++	air_framer_init(&fr, &p25_air_mode, &rx, fb, NULL, P25_UNIT_SYMS_MAX);
++	heard = units = 0;
++	text[0] = 0;
++	for (uint16_t at = 0; at < nsyms + 64u; at += 16) {
++		for (uint16_t i = 0; i < 16; i++)
++			air_sym_put(c, i, at + i < nsyms ? air_sym_get(unit, (uint16_t)(at + i)) : (uint8_t)(i & 1));
++		air_chunk_t a = { .t_us = (uint32_t)((uint64_t)at * 1000000 / 4800), .nsyms = 16, .sync_at = -1, .hard = c };
++		air_framer_rx(&fr, &a);
++	}
++}
++
++int main(void)
++{
++	static uint8_t unit[P25_UNIT_BYTES_MAX], buf[P25_TEXT_OCTETS];
++	uint8_t h[P25_TSBK_BYTES], d[P25_TEXT_OCTETS];
++	char in[P25_TEXT_MAX + 20];
++
++	CHECK(crc((const uint8_t *)"123456789", 9) == 0x765E7680u);	// the catalogue's check value
++
++	// "Hola": the blocks octet by octet
++	uint16_t n = p25_text_unit(unit, P25_NAC_DEFAULT, P25_SS_TALKAROUND, DST, SRC, "Hola", 3, buf);
++	static const uint8_t first[10] = { 0x35, 0xC0 | 31, 0, 0x20, 0xAB, 0xD8, 0x80 | 6, 10, 0, 0 };
++	static const uint8_t second[10] = { 0x15, 0xC0 | 4, 0, 0x20, 0xAB, 0x49, 0, 0, 0, 0 };
++	static const uint8_t udp[] = { 0x0F, 0xA7, 0x0F, 0xA7, 0, 26 };
++	static const uint8_t tms[] = { 0, 16, 0xA0, 0, 0x83, 4, '\r', 0, '\n', 0, 'H', 0, 'o', 0, 'l', 0, 'a', 0 };
++	CHECK(n == p25_blocks_syms(7));
++	CHECK(p25_block_get(unit, 0, h) == 0 && memcmp(h, first, 10) == 0);
++	for (uint8_t k = 0; k < 6; k++)
++		(void)p25_block_get(unit, (uint8_t)(k + 1), &d[12 * k]);
++	CHECK(memcmp(d, second, 10) == 0 && p25_tsbk_crc(d) == (d[10] << 8 | d[11]));
++	CHECK(d[12] == 0x45 && (d[14] << 8 | d[15]) == 46 && d[21] == 17);
++	CHECK(d[24] == 12 && d[25] == 0x20 && d[26] == 0xAB && d[27] == 0x49 && d[28] == 12 && d[31] == 0xD8);
++	CHECK(memcmp(&d[32], udp, sizeof udp) == 0 && memcmp(&d[40], tms, sizeof tms) == 0);
++	CHECK(crc(d, 68) == ((uint32_t)d[68] << 24 | d[69] << 16 | d[70] << 8 | d[71]));
++
++	// Every length, through the framer as a conventional channel hears it
++	for (unsigned l = 1; l < sizeof in; l++) {
++		for (unsigned i = 0; i < l; i++)
++			in[i] = (char)('!' + (i * 7 + l) % 90);
++		in[l < sizeof in ? l : sizeof in - 1] = 0;
++		n = p25_text_unit(unit, P25_NAC_DEFAULT, P25_SS_TALKAROUND, DST, SRC, in, (uint8_t)l, buf);
++		CHECK(n <= P25_UNIT_SYMS_MAX);
++		play(unit, n);
++		CHECK(units == 1 && heard == 1 && who == SRC && strlen(text) == (l < P25_TEXT_MAX ? l : P25_TEXT_MAX) &&
++		      strncmp(text, in, strlen(text)) == 0);
++	}
++	CHECK(n == P25_UNIT_SYMS_MAX);
++	// Not ours
++	me = SRC;
++	play(unit, n);
++	CHECK(units == 1 && heard == 0);
++	me = DST;
++	// A few wrong symbols are put right; a block lost is a message lost, never a wrong one
++	for (unsigned i = 0; i < 12; i++)
++		air_sym_put(unit, (uint16_t)(140 + i * 150), air_sym_get(unit, (uint16_t)(140 + i * 150)) ^ 1);
++	play(unit, n);
++	CHECK(heard == 1);
++	for (uint16_t i = 900; i < 960; i++)
++		air_sym_put(unit, i, 1);
++	play(unit, n);
++	CHECK(units == 1 && heard == 0);
++	// Nothing of a header makes it read or write past its buffers
++	unsigned seed = 1;
++	for (unsigned r = 0; r < 20000; r++) {
++		p25_rx_unit_t u = { .duid = P25_DUID_PDU, .air = unit, .nsyms = (uint16_t)(seed % (P25_UNIT_SYMS_MAX + 1)) };
++		memset(h, 0, sizeof h);
++		memcpy(h, first, 10);
++		seed = seed * 1103515245u + 12345u;
++		h[6] = (uint8_t)(0x80 | seed >> 8);
++		h[7] = (uint8_t)(seed >> 16);
++		p25_tsbk_seal(h);
++		p25_block_put(unit, 0, h);
++		n = p25_text_packet(&u, DST, &who, buf);
++		CHECK(n <= P25_TEXT_OCTETS);
++		for (unsigned i = 0; i < 40; i++) {
++			seed = seed * 1103515245u + 12345u;
++			buf[12 + i] ^= (uint8_t)(seed >> 20) & (uint8_t)(seed >> 11);
++		}
++		(void)p25_text_get(buf, (uint16_t)(40 + seed % (P25_TEXT_OCTETS - 44)), text, sizeof text);
++	}
++	printf("# p25TextTest: %u checks, %u failed\n", checks, fails);
++	return fails != 0;
++}
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index c203ab4..7f170ab 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -4786,6 +4786,9 @@ void radio_req_volume_override(int8_t step) { req(RREQ_VOLUME_OVERRIDE, step); }
+ void radio_req_volume_hold(bool hold) { req(RREQ_VOLUME_HOLD, hold); }
+ void radio_req_clear_temporary(void) { req(RREQ_CLEAR_TEMP, 0); }
+ void radio_req_retune(void) { req(RREQ_RETUNE, 0); }
++#if CONFIG_P25_ALERT
++void radio_req_p25_alert(uint8_t kind) { req(RREQ_P25_ALERT, kind); }
++#endif
+ #if CONFIG_NXDN
+ // As radio_task.c does it: the settings to the module, the request to the state machine
+ void radio_req_nxdn_settings(const radio_nxdn_settings_t *s)
+@@ -7818,9 +7821,34 @@ static bool far_mi(uint8_t mi[P25_MI_CIPHER_BYTES], void *ctx)
+ #include "p25/p25_tsbk.h"
+ static uint8_t far_blk[P25_TSBK_BYTES];	// the last signaling block the far radio heard, how many
+ static unsigned far_blks;
++#if CONFIG_P25_TEXT
++#include "p25/p25_text.h"
++static uint8_t far_frame[P25_UNIT_BYTES_MAX], far_tx_unit[P25_UNIT_BYTES_MAX], far_buf[P25_TEXT_OCTETS];
++static char far_text[P25_TEXT_MAX + 1];	// the last text the far radio heard for it, from whom, how many
++static uint32_t far_text_src;
++static unsigned far_texts;
++// The Messages list: what goes into it, and its answer (false: a repeat, kept once)
++static char list_from[16], list_text[P25_TEXT_MAX + 1];
++static unsigned list_n;
++bool aprs_msg_add_p25(const char *from, const char *text, uint32_t now_ms)
++{
++	(void)now_ms;
++	if (strcmp(from, list_from) == 0 && strcmp(text, list_text) == 0)
++		return false;
++	snprintf(list_from, sizeof list_from, "%s", from);
++	snprintf(list_text, sizeof list_text, "%s", text);
++	list_n++;
++	return true;
++}
++#endif
+ static void far_unit(const p25_rx_unit_t *u, void *ctx)
+ {
+ 	(void)ctx;
++#if CONFIG_P25_TEXT
++	uint16_t n = u->duid == P25_DUID_PDU ? p25_text_packet(u, 1001, &far_text_src, far_buf) : 0;
++	if (n != 0 && p25_text_get(far_buf, n, far_text, sizeof far_text))
++		far_texts++;
++#endif
+ 	if (u->duid == P25_DUID_TSDU && p25_block_get(u->air, 0, far_blk) >= 0)
+ 		far_blks++;
+ }
+@@ -7848,6 +7876,9 @@ static void far_begin(uint16_t nac, uint32_t unit, bool unit_call, uint32_t dst)
+ {
+ 	p25_engine_cfg_t c = { .rx_nac = P25_NAC_ANY, .tx_nac = nac, .unit_id = unit, .silence = imbe_silence,
+ 			       .talkaround = true };
++#if CONFIG_P25_TEXT
++	c.frame = far_frame;
++#endif
+ #if CONFIG_AIR_AES
+ 	c.enc_alg = P25_ALGID_AES256;
+ 	c.enc_key = far_key;
+@@ -8271,6 +8302,132 @@ static void test_p25_alert(void)
+ 	radio_p25_set_alert_opts(0, 1);
+ }
+ 
++#if CONFIG_P25_TEXT
++static void far_send_text(uint32_t dst, const char *text, uint8_t seq)
++{
++	CHECK(p25_engine_tx_text(&far_eng, dst, text, seq, far_tx_unit, far_buf) && p25_engine_tx_go(&far_eng));
++	far_tx = true;
++	for (int i = 0; i < 200 && far_tx; i++)
++		run(10);
++	CHECK(!far_tx);
++}
++
++// Text messages: heard, kept once; sent twice; not over a call; the alarm first; the next one never to the last one's unit
++static void test_p25_text(void)
++{
++	static const char longest[] = "12345678901234567890123456789012345678901234567890123456789012345678901234567890";
++	const radio_p25_view_t *v = &sm.view.p25;
++	radio_p25_stats_t st;
++	uint32_t own = own_dmr_id;
++
++	setup_codeplug_p25();
++	start();
++	p25_defaults();
++	aud.feed = true;
++	req(RREQ_ZONE_POS, 2);
++	far_begin(P25_NAC_DEFAULT, 1001, false, 1);
++	run(100);
++	list_n = far_texts = 0;
++	uint8_t seq = v->ev_seq;
++	far_send_text(own, "Hola", 1);
++	run(200);
++	CHECK(list_n == 1 && strcmp(list_from, "1001") == 0 && strcmp(list_text, "Hola") == 0);
++	CHECK((uint8_t)(v->ev_seq - seq) == 1 && v->ev_kind == RADIO_NXDN_EV_TEXT && v->ev_unit == 1001);
++	far_send_text(own, "Hola", 1);
++	far_send_text(own + 1, "No", 2);
++	run(200);
++	radio_p25_stats(&st);
++	CHECK(list_n == 1 && (uint8_t)(v->ev_seq - seq) == 1 && st.text_rx == 2 && st.rx_calls == 0 && hw.tx_calls == 0);
++	far_send_text(own, longest, 3);
++	run(200);
++	CHECK(list_n == 2 && strcmp(list_text, longest) == 0);
++	// Ours: twice, the same, then said to be sent
++	uint32_t calls = st.tx_calls;
++	radio_p25_text_set(1001, longest);
++	req(RREQ_P25_ALERT, RADIO_P25_SEND_TEXT);
++	run(1200);
++	CHECK(far_texts == 1 && strcmp(far_text, longest) == 0 && far_text_src == own);
++	run(5000);
++	radio_p25_stats(&st);
++	CHECK(far_texts == 2 && v->ev_kind == RADIO_NXDN_EV_TEXT_SENT && v->ev_unit == 1001 && st.tx_calls == calls);
++	CHECK(sm.view.state == RS_IDLE && !hw.keyed && fair[0].keyed_violations == 0 && fair[0].underruns == 0);
++	// A voice call after it is a call, its units not the text's
++	req(RREQ_PTT, 1);
++	run(800);
++	CHECK(far_heard.starts == 1 && far_heard.voice > 0);
++	req(RREQ_PTT, 0);
++	run(1000);
++	// The next one written while the last has still to go again: that one goes no more, in its words or the new ones
++	radio_p25_text_set(1001, "first");
++	req(RREQ_P25_ALERT, RADIO_P25_SEND_TEXT);
++	run(600);
++	CHECK(far_texts == 3 && strcmp(far_text, "first") == 0);
++	radio_p25_text_set(1002, "second");
++	run(3000);
++	CHECK(far_texts == 3);
++	req(RREQ_P25_ALERT, RADIO_P25_SEND_TEXT);
++	run(5000);
++	CHECK(far_texts == 3 && v->ev_kind == RADIO_NXDN_EV_TEXT_SENT && v->ev_unit == 1002);
++	// A call on the channel: it waits
++	CHECK(p25_engine_tx_prepare(&far_eng) && p25_engine_tx_go(&far_eng));
++	far_tx = true;
++	run(500);
++	uint16_t keys = hw.tx_calls;
++	radio_p25_text_set(1001, "later");
++	req(RREQ_P25_ALERT, RADIO_P25_SEND_TEXT);
++	run(1500);
++	CHECK(hw.tx_calls == keys);
++	p25_engine_tx_stop(&far_eng);
++	run(4000);
++	CHECK(far_texts >= 4 && strcmp(far_text, "later") == 0);
++	run(4000);
++	// The alarm goes first: a text is refused
++	req(RREQ_P25_ALERT, RADIO_P25_SEND_SOS);
++	run(300);
++	unsigned n = far_texts;
++	radio_p25_text_set(1001, "no");
++	req(RREQ_P25_ALERT, RADIO_P25_SEND_TEXT);
++	CHECK(v->ev_kind == RADIO_NXDN_EV_NOT_SENT && v->ev_unit == 1001);
++	run(3000);
++	CHECK(far_texts == n);
++	req(RREQ_P25_ALERT, RADIO_P25_SEND_SOS_END);
++	run(1000);
++	// Waiting for a carrier to go: told as not sent when the alarm takes its place, and when we leave the channel
++	rx_signal(20, false);
++	run(200);
++	radio_p25_text_set(1003, "no");
++	req(RREQ_P25_ALERT, RADIO_P25_SEND_TEXT);
++	run(300);
++	req(RREQ_P25_ALERT, RADIO_P25_SEND_SOS);
++	CHECK(v->ev_kind == RADIO_NXDN_EV_NOT_SENT && v->ev_unit == 1003);
++	req(RREQ_P25_ALERT, RADIO_P25_SEND_SOS_END);
++	run(1000);
++	radio_p25_text_set(1004, "no");
++	req(RREQ_P25_ALERT, RADIO_P25_SEND_TEXT);
++	run(300);
++	seq = v->ev_seq;
++	req(RREQ_ZONE_POS, 0);
++	run(200);
++	CHECK(v->ev_seq != seq && v->ev_kind == RADIO_NXDN_EV_NOT_SENT && v->ev_unit == 1004);
++	rx_signal(200, false);
++	req(RREQ_ZONE_POS, 2);
++	run(3000);
++	CHECK(far_texts == n);
++	// The second one refused by the board: it went out once
++	radio_p25_text_set(1001, "once");
++	req(RREQ_P25_ALERT, RADIO_P25_SEND_TEXT);
++	run(600);
++	CHECK(far_texts == n + 1 && strcmp(far_text, "once") == 0);
++	tx_fail = true;
++	run(3000);
++	tx_fail = false;
++	CHECK(far_texts == n + 1 && v->ev_kind == RADIO_NXDN_EV_TEXT_SENT && v->ev_unit == 1001);
++	far_stop();
++	run(100);
++	radio_p25_set_alert_opts(0, 1);
++}
++#endif
++
+ // Emergency: the alarm to PTT's talk group, over a carrier at first, until acknowledged, given up or canceled; our
+ // calls with the emergency bit until it is canceled; someone else's alarm shown
+ static void test_p25_emergency(void)
+@@ -10224,6 +10381,9 @@ static void test_p25(void)
+ #if CONFIG_P25_ALERT
+ 	test_p25_alert();
+ 	test_p25_emergency();
++#endif
++#if CONFIG_P25_TEXT
++	test_p25_text();
+ #endif
+ 	test_p25_denied();
+ 	test_p25_leave();
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index 915bd25..1189b72 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -1598,6 +1598,16 @@ static const flow_t flows[] = {
+ 	// The emergency key on a conventional P25 channel: SOS in the strip until it is held again, from any mode
+ 	{ "E P25 emergency", "dlmode:p25 wait:500", "long:emerg", "toast=EMERGENCY_sent shows=SOS", 1, false },
+ 	{ "E P25 emergency canceled", "dlmode:p25 wait:500 long:emerg dlmode:fm", "long:emerg", "toast=Emergency_canceled shows=IDLE", 1, false },
++#if CONFIG_P25_TEXT
++	// Messages: a new one on a conventional P25 channel, to the unit above; one heard is answered to its unit
++	{ "X P25 new message row", "dlmode:p25 wait:500", "ok 2", "shows=New_P25_message", 2, false },
++	{ "X P25 new message, typed", "dlmode:p25 wait:500 ok 2 up ok up ok", "4 4 wait:1100 4 4 4 ok", "screen=home p25_sent=1/HI", 7, false },
++	{ "X P25 new message, a quick text", "dlmode:p25 wait:500 ok 2", "up ok down ok", "screen=home p25_sent=1/OK", 4, false },
++	{ "X P25 message heard", "p25msg:hola wait:20000", "ok 2 ok", "screen=message shows=2141001 shows=P25 shows=hola", 3, false },
++	{ "X P25 message answered", "dlmode:p25 p25msg:hola wait:20000 ok 2 ok", "ok", "screen=home p25_sent=2141001/OK", 1, false },
++	{ "X P25 message not answered from DMR", "dlmode:p25 p25msg:hola wait:20000 dlmode:dmr ok 2 ok", "ok",
++	  "screen=message p25_sent= toast=On_a_conventional_P25_channel_only", 1, false },
++#endif
+ 	{ "X P25 radio check sent", "dlmode:p25 wait:500 " MODES_NXDN " back down ok up up", "ok", "focus=Radio_check toast=Radio_check_sent", 1, false },
+ #endif
+ 	// Unit to check, up from the last row (Answer radio check, below Call alert): typed past 32767, the row's int16_t bound (it read 65519
+diff --git a/core/aprs/aprs.h b/core/aprs/aprs.h
+index 93a4b27..814d74b 100644
+--- a/core/aprs/aprs.h
++++ b/core/aprs/aprs.h
+@@ -147,2 +147,3 @@ typedef struct {
+ 	uint32_t ms;
++	bool p25;		// heard over P25 (from: its unit), and answered there
+ 	bool read;
+@@ -351,2 +352,4 @@ void aprs_msg_add_tetra(const char *from, const char *to, const char *text, bool
+ void aprs_msg_add_pocsag(const char *to, const char *text, uint32_t now_ms);
++// A text a P25 radio sent us (from: its unit). False: not kept, the same again within a minute
++bool aprs_msg_add_p25(const char *from, const char *text, uint32_t now_ms);
+ 
+diff --git a/core/aprs/aprs_ax25.c b/core/aprs/aprs_ax25.c
+index d161c1a..3e9aff5 100644
+--- a/core/aprs/aprs_ax25.c
++++ b/core/aprs/aprs_ax25.c
+@@ -1555,2 +1555,30 @@ void aprs_msg_add_pocsag(const char *to, const char *text, uint32_t now_ms)
+ 
++#if CONFIG_P25_TEXT
++bool aprs_msg_add_p25(const char *from, const char *text, uint32_t now_ms)
++{
++	aprs_msg_t *m = &aprs_s.msgs[0];
++
++	LOCK();
++	// Each goes out twice, another unit's perhaps in between: any of those kept
++	bool again = false;
++	for (uint8_t i = 0; i < aprs_s.nmsg; i++) {
++		const aprs_msg_t *k = &aprs_s.msgs[i];
++		again |= k->p25 && (int32_t)(now_ms - k->ms) < 60000 && strcmp(k->text, text) == 0 && strcmp(k->from, from) == 0;
++	}
++	UNLOCK();
++	if (again)
++		return false;
++	// As an NXDN one, which makes the room, then told apart
++	msg_add_digital(from, "", "", text, now_ms, 1);
++	LOCK();
++	bool kept = aprs_s.nmsg != 0 && m->nxdn && m->msgno[0] == 0 && strcmp(m->from, from) == 0 && strcmp(m->text, text) == 0;
++	if (kept) {
++		m->nxdn = false;
++		m->p25 = true;
++	}
++	UNLOCK();
++	return kept;
++}
++#endif
++
+ bool aprs_msg_delete(uint8_t i)
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index b20c968..3890949 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -48,2 +48,3 @@
+ #endif
++#include "p25/p25_text.h"	// P25_TEXT_MAX, in every build
+ #include "dmr/dmrDataService.h"
+@@ -527,3 +528,3 @@ static char aprs_compose_to[AX25_CALL_LEN + 4];
+ // message), not ways to send
+-enum { SEND_DMR, SEND_APRS, SEND_YSF, SEND_GM, SEND_NXDN, SEND_NEW_DMR, SEND_DSTAR, SEND_POCSAG };
++enum { SEND_DMR, SEND_APRS, SEND_YSF, SEND_GM, SEND_NXDN, SEND_NEW_DMR, SEND_DSTAR, SEND_POCSAG, SEND_P25 };
+ static char ysf_to_id[6];
+@@ -601,2 +602,42 @@ static inline void nxdn_compose(const char *unit) { (void)unit; }
+ 
++#define MSG_P25(m)	(CONFIG_P25_TEXT && (m).p25)	// a message heard over P25, from: its unit
++
++// P25: to a unit, on a conventional channel that transmits; the unit Modes > P25 checks to start with
++#if CONFIG_P25_TEXT
++static bool p25_new_available(void)
++{
++	const radio_view_t *v = ui_view();
++	return v->ch.mode == RADIO_MODE_P25 && v->p25.trunk == RADIO_P25_TRUNK_OFF && !v->ch.rx_only;
++}
++
++static void p25_compose(const char *unit)
++{
++	if (!p25_new_available()) {
++		ui_toast_tr(TRN(P25_TOAST_NOT_P25, "On a conventional P25 channel only"));
++		return;
++	}
++	sbuf_t b;
++	sb_init(&b, aprs_compose_to, sizeof aprs_compose_to);
++	if (unit[0])
++		sb_str(&b, unit);
++	else
++		sb_u32(&b, (uint32_t)ui_svc_setting_get(UI_SET_P25_UNIT), 1);
++	ui_push(SCR_COMPOSE, SEND_P25);
++}
++
++// One of the APRS list heard over P25: written to its unit. False: not one
++static bool p25_answer(uint8_t index)
++{
++	aprs_msg_t m;
++	if (!ui_svc_aprs_msg(index, &m, false) || !MSG_P25(m))
++		return false;
++	p25_compose(m.from);
++	return true;
++}
++#else
++static inline bool p25_new_available(void) { return false; }
++static inline void p25_compose(const char *unit) { (void)unit; }
++static inline bool p25_answer(uint8_t index) { (void)index; return false; }
++#endif
++
+ // POCSAG: a page to a number (its digits where a call sign goes), on an FM channel that transmits; the number Modes >
+@@ -813,3 +854,3 @@ static void compose_item(uint16_t i, ui_item_t *it)
+ 		if (i == 0) {
+-			str_copy(it->label, sizeof it->label, RADIO_NXDN_TEXT && compose_by == SEND_NXDN ?
++			str_copy(it->label, sizeof it->label, (RADIO_NXDN_TEXT && compose_by == SEND_NXDN) || (CONFIG_P25_TEXT && compose_by == SEND_P25) ?
+ 				 TR(MSG_LABEL_TO_UNIT, "To unit") : RADIO_POCSAG_TX && compose_by == SEND_POCSAG ?
+@@ -859,2 +900,3 @@ static void send_text(const char *text, uint8_t by)
+ 	if ((RADIO_NXDN_TEXT && by == SEND_NXDN) ? !ui_svc_nxdn_text(aprs_to, text) :
++	    (CONFIG_P25_TEXT && by == SEND_P25) ? !ui_svc_p25_text(aprs_to, text) :
+ 	    (RADIO_POCSAG_TX && by == SEND_POCSAG) ? !ui_svc_pocsag_text(aprs_to, text) :
+@@ -880,3 +922,3 @@ static void compose_select(uint16_t i, bool hold)
+ #if CONFIG_APRS_AFSK
+-			ui_text_open_to(aprs_to, compose_aprs() ? sizeof(aprs_to) - 1u : compose_by == SEND_NXDN ? 5u :
++			ui_text_open_to(aprs_to, compose_aprs() ? sizeof(aprs_to) - 1u : compose_by == SEND_NXDN ? 5u : compose_by == SEND_P25 ? 8u :
+ 					compose_by == SEND_POCSAG ? 7u : YSF_CALLSIGN_LEN);
+@@ -1196,2 +1238,4 @@ static uint8_t msgs_news(uint8_t out[6])
+ 		out[n++] = SEND_NXDN;
++	if (p25_new_available())
++		out[n++] = SEND_P25;
+ 	if (pocsag_new_available())
+@@ -1264,2 +1308,3 @@ static void msgs_item(uint16_t i, ui_item_t *it)
+ 			RADIO_NXDN_TEXT && by == SEND_NXDN ? TR(MSG_ROW_NEW_NXDN, "New NXDN message") :
++			CONFIG_P25_TEXT && by == SEND_P25 ? TR(MSG_ROW_NEW_P25, "New P25 message") :
+ 			RADIO_POCSAG_TX && by == SEND_POCSAG ? TR(MSG_ROW_NEW_POCSAG, "New POCSAG page") :
+@@ -1317,2 +1362,4 @@ static void msgs_select(uint16_t i, bool hold)
+ 		nxdn_compose("");
++	else if (CONFIG_P25_TEXT && by == SEND_P25)
++		p25_compose("");
+ 	else if (RADIO_POCSAG_TX && by == SEND_POCSAG)
+@@ -1355,2 +1402,4 @@ static void msgs_context(uint16_t i)
+ 	if (aprs) {
++		if (p25_answer((uint8_t)index))
++			return;
+ 		aprs_msg_t m;
+@@ -1466,2 +1515,6 @@ static void msg_select(uint16_t i, bool hold)
+ 				}
++				if (MSG_P25(m) && !p25_new_available()) {
++					ui_toast_tr(TRN(P25_TOAST_NOT_P25, "On a conventional P25 channel only"));
++					break;
++				}
+ 				if (MSG_POCSAG(m)) {	// to the number our pages go to: a page names no sender
+@@ -1480,3 +1533,4 @@ static void msg_select(uint16_t i, bool hold)
+ 				aprs_message_flags = APRS_MSG_ACK;
+-				send_text(tr(i == MV_REPLY_OK ? canned[0] : canned[1]), MSG_NXDN(m) ? SEND_NXDN : m.ysf ? SEND_YSF : SEND_APRS);
++				send_text(tr(i == MV_REPLY_OK ? canned[0] : canned[1]), MSG_NXDN(m) ? SEND_NXDN : MSG_P25(m) ? SEND_P25 :
++					  m.ysf ? SEND_YSF : SEND_APRS);
+ 			}
+@@ -1515,4 +1569,6 @@ static void msg_context(uint16_t i)
+ {
+ 	(void)i;
+ 	if (message_aprs()) {
++		if (p25_answer(message_aprs_index()))
++			return;
+ 		aprs_msg_t m;
+@@ -1561,2 +1617,4 @@ static const char *msg_body(void)
+ 		}
++		if (MSG_P25(m))
++			sb_str(&b, " (P25)");
+ 		sb_str(&b, ", ");
+@@ -2844,3 +2902,3 @@ static void ui_text_open_message(uint8_t by)
+ 	text_open(message_buffer, by == SEND_APRS ? APRS_MSG_TEXT_MAX : by == SEND_YSF ? YSF_TEXT_LEN :
+-		  by == SEND_NXDN ? RADIO_NXDN_TEXT_MAX : by == SEND_POCSAG ? RADIO_POCSAG_TEXT_MAX : UI_MSG_TEXT_MAX,
++		  by == SEND_NXDN ? RADIO_NXDN_TEXT_MAX : by == SEND_P25 ? P25_TEXT_MAX : by == SEND_POCSAG ? RADIO_POCSAG_TEXT_MAX : UI_MSG_TEXT_MAX,
+ 		  SCR_MESSAGE_TEXT);
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index 6edcb0a..efdc0ec 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -547,5 +547,7 @@ static struct {
+ static char ysf_sent[112];	// "to/ID/text" of the last message to Yaesu radios
++static char sim_p25_text[100];	// "unit/text" of the last P25 message
++static char sim_p25_heard[81];	// "p25msg:<text>": the APRS message came over P25 instead, from the unit 2141001
+ static void aprs_sim_reset(void)
+ {
+-	ysf_sent[0] = 0;
++	ysf_sent[0] = sim_p25_text[0] = sim_p25_heard[0] = 0;
+ 	memset(&aprs_sim, 0, sizeof aprs_sim);
+@@ -661,2 +663,7 @@ bool ui_svc_aprs_msg(uint8_t i, aprs_msg_t *out, bool read)
+ 	}
++	if (sim_p25_heard[0]) {
++		strcpy(out->from, "2141001");
++		strcpy(out->text, sim_p25_heard);
++		out->p25 = true;
++	}
+ 	out->ms = aprs_sim.message_ms;
+@@ -2841,2 +2848,8 @@ bool ui_svc_nxdn_text(const char *to, const char *text)
+ 
++bool ui_svc_p25_text(const char *to, const char *text)
++{
++	snprintf(sim_p25_text, sizeof sim_p25_text, "%s/%s", to, text);
++	return true;
++}
++
+ // Defined whatever RADIO_POCSAG_TX is: ui_menus.c names it behind a constant condition, which an unoptimized build keeps
+@@ -4055,2 +4068,3 @@ static bool check(const char *kv, char *err, size_t len)
+ 	else if (strcmp(key, "usbnet") == 0) snprintf(got, sizeof got, "%u", usb_net);
++	else if (strcmp(key, "p25_sent") == 0) snprintf(got, sizeof got, "%s", sim_p25_text);
+ 	else if (strcmp(key, "ysf_sent") == 0) snprintf(got, sizeof got, "%s", ysf_sent);
+@@ -4996,2 +5010,11 @@ static bool run_token(char *t, char *err, size_t len)
+ 	}
++	if (strcmp(t, "p25msg") == 0 && arg != NULL) {
++		snprintf(sim_p25_heard, sizeof sim_p25_heard, "%s", arg);
++		aprs_sim.message = true;
++		aprs_sim.message_read = false;
++		aprs_sim.message_ms = now_ms;
++		changed();
++		advance(200);
++		return true;
++	}
+ 	if (strcmp(t, "aprs") == 0 && arg != NULL) {	// aprs:off (not built), aprs:nocall, aprs:nopos, aprs:custom (a custom frequency set)

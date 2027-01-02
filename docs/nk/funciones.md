@@ -34,7 +34,7 @@ escribe, no se esconde. El desarrollo se hace en un repositorio de trabajo; a es
 | | |
 |---|---|
 | <img src="../capturas/arranque.png" width="200" alt="La pantalla de arranque de DM32-NK: ondas de radio, DM32-NK, el indicativo y los créditos a RadioFoundry y a donttellmeimcute"> | **Pantalla de arranque propia.** DM32-NK, las dos líneas de texto que configures (aquí el indicativo) y los créditos a RadioFoundry y a lyra (donttellmeimcute), sobre cuyo trabajo se apoya esta línea. La misma pantalla sale en PC Loader, y **Acerca de** dice DM32-NK.<br><br>**Ajustes > Mi radio > DMR ID, nombre, pantalla > Preview splash** la muestra sin reiniciar. Una imagen propia la sigue sustituyendo desde el editor de codeplug. |
-| <img src="../capturas/yaesu-mensaje.png" width="200" alt="Lista de mensajes con uno de un equipo Yaesu"> | **Mensajes de texto con equipos Yaesu (YSF).** Se avisan al llegar y se guardan en **Mensajes**, con quién los manda y a quién. Puedes contestar con una respuesta rápida o escribir uno nuevo, a todos o a un indicativo, de hasta 80 caracteres. La radio pone **«Entregado a»** cuando el otro equipo lo confirma, y confirma sola los que te mandan a ti.<br><br>**Group Monitor** lista los equipos Yaesu oídos, con distancia y rumbo, y marca los que quedan fuera de alcance; la radio puede anunciarse en el suyo (viene apagado). **AMS**: contesta en el modo oído, V/D-1, DN o VW.<br><br>**Mensajes > Nuevo mensaje Yaesu** y **Mensajes > Group Monitor**, en un canal YSF · **Ajustes > Conexiones**: Confirmar a Yaesu, Anunciarse en Group Monitor, YSF contesta en el modo oído · Probado con un Yaesu FT1D, en los dos sentidos. |
+| <img src="../capturas/yaesu-mensaje.png" width="200" alt="Lista de mensajes con uno de un equipo Yaesu"> | **Mensajes de texto con equipos Yaesu (YSF).** Se avisan al llegar y se guardan en **Mensajes**, con quién los manda y a quién. Puedes contestar con una respuesta rápida o escribir uno nuevo, a todos o a un indicativo, de hasta 80 caracteres. La radio pone **«Entregado a»** cuando el otro equipo lo confirma, y confirma sola los que te mandan a ti.<br><br>**Group Monitor** lista los equipos Yaesu oídos, con distancia y rumbo, y marca los que quedan fuera de alcance; la radio puede anunciarse en el suyo (viene apagado). **AMS**: contesta en el modo oído, V/D-1, DN o VW.<br><br>**Mensajes > Nuevo mensaje Yaesu** y **Mensajes > Group Monitor**, en un canal YSF · **Ajustes > Modos > YSF**: Modo auto (AMS), Responder mensajes, Baliza GM · Probado con un Yaesu FT1D, en los dos sentidos. |
 | <img src="../capturas/wiresx-nodo.png" width="200" alt="Pantalla WIRES-X con un nodo encontrado"> | **Salas WIRES-X.** Busca el nodo, recorre o busca sus salas, conecta y desconecta desde la radio. Es trabajo de lyra y jeffgus; esta línea añade los nodos que contestan con su posición.<br><br>**Menú rápido > 9 WX** · Probado con un hotspot Pi-Star. Las respuestas de los nodos del propio Yaesu, solo simuladas. |
 | <img src="../capturas/m17-texto.png" width="200" alt="Una llamada M17 con su texto en pantalla"><br><img src="../capturas/dpmr-emergencia.png" width="200" alt="Una llamada dPMR de emergencia a un grupo"> | **Las llamadas cuentan más.** El texto y la posición que van con una llamada M17, quién llama a quién en dPMR con su código de canal, las emergencias en P25, NXDN y dPMR, y en YSF el repetidor y a qué distancia está quien habla. También en AUTO.<br><br>Probado con señales generadas; la posición de YSF, con un Yaesu FT1D. |
 | <img src="../mediciones/dpmr-filtro/final.png" width="200" alt="Espectro de una transmisión dPMR dentro de su canal de 6,25 kHz"> | **Transmisión dPMR, con el filtro de la norma.** La radio transmite dPMR con el pulso de coseno alzado en raíz de ETSI TS 102 490, en lugar del casi rectángulo del chip, que se salía al canal de al lado. Medido en el aire: 3,88 kHz de ancho de banda ocupado, los canales adyacentes por debajo del suelo del receptor (−48 dB), unos 1070 Hz en los símbolos extremos (1050 en la norma) y 50 de 50 tramas decodificadas.<br><br>[Las medidas](../dpmr-filtro-tx.md) · Sin probar aún contra un equipo de otro fabricante. No homologado para dPMR446. |
@@ -66,7 +66,7 @@ También:
 - **220-230 MHz solo en recepción:** el VFO FM ya no transmite ahí (fuera de lo que da la radio de fábrica; DAB en Europa).
 - **Transmisión DMR más limpia en el DM-32UV:** los flancos de las ráfagas, con la polarización del modulador y el ajuste del módem que midió RadioFoundry.
 - **Group Monitor en YSF:** los equipos Yaesu oídos, con distancia y rumbo, en **Mensajes > Group Monitor**; la radio puede anunciarse en el suyo cada 15-19 s (viene apagado). Probado con un Yaesu FT1D.
-- **AMS en YSF:** la radio contesta en el modo oído, V/D-1, DN o VW; un modo elegido en Rápido manda. **Ajustes > Conexiones**.
+- **AMS en YSF:** la radio contesta en el modo oído, V/D-1, DN o VW; un modo elegido en Rápido manda. **Ajustes > Modos > YSF > Modo auto (AMS)**.
 - **Pantalla más rápida:** una pantalla completa en unos 18 ms en lugar de 133 ms (trabajo de HenriVSL).
 - **P1 y P2 llegan al VFO**, a las páginas GPS y a las estaciones APRS oídas, después de la última zona.
 - **Icono y comentario APRS** desde la radio, en **Herramientas > APRS**.
@@ -79,6 +79,26 @@ También:
   de ruido entre abrir y cerrar, donde la DM-32UV no tenía ninguna (arreglo de lyra, issue #648). La misma sensibilidad.
 - **AUTO muestra la llamada que recibe**: quién llama, a quién y los demás datos del modo, también en DMR y dPMR.
 - **AUTO corregido:** pitidos, avisos y volumen funcionan mientras escucha, y vuelve solo al cambiar de frecuencia.
+- **P25 convencional, más cerca de un equipo profesional** *(en el código desde el 2-1-2027, todavía en ninguna versión
+  publicada; las imágenes con P25)*:
+  - **El nombre y la posición de quien llama** (el Soft ID de Motorola y la posición GPS de la llamada) salen en pantalla.
+    Los tuyos se envían con el **Alias** del canal y con **Ajustes > Modos > P25 > Enviar mi posición** (viene apagado).
+    La recepción de los dos es trabajo de jeffgus.
+  - **Aviso de llamada y radio check**, desde **Ajustes > Modos > P25**, a la unidad puesta en **Unidad a comprobar**.
+    **Contestar radio check** viene apagado, porque entonces la radio transmite sola. Una orden de bloquear la radio se
+    muestra y nunca se obedece.
+  - **Emergencia:** mantén la tecla que hayas asignado a Emergencia (de fábrica no hay ninguna). La alarma sale hasta diez
+    veces hasta que la confirman, y tus llamadas llevan la marca de emergencia hasta que vuelves a mantener la tecla. En
+    AUTO, en una búsqueda de señales o en TETRA la radio no puede transmitir: dice «EMERGENCIA no enviada: solo RX».
+  - **Mensajes de texto** de hasta 80 caracteres, en **Mensajes > Nuevo mensaje P25**; los recibidos se contestan desde ahí.
+    Cada uno sale dos veces y nadie lo confirma: «Enviado» quiere decir que salió, no que llegó.
+    **Los textos nunca van cifrados**, tampoco en un canal con AES, DES o ADP.
+
+  Probado en la radio con un HackRF y un decodificador en el PC, en los dos sentidos. Aún no contra un equipo de otro
+  fabricante. No funciona en canales troncales.
+- **Los mensajes P25 largos ya no se pierden al encender la radio:** el receptor sigue ahora su propia deriva de
+  frecuencia entre sincronismos. En las pruebas en el PC comete además menos errores con ruido y ecos. *(Todavía en
+  ninguna versión publicada.)*
 - **P25 troncal:** una llamada sin voz termina bien y conserva la espera en el grupo.
 - **Monitor** en el escaneo de frecuencias.
 - **Recientes en todos los modos**, con tus propias llamadas (trabajo de jeffgus).

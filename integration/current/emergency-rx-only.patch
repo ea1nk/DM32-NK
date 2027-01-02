@@ -1,0 +1,236 @@
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index 7601b13..bf6244e 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -12740,8 +12740,7 @@ static void request_run(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
+ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
+ {
+ #if CONFIG_P25_ALERT
+-	// Our emergency ends from any mode, whatever has the receiver
+-	if (req->type == RREQ_P25_ALERT && req->arg == RADIO_P25_SEND_SOS_END) {
++	if (radio_request_ends_sos(req)) {
+ 		p25_alert_request(sm, RADIO_P25_SEND_SOS_END, now_ms);
+ 		return;
+ 	}
+diff --git a/core/radio/radio_sm.h b/core/radio/radio_sm.h
+index a5ad6e0..d93d8ae 100644
+--- a/core/radio/radio_sm.h
++++ b/core/radio/radio_sm.h
+@@ -301,6 +301,17 @@ typedef struct {
+ 	uint32_t arg2;
+ } radio_req_t;
+ 
++// Our P25 emergency ends from any mode, whatever has the receiver: a monitor session's gate lets it through too
++static inline bool radio_request_ends_sos(const radio_req_t *r)
++{
++#if CONFIG_P25_ALERT
++	return r->type == RREQ_P25_ALERT && r->arg == RADIO_P25_SEND_SOS_END;
++#else
++	(void)r;
++	return false;
++#endif
++}
++
+ #if CONFIG_DMR
+ #define RADIO_NAMES_MAX		(1 + CODEPLUG_LIST_LEN)	// talk target and the listen list's contacts
+ // IDs looked up in all contacts / the DMR ID database, most recent kept: at least the five one view shows (the target,
+diff --git a/core/radio/radio_task.c b/core/radio/radio_task.c
+index bbbca15..bbc5712 100644
+--- a/core/radio/radio_task.c
++++ b/core/radio/radio_task.c
+@@ -143,7 +143,7 @@ static bool send(const radio_req_t *req, TickType_t wait)
+ #if CONFIG_MONITOR_SCAN
+ 	// A producer that arrives before Stop finishes must not wait behind Stop
+ 	// in the queue and key the restored channel.
+-	if (board.radio->monitor_tx_blocked != NULL && board.radio->monitor_tx_blocked() &&
++	if (board.radio->monitor_tx_blocked != NULL && board.radio->monitor_tx_blocked() && !radio_request_ends_sos(req) &&
+ 	    !radio_monitor_gate_passes(req->type, __atomic_load_n(&auto_navigation_enabled, __ATOMIC_ACQUIRE)))
+ 		return false;
+ #endif
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index 445b376..8de994d 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -883,6 +883,11 @@ msgctxt "SET_TOAST_RX_PAST_BANDS"
+ msgid "Receive only. Sensitivity not rated"
+ msgstr "Solo recepción. Sensibilidad no especificada"
+ 
++#: core/ui/ui_app.c
++msgctxt "EMERG_TOAST_RX_ONLY"
++msgid "EMERGENCY not sent: RX only"
++msgstr "EMERGENCIA no enviada: solo RX"
++
+ #: core/ui/ui_app.c
+ msgctxt "EMERG_TOAST_CANCELED"
+ msgid "Emergency canceled"
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index 8959a30..01b6831 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -883,6 +883,11 @@ msgctxt "SET_TOAST_RX_PAST_BANDS"
+ msgid "Receive only. Sensitivity not rated"
+ msgstr "Réception seule. Sensibilité non garantie"
+ 
++#: core/ui/ui_app.c
++msgctxt "EMERG_TOAST_RX_ONLY"
++msgid "EMERGENCY not sent: RX only"
++msgstr ""
++
+ #: core/ui/ui_app.c
+ msgctxt "EMERG_TOAST_CANCELED"
+ msgid "Emergency canceled"
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index bc9c73b..a46a7f3 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -883,6 +883,11 @@ msgctxt "SET_TOAST_RX_PAST_BANDS"
+ msgid "Receive only. Sensitivity not rated"
+ msgstr "Solo ricezione. Sensibilità non specificata"
+ 
++#: core/ui/ui_app.c
++msgctxt "EMERG_TOAST_RX_ONLY"
++msgid "EMERGENCY not sent: RX only"
++msgstr ""
++
+ #: core/ui/ui_app.c
+ msgctxt "EMERG_TOAST_CANCELED"
+ msgid "Emergency canceled"
+diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
+index 835b710..7745181 100644
+--- a/core/ui/lang/zh.po
++++ b/core/ui/lang/zh.po
+@@ -885,6 +885,11 @@ msgctxt "SET_TOAST_RX_PAST_BANDS"
+ msgid "Receive only. Sensitivity not rated"
+ msgstr "仅接收。灵敏度未标定"
+ 
++#: core/ui/ui_app.c
++msgctxt "EMERG_TOAST_RX_ONLY"
++msgid "EMERGENCY not sent: RX only"
++msgstr ""
++
+ #: core/ui/ui_app.c
+ msgctxt "EMERG_TOAST_CANCELED"
+ msgid "Emergency canceled"
+diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
+index 0877945..7033799 100644
+--- a/core/ui/ui_app.c
++++ b/core/ui/ui_app.c
+@@ -3533,12 +3533,30 @@ static bool emergency_key(const input_event_t *ev)
+ {
+ 	if (ev->action != ACT_EMERGENCY || ev->gesture != GESTURE_LONG)
+ 		return false;
++	bool sos = ui_svc_emergency_active(), rx_only = false;
++#if CONFIG_P25_ALERT
++	sos = sos || view->p25.sos;
++#endif
++#if CONFIG_MONITOR_SCAN
++	rx_only = view->monitor_scan.state != MC_OFF || view->monitor_scan.restore_fault;
++#endif
++#if CONFIG_TETRA
++	rx_only = rx_only || tetra_open || radio_mode_tetra(view->ch.mode);
++#endif
++	// A signal scan, an AUTO channel or TETRA has the receiver, and the radio takes nothing to send until it stops
++	// (radio_task.c send, radio_sm.c request_run): said, not dropped. One already on still ends
++	if (rx_only && !sos) {
++		ui_toast_tr(TRN(EMERG_TOAST_RX_ONLY, "EMERGENCY not sent: RX only"));
++		return true;
++	}
+ #if CONFIG_P25_ALERT
+ 	// On a conventional P25 channel its own (docs/spec/p25.md 4.4); once on, the key ends it from anywhere
+ 	if (view->p25.sos || (view->ch.mode == RADIO_MODE_P25 && view->p25.trunk == RADIO_P25_TRUNK_OFF &&
+ 			      !ui_svc_emergency_active())) {
+-		radio_req_p25_alert(view->p25.sos ? RADIO_P25_SEND_SOS_END : RADIO_P25_SEND_SOS);
+-		if (view->p25.sos)	// (its start is said once the alarm has gone out: call_event)
++		bool end = view->p25.sos;	// (the request may change the view at once)
++
++		radio_req_p25_alert(end ? RADIO_P25_SEND_SOS_END : RADIO_P25_SEND_SOS);
++		if (end)	// (its start is said once the alarm has gone out: call_event)
+ 			ui_toast_tr(TRN(EMERG_TOAST_CANCELED, "Emergency canceled"));
+ 		return true;
+ 	}
+diff --git a/core/ui/ui_svc_radio.c b/core/ui/ui_svc_radio.c
+index 0399d52..4f2376a 100644
+--- a/core/ui/ui_svc_radio.c
++++ b/core/ui/ui_svc_radio.c
+@@ -362,6 +362,10 @@ bool ui_svc_p25_text(const char *to, const char *text)
+ 	radio_get_view(&ui_svc_view);
+ 	if (unit == 0 || unit > P25_CP_UNIT_MAX || ui_svc_view.hotspot || ui_svc_view.ch.mode != RADIO_MODE_P25)
+ 		return false;
++#if CONFIG_MONITOR_SCAN
++	if (ui_svc_view.monitor_scan.state != MC_OFF || ui_svc_view.monitor_scan.restore_fault)
++		return false;	// (the radio takes nothing to send: radio_task.c send)
++#endif
+ 	radio_p25_text_set(unit, text);
+ 	radio_req_p25_alert(RADIO_P25_SEND_TEXT);
+ 	return true;
+diff --git a/docs/spec/p25.md b/docs/spec/p25.md
+index 80293f8..4813429 100644
+--- a/docs/spec/p25.md
++++ b/docs/spec/p25.md
+@@ -282,6 +282,7 @@ conventional P25 channel:
+   talk meanwhile); the screen says when the first one has gone out, and how it ended. Only the system acknowledges one, so on
+   simplex it ends "not confirmed". It goes on with the next conventional P25 channel if we change; a scan or a dual
+   watch ends; where the radio can't transmit it says "Not sent" and no emergency begins.
++  While a signal scan, an AUTO channel or TETRA has the receiver it says "EMERGENCY not sent: RX only" at once.
+ - From then on **our calls**, the one on air included, go out with the emergency bit of the link control, on every
+   conventional P25 channel, and the strip says SOS, until the key is held again (in any mode) or the radio is turned
+   off. The microphone is never opened by itself. The cancellation is not sent (CAN_SRV_REQ is the system's, and
+diff --git a/tests/host/Makefile b/tests/host/Makefile
+index 98d4a5c..8499190 100644
+--- a/tests/host/Makefile
++++ b/tests/host/Makefile
+@@ -953,7 +953,7 @@ run-utm: utmTest
+ uiSignalToolsTest: UIFLAGS += -DCONFIG_DTMF_MEMORY=1
+ uiSignalToolsTest: uiSignalToolsTest.c $(UIDEPS)
+ 	$(CC) $(UIFLAGS) -DCONFIG_UI_KAWAII=1 -DCONFIG_FONT_AA=1 -DCONFIG_FONT_BIG=1 -DCONFIG_MONITOR_SCAN=1 -DCONFIG_CW=1 -DCONFIG_P25=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 \
+-		-DCONFIG_POCSAG_TX=1 -o $@ uiSignalToolsTest.c $(UIAPP) -lz -lm
++		-DCONFIG_P25_TRUNK=1 -DCONFIG_P25_ALERT=1 -DCONFIG_POCSAG_TX=1 -o $@ uiSignalToolsTest.c $(UIAPP) -lz -lm
+ 
+ TESTS += uiFlowTestReplay
+ uiFlowTestReplay: uiFlowTest.c $(UIDEPS)
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index 7f170ab..66e8419 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -8478,6 +8478,8 @@ static void test_p25_emergency(void)
+ 	req(RREQ_ZONE_POS, 0);
+ 	run(100);
+ 	req(RREQ_P25_ALERT, RADIO_P25_SEND_SOS_END);	// canceled off P25
++	const radio_req_t sos_end = { .type = RREQ_P25_ALERT, .arg = RADIO_P25_SEND_SOS_END }, sos = { .type = RREQ_P25_ALERT, .arg = RADIO_P25_SEND_SOS };
++	CHECK(radio_request_ends_sos(&sos_end) && !radio_request_ends_sos(&sos));	// (past a scan's gate too: radio_task.c send)
+ 	CHECK(!v->sos);
+ 	req(RREQ_ZONE_POS, 2);
+ 	run(300);
+diff --git a/tests/host/uiSignalToolsTest.c b/tests/host/uiSignalToolsTest.c
+index 6e4bae7..c4b3fd0 100644
+--- a/tests/host/uiSignalToolsTest.c
++++ b/tests/host/uiSignalToolsTest.c
+@@ -671,6 +671,20 @@ static void home_auto_call_test(void)
+ #endif
+ }
+ 
++// The emergency key while AUTO or a signal scan has the receiver: nothing is sent, and it says so; one already on ends
++static void emergency_rx_only_test(const sim_geom_t *screen)
++{
++	sim_reset(screen, SIM_MAP_K);
++	CHECK(run("autoheld:1 long:emerg expect:toast=EMERGENCY_not_sent"));
++	sim_reset(screen, SIM_MAP_K);
++	CHECK(run("long:emerg expect:toast=EMERGENCY_sent wait:3000 autoheld:1 long:emerg expect:toast=Emergency_canceled"));
++#if CONFIG_P25_ALERT
++	sim_reset(screen, SIM_MAP_K);
++	CHECK(run("dlmode:p25 wait:500 long:emerg expect:shows=SOS wait:3000 autoheld:3 long:emerg expect:toast=Emergency_canceled expect:hides=SOS"));
++	CHECK(run("wait:3000 long:emerg expect:toast=EMERGENCY_not_sent expect:hides=SOS"));
++#endif
++}
++
+ int main(void)
+ {
+ 	const sim_geom_t *screen = sim_geom_find("160x128");
+@@ -688,6 +702,7 @@ int main(void)
+ 	ais_test(screen);
+ 	pocsag_test(screen);
+ 	home_auto_call_test();
++	emergency_rx_only_test(screen);
+ 	frequency_copy_test(screen);
+ 	monitor_rx_bands_test(screen);
+ 	monitor_analog_test(screen);

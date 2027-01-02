@@ -1124,12 +1124,41 @@ def main():
 	# Flash the image doesn't need: drawing code for displays this radio doesn't have, sb_str(b, tr(x)) and
 	# ui_toast(tr(x)) in one call, and memset with 0 (docs/sizes-2027-01-01.md)
 	run('git', 'apply', '--binary', PATCH_DIR / 'flash-trim.patch', cwd=tree)
+	run(sys.executable, ROOT / 'tools/fold_text_calls.py', tree)
+	# Letters packed after a similar one (an accented letter after the plain one), as tools/pack_ui_assets.py left them
+	run('git', 'apply', '--binary', PATCH_DIR / 'font-bases.patch', cwd=tree)
+	# The caller's name in a P25 call's low speed data (Motorola's Soft ID, which MMDVMHost sends too): shown where the
+	# contacts have no name for the ID, and ours sent where the channel's Talker alias asks. From p25-soft-id.patch and
+	# p25-soft-id-tx.patch, without their own call line; the caller extensions bring those whole
+	if not caller:
+		run('git', 'apply', '--binary', PATCH_DIR / 'p25-name.patch', cwd=tree)
+		# The caller's position in the link control, on Home as a YSF caller's, and ours sent with Settings > Modes > P25 >
+		# Send my position (off by default). The receive side is p25-caller-position.patch's
+		run('git', 'apply', '--binary', PATCH_DIR / 'p25-position.patch', cwd=tree)
 	# P25 transmit: p25-tx-filter.patch's peaks were past what the chip's FM sample path takes, and came out as zero (up
 	# to four wrong symbols in each frame sync). Smaller samples and larger modulation bytes, as POCSAG's; RF-B goes back
 	# to the chip's 4FSK path. Its lines are beside pocsag-tx.patch's, which the Phase 2 build leaves out
 	if not args.p25_phase2:
 		run('git', 'apply', '--binary', PATCH_DIR / 'p25-tx-peaks.patch', cwd=tree)
-	run(sys.executable, ROOT / 'tools/fold_text_calls.py', tree)
+		# Call alert and radio check on a conventional P25 channel: heard, answered where Settings > Modes > P25 asks
+		# (off by default), and sent to the unit set there. docs/spec/p25.md 4.3
+		if not caller:
+			run('git', 'apply', '--binary', PATCH_DIR / 'p25-call-alert.patch', cwd=tree)
+			# The emergency key on a conventional P25 channel: the alarm, and our calls with the emergency bit until it is
+			# held again. docs/spec/p25.md 4.4
+			# Its hunk at radio_sm_request keeps one line of context: the body begins differently with and without TETRA
+			run('git', 'apply', '--binary', PATCH_DIR / 'p25-emergency.patch', cwd=tree)
+			# Text messages on a conventional P25 channel, in DMR's text format and in the Messages list. docs/spec/p25.md 4.6
+			# One line of context in the files where its neighbors are TETRA's in some trees
+			run('git', 'apply', '--binary', PATCH_DIR / 'p25-text.patch', cwd=tree)
+			# The soft modem's offset follows the symbols between syncs: a long P25 packet has only one
+			run('git', 'apply', '--binary', PATCH_DIR / 'softmodem-offset-track.patch', cwd=tree)
+	# The emergency key (DMR, P25) acts with the screen's light off too: any other key only lights it
+	run('git', 'apply', '--binary', PATCH_DIR / 'emergency-key-dark.patch', cwd=tree)
+	# The emergency key and a P25 text while a signal scan, an AUTO channel or TETRA has the receiver: refused aloud, and our
+	# P25 emergency ends there too
+	if not args.p25_phase2 and not caller:
+		run('git', 'apply', '--binary', PATCH_DIR / 'emergency-rx-only.patch', cwd=tree)
 	version = out('git', 'rev-parse', '--short=8', 'HEAD', cwd=ROOT)
 	git_time = out('git', 'log', '-1', '--format=%ct', 'HEAD', cwd=ROOT)
 	p25_phase2_options = ()

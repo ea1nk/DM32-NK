@@ -34,7 +34,7 @@ to be tried is written down, not hidden. Development happens in a work repositor
 | | |
 |---|---|
 | <img src="../capturas/arranque.png" width="200" alt="The DM32-NK start-up screen: radio waves, DM32-NK, the callsign, and the credits to RadioFoundry and donttellmeimcute"> | **Its own start-up screen.** DM32-NK, the two lines of text you set (here the callsign), and the credits to RadioFoundry and lyra (donttellmeimcute), whose work this line builds on. The same screen shows in PC Loader, and **About** names DM32-NK.<br><br>**Settings > My radio > DMR ID, name, splash > Preview splash** shows it without restarting. A picture of your own can still replace it from the codeplug editor. |
-| <img src="../capturas/yaesu-mensaje.png" width="200" alt="The list of messages with one from a Yaesu radio"> | **Text messages with Yaesu radios (YSF).** They are announced and kept in **Messages**, with who sent them and to whom. Answer with a quick reply, or write a new one to everyone or to a call sign, up to 80 characters. The radio says **"Delivered to"** when the other one confirms it, and confirms by itself those sent to you.<br><br>**Group Monitor** lists the Yaesu radios heard, with distance and bearing, and marks those out of range; the radio can announce itself in theirs (off by default). **AMS**: it answers in the mode heard, V/D-1, DN or VW.<br><br>**Messages > New Yaesu message** and **Messages > Group Monitor**, on a YSF channel · **Settings > Connections**: Answer Yaesu messages, Announce in Group Monitor, YSF answers in the mode heard · Tested with a Yaesu FT1D, in both directions. |
+| <img src="../capturas/yaesu-mensaje.png" width="200" alt="The list of messages with one from a Yaesu radio"> | **Text messages with Yaesu radios (YSF).** They are announced and kept in **Messages**, with who sent them and to whom. Answer with a quick reply, or write a new one to everyone or to a call sign, up to 80 characters. The radio says **"Delivered to"** when the other one confirms it, and confirms by itself those sent to you.<br><br>**Group Monitor** lists the Yaesu radios heard, with distance and bearing, and marks those out of range; the radio can announce itself in theirs (off by default). **AMS**: it answers in the mode heard, V/D-1, DN or VW.<br><br>**Messages > New Yaesu message** and **Messages > Group Monitor**, on a YSF channel · **Settings > Modes > YSF**: Auto mode (AMS), Answer messages, GM beacon · Tested with a Yaesu FT1D, in both directions. |
 | <img src="../capturas/wiresx-nodo.png" width="200" alt="The WIRES-X screen with a node found"> | **WIRES-X rooms.** Find the node, browse or search its rooms, connect and disconnect from the radio. The work of lyra and jeffgus; this line adds the nodes that answer with their position.<br><br>**Quick > 9 WX** · Tested with a Pi-Star hotspot. The replies of Yaesu's own nodes are tested only with simulated ones. |
 | <img src="../capturas/m17-texto.png" width="200" alt="An M17 call with its text on the screen"><br><img src="../capturas/dpmr-emergencia.png" width="200" alt="A dPMR emergency call to a group"> | **Calls say more.** The text and position sent with an M17 call, who calls whom in dPMR with its channel code, emergency calls in P25, NXDN and dPMR, and in YSF the repeater and how far the caller is. In AUTO too.<br><br>Tested with generated signals; the YSF position, with a Yaesu FT1D. |
 | <img src="../mediciones/dpmr-filtro/final.png" width="200" alt="Spectrum of a dPMR transmission inside its 6.25 kHz channel"> | **dPMR transmit, with the standard's filter.** The radio sends dPMR with the root raised cosine pulse of ETSI TS 102 490, instead of the chip's near rectangle, which spilled into the next channel. Measured on the air: 3.88 kHz occupied bandwidth, the adjacent channels below the receiver's floor (−48 dB), about 1070 Hz at the outer symbols (1050 in the standard), and 50 of 50 frames decoded.<br><br>[The measurements](../dpmr-tx-filter.md) · Not yet tried against another maker's radio. Not approved for dPMR446. |
@@ -66,7 +66,7 @@ Also:
 - **220-230 MHz is receive only:** the FM VFO no longer transmits there (outside the factory rating; DAB in Europe).
 - **Cleaner DMR transmit on the DM-32UV:** the burst edges, with the modulator bias and modem setting measured by RadioFoundry.
 - **YSF Group Monitor:** the Yaesu radios heard, with distance and bearing, in **Messages > Group Monitor**; the radio can announce itself in theirs every 15-19 s (off by default). Tested with a Yaesu FT1D.
-- **YSF AMS:** the radio answers in the mode it heard, V/D-1, DN or VW; a mode chosen in Quick wins. **Settings > Connections**.
+- **YSF AMS:** the radio answers in the mode it heard, V/D-1, DN or VW; a mode chosen in Quick wins. **Settings > Modes > YSF > Auto mode (AMS)**.
 - **Faster display:** a full screen in about 18 ms instead of 133 ms (HenriVSL's work).
 - **P1 and P2 reach the VFO**, the GPS pages and the APRS stations heard, past the last zone.
 - **APRS symbol and comment** set on the radio, in **Tools > APRS**.
@@ -79,6 +79,25 @@ Also:
   opening and closing, where the DM-32UV had none (lyra's fix, issue #648). Same sensitivity.
 - **AUTO shows the call it receives**: who calls, whom, and the rest of the mode's data, also in DMR and dPMR.
 - **AUTO fixed:** beeps, alerts and volume work while it listens, and it resumes by itself after a change of frequency.
+- **P25 conventional, closer to a professional radio** *(in the source since 2027-01-02, not in a release yet; the images
+  with P25)*:
+  - **The caller's name and position** (Motorola's Soft ID, and the GPS position in the call) show on the screen. Yours go
+    out with the channel's **Talker alias**, and with **Settings > Modes > P25 > Send my position** (off by default).
+    Receiving both is the work of jeffgus.
+  - **Call alert and radio check**, sent from **Settings > Modes > P25** to the unit set in **Unit to check**.
+    **Answer radio check** is off by default, since the radio then transmits by itself. An order to disable the radio is
+    shown and never obeyed.
+  - **Emergency:** hold the key you set to Emergency (none is from the factory). The alarm goes out up to ten times until
+    it is acknowledged, and your calls carry the emergency bit until you hold the key again. In AUTO, a signal scan or
+    TETRA the radio can't transmit: it says "EMERGENCY not sent: RX only".
+  - **Text messages** of up to 80 characters, in **Messages > New P25 message**; those received are answered from there.
+    Each goes out twice and nobody confirms it: "Sent" means it went out, not that it arrived.
+    **Texts are never encrypted**, not even on a channel with AES, DES or ADP.
+
+  Tested on the radio with a HackRF and a PC decoder, in both directions. Not yet against another maker's radio. Not on
+  trunked channels.
+- **Long P25 messages no longer lost after switching on:** the receiver now follows its own frequency drift between
+  frame syncs. In the PC tests it also makes fewer errors with noise and echoes. *(Not in a release yet.)*
 - **P25 trunking:** a call without voice ends properly and keeps the hold on the talkgroup.
 - **Monitor** in Frequency Scan.
 - **Recent on every digital mode**, with your own calls (jeffgus's work).

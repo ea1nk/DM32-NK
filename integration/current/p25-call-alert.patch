@@ -1,0 +1,1485 @@
+diff --git a/config/features.mk b/config/features.mk
+index a64566c..bc1821f 100644
+--- a/config/features.mk
++++ b/config/features.mk
+@@ -373,6 +373,9 @@ CONFIG_P25_ALIAS ?= $(if $(filter y,$(CONFIG_P25)),y,n)
+ # The caller's position in a P25 call's link control (docs/spec/p25.md 4.1), shown on Home as distance and bearing, and
+ # ours sent the same way with Settings > Modes > P25 > Send my position. Needs P25 and a position source
+ CONFIG_P25_GPS ?= $(if $(and $(filter y,$(CONFIG_P25)),$(filter y,$(CONFIG_GPS))),y,n)
++# Call alert and radio check on a conventional P25 channel (docs/spec/p25.md 4.3): heard, answered where the setting
++# asks, and sent to the unit Settings > Modes > P25 names. Needs P25_TRUNK, whose signaling blocks they are
++CONFIG_P25_ALERT ?= $(if $(and $(filter y,$(CONFIG_P25)),$(filter y,$(CONFIG_P25_TRUNK))),y,n)
+ # Legacy ARC4 voice on P25 Phase 1.
+ CONFIG_P25_ADP ?= $(if $(and $(filter y,$(CONFIG_P25)),$(filter y,$(CONFIG_AIR_AES))),y,n)
+ # diagnostics: debug link commands that open an air interface session and move raw symbols, for bench tests (needs an
+@@ -404,7 +407,7 @@ FEATURES += P25_ADP
+ # first). Empty when it names none, which counts as a narrow panel
+ PANEL_W := $(shell sed -n 's/^gallery = "\([0-9][0-9]*\)x.*/\1/p' boards/$(BOARD)/board.toml 2>/dev/null)
+ FEATURES += SIG_TONES TALKAROUND
+-FEATURES += P25_ALIAS P25_GPS
++FEATURES += P25_ALIAS P25_GPS P25_ALERT
+ # M17 receive through the high-fidelity Codec 2 decoder (core/codec2/codec2_hifi_3200_dec.c, docs/spec/m17.md 6): the
+ # reference decoder's steps in integers, close to its output, instead of the smaller and faster fixed-point spectral
+ # synthesis of core/codec2/codec2_fixed_3200.c. About 18 KB more flash and 11 KB more of the codec's arena (lookup
+@@ -538,6 +541,7 @@ $(if $(and $(call feature_on,AIR_AES),$(if $(call feature_on,AIR),,x)),$(error C
+ $(if $(and $(call feature_on,P25_ADP),$(if $(and $(call feature_on,P25),$(call feature_on,AIR_AES)),,x)),$(error CONFIG_P25_ADP=y needs CONFIG_P25=y and CONFIG_AIR_AES=y))
+ $(if $(and $(call feature_on,P25_DES),$(if $(and $(call feature_on,P25),$(call feature_on,AIR_AES)),,x)),$(error CONFIG_P25_DES=y needs CONFIG_P25=y and CONFIG_AIR_AES=y))
+ $(if $(and $(call feature_on,P25_GPS),$(if $(and $(call feature_on,P25),$(call feature_on,GPS)),,x)),$(error CONFIG_P25_GPS=y needs CONFIG_P25=y and CONFIG_GPS=y))
++$(if $(and $(call feature_on,P25_ALERT),$(if $(call feature_on,P25_TRUNK),,x)),$(error CONFIG_P25_ALERT=y needs CONFIG_P25_TRUNK=y))
+ $(if $(and $(call feature_on,P25_ALIAS),$(if $(call feature_on,P25),,x)),$(error CONFIG_P25_ALIAS=y needs CONFIG_P25=y))
+ $(if $(and $(call feature_on,P25_TRUNK),$(if $(call feature_on,P25),,x)),$(error CONFIG_P25_TRUNK=y needs CONFIG_P25=y))
+ $(if $(and $(call feature_on,P25),$(if $(call feature_on,DMR),,x)),$(error CONFIG_P25=y needs CONFIG_DMR=y (its talk groups are the codeplug's contacts)))
+diff --git a/core/codeplug/codeplug_kv.h b/core/codeplug/codeplug_kv.h
+index 23df9ca..228483f 100644
+--- a/core/codeplug/codeplug_kv.h
++++ b/core/codeplug/codeplug_kv.h
+@@ -47,6 +47,7 @@
+ #define CODEPLUG_KEY_DSTAR_MSGS 0x3000u	// D-STAR TX message memories: version 1, the active one, 5 x 20 bytes (ui_svc.h)
+ #define CODEPLUG_KEY_DSTAR_OPTS 0x3001u	// D-STAR options, DSTAR_OPT_* (radio_dstar.h), then the CSQL code
+ #define CODEPLUG_KEY_BACKTRACK 0x3002u	// Smart Navigation's three points: 3 latitudes then 3 longitudes, int32 little-endian (ui_backtrack_t)
++#define CODEPLUG_KEY_P25_ALERT 0x3007u	// P25 call alert: options (RADIO_P25_OPT_*), the unit called (u24 BE)
+ #define CODEPLUG_KEY_NXDN_STATUS 0x3003u	// NXDN status calls: options (RADIO_NXDN_OPT_*), our status, the unit checked (u16 BE)
+ #define CODEPLUG_KEY_M17_TEXT 0x3004u	// the text our M17 calls carry in their META (up to 52 printable characters)
+ #define CODEPLUG_KEY_POCSAG 0x3005u	// POCSAG: our number and the destination (u24 BE each), the TX rate and the function (radio_pocsag.h)
+diff --git a/core/config.h b/core/config.h
+index a28d140..14f1efa 100644
+--- a/core/config.h
++++ b/core/config.h
+@@ -16,6 +16,9 @@
+ #ifndef CONFIG_SMART_NAV
+ #define CONFIG_SMART_NAV 0
+ #endif
++#ifndef CONFIG_P25_ALERT
++#define CONFIG_P25_ALERT 0
++#endif
+ #ifndef CONFIG_NXDN_STATUS
+ #define CONFIG_NXDN_STATUS 0
+ #endif
+@@ -397,6 +400,9 @@
+ #ifndef CONFIG_P25
+ #define CONFIG_P25			0
+ #endif
++#if CONFIG_P25_ALERT && !CONFIG_P25_TRUNK
++#error "CONFIG_P25_ALERT needs CONFIG_P25_TRUNK (its signaling blocks)"
++#endif
+ #if CONFIG_P25_GPS && !CONFIG_P25
+ #error "CONFIG_P25_GPS needs CONFIG_P25"
+ #endif
+diff --git a/core/debuglink/debuglink_view_p25.c b/core/debuglink/debuglink_view_p25.c
+index 5f540f1..b0a1820 100644
+--- a/core/debuglink/debuglink_view_p25.c
++++ b/core/debuglink/debuglink_view_p25.c
+@@ -37,6 +37,14 @@ void debuglink_view_p25(const radio_view_t *v, dl_text_t *t)
+ #if CONFIG_P25_ALIAS
+ 	// The caller's name as its low speed data said it (docs/spec/p25.md 4.2), empty: none
+ 	dl_text_kv_str(t, "p25.alias", p->alias);
++#endif
++#if CONFIG_P25_ALERT
++	// Call alert and radio check: the last event (RADIO_NXDN_EV_*), blocks to us and sent, the options
++	radio_p25_stats(&c);
++	dl_text(t, "p25.ev_seq=%u\np25.ev_kind=%u\np25.ev_unit=%u\np25.ev_value=%u\np25.alert_rx=%u\np25.alert_tx=%u\n",
++		p->ev_seq, p->ev_kind, (unsigned)p->ev_unit, p->ev_value, (unsigned)c.alert_rx, (unsigned)c.alert_tx);
++	dl_text(t, "p25.alert_answer=%u\np25.alert_unit=%u\n", (radio_p25_alert_opts() & RADIO_P25_OPT_ANSWER) != 0,
++		(unsigned)radio_p25_alert_unit());
+ #endif
+ 	radio_p25_settings(&s);
+ 	dl_text(t, "p25.rx_nac=%u\np25.tx_nac=%u\np25.rx_tgid=%u\np25.talkaround=%u\np25.unit_call=%u\n", s.rx_nac,
+diff --git a/core/p25/p25_engine.c b/core/p25/p25_engine.c
+index 02d460a..d37c724 100644
+--- a/core/p25/p25_engine.c
++++ b/core/p25/p25_engine.c
+@@ -262,6 +262,13 @@ bool p25_engine_tx_burst(p25_engine_t *e, const uint8_t blk[P25_TSBK_BYTES])
+ 		return false;
+ 	e->tx_stop = e->tx_ended = true;	// one unit: nothing to end
+ 	p25_call_tx_single(&e->tx, p25_isp_unit(e->tx.unit, e->cfg.tx_nac, blk));
++#if CONFIG_P25_ALERT
++	// Unit to unit: the status symbols say so, as our voice's do
++	if (e->cfg.talkaround) {
++		p25_unit_begin(e->tx.unit, e->tx.nsyms, e->cfg.tx_nac, P25_DUID_TSDU, P25_SS_TALKAROUND);
++		p25_block_put(e->tx.unit, 0, blk);
++	}
++#endif
+ 	return air_session_tx_prime(&e->session);
+ }
+ #endif
+diff --git a/core/p25/p25_rx.c b/core/p25/p25_rx.c
+index 1f68b2e..168604d 100644
+--- a/core/p25/p25_rx.c
++++ b/core/p25/p25_rx.c
+@@ -24,6 +24,13 @@ static bool is_blocks(uint8_t duid)
+ 	return duid == P25_DUID_TSDU || duid == P25_DUID_PDU;
+ }
+ 
++// The units of blocks a receiver takes: all on a trunked channel; on a conventional one the signaling unit, which
++// carries the call alert and the radio check
++static bool takes_blocks(const p25_rx_t *rx, uint8_t duid)
++{
++	return rx->trunk ? is_blocks(duid) : CONFIG_P25_ALERT && duid == P25_DUID_TSDU;
++}
++
+ // The length of a unit of trunking blocks, which its NID does not give: a TSDU's blocks are read one at a time until
+ // one says it is the last (a block whose CRC fails still gives its best guess of that flag), a packet's header block
+ // says how many follow. Asked again (AIR_HEAD_AGAIN) as each block comes in
+@@ -59,12 +66,12 @@ static uint16_t rx_head(const air_frame_t *f, void *ctx)
+ 
+ #if CONFIG_P25_TRUNK
+ 	// Asked again for more of a unit of blocks: its NID was read the first time
+-	if (f->nsyms > P25_HEAD_SYMS && rx->trunk && is_blocks(rx->cur_duid))
++	if (f->nsyms > P25_HEAD_SYMS && takes_blocks(rx, rx->cur_duid))
+ 		return blocks_head(f, rx->cur_duid);
+ #endif
+ 	errs = p25_nid_get(f->hard, &nac, &duid);
+ #if CONFIG_P25_TRUNK
+-	if (errs >= 0 && rx->trunk && is_blocks(duid)) {
++	if (errs >= 0 && takes_blocks(rx, duid)) {
+ 		if (rx->nac != P25_NAC_ANY && nac != rx->nac)
+ 			return 0;
+ 		rx->cur_nac = nac;
+diff --git a/core/p25/p25_tsbk.c b/core/p25/p25_tsbk.c
+index 543231a..a7483e5 100644
+--- a/core/p25/p25_tsbk.c
++++ b/core/p25/p25_tsbk.c
+@@ -479,6 +479,29 @@ uint16_t p25_isp_unit(uint8_t *unit, uint16_t nac, const uint8_t blk[P25_TSBK_BY
+ 	return n;
+ }
+ 
++#if CONFIG_P25_ALERT
++void p25_alert_make(uint8_t blk[P25_TSBK_BYTES], uint8_t op, uint16_t what, uint32_t a, uint32_t b)
++{
++	blk[0] = (uint8_t)(P25_TSBK_LB | op);
++	blk[1] = 0;
++	arg_put(blk, 0, 16, what);
++	arg_put(blk, 16, 24, a);
++	arg_put(blk, 40, 24, b);
++	p25_tsbk_seal(blk);
++}
++
++uint32_t p25_alert_get(const uint8_t blk[P25_TSBK_BYTES], uint32_t *who)
++{
++	uint8_t op = blk[0] & 0x3F;
++	uint32_t a = arg(blk, 16, 24), b = arg(blk, 40, 24);
++
++	if (blk[1] != 0 || (blk[0] & P25_TSBK_P) || (op != P25_OP_CALL_ALERT && op != P25_OP_ACK_RSP && op != P25_OP_EXT_FNCT))
++		return 0;
++	*who = op == P25_OP_CALL_ALERT ? b : a;
++	return op == P25_OP_CALL_ALERT ? a : b;
++}
++#endif
++
+ // ── Multi-block trunking: the header block (octet places unverified) ──
+ bool p25_mbt_parse(const uint8_t hdr[P25_TSBK_BYTES], p25_mbt_t *h)
+ {
+diff --git a/core/p25/p25_tsbk.h b/core/p25/p25_tsbk.h
+index 4158d2f..6ecee78 100644
+--- a/core/p25/p25_tsbk.h
++++ b/core/p25/p25_tsbk.h
+@@ -193,6 +193,24 @@ bool p25_isp_parse(const uint8_t blk[P25_TSBK_BYTES], p25_isp_t *m);
+ // The one-block inbound TSDU of blk in unit (status symbols "unknown", as a subscriber sends): its length in symbols
+ uint16_t p25_isp_unit(uint8_t *unit, uint16_t nac, const uint8_t blk[P25_TSBK_BYTES]);
+ 
++#if CONFIG_P25_ALERT
++// ── Call alert and radio check on a conventional channel (TIA-102.AABG tables 2-1, 2-2; the blocks are AABC's) ──
++// The same block goes both ways. Octets 2-3 say what it is, 4-6 and 7-9 the two units: a call alert names its target
++// first; an acknowledgment and the extended function (the radio check) name their sender first
++#define P25_OP_CALL_ALERT	0x1F	// octets 2-3 reserved; target, sender
++#define P25_OP_ACK_RSP		0x20	// octet 2: P25_ACK_AIV and the opcode acknowledged; sender, target
++#define P25_OP_EXT_FNCT		0x24	// octet 2 the class (0: control command to a unit), 3 P25_XF_*; sender, target
++#define P25_ACK_AIV		0x80	// the sender's address is there
++#define P25_ACK_EX		0x40	// ... as a system's, not a unit
++#define P25_XF_CHECK		0x00	// radio check
++#define P25_XF_DETACH		0x7D	// ... to 0x7F: detach, uninhibit, inhibit
++#define P25_XF_INHIBIT		0x7F
++#define P25_XF_CHECK_ACK	0x80
++void p25_alert_make(uint8_t blk[P25_TSBK_BYTES], uint8_t op, uint16_t what, uint32_t a, uint32_t b);
++// One of the three above in the clear: its target's address (*who: the sender's); 0 for any other block
++uint32_t p25_alert_get(const uint8_t blk[P25_TSBK_BYTES], uint32_t *who);
++#endif
++
+ // The header block of a multi-block trunking packet (a PDU of the alternate or unconfirmed trunking format). False:
+ // another packet. The data blocks are not decoded
+ #define P25_PDU_FMT_UMBTC	0x15
+diff --git a/core/radio/radio.h b/core/radio/radio.h
+index b846d22..279b051 100644
+--- a/core/radio/radio.h
++++ b/core/radio/radio.h
+@@ -825,6 +825,10 @@ void radio_req_p25_settings(const radio_p25_settings_t *s);
+ // A stored channel's NAC and/or talk group for now (mask RADIO_P25_QUICK_*), until it is saved or cleared; in the
+ // VFO these are the RAM settings themselves
+ void radio_req_p25_quick(const radio_p25_settings_t *s, uint8_t mask);
++#if CONFIG_P25_ALERT
++// A call alert, or a radio check, to the unit Modes > P25 names (radio_p25_alert_unit)
++void radio_req_p25_alert(bool check);
++#endif
+ #if CONFIG_P25_TRUNK
+ void radio_req_p25_hold(uint16_t channel, uint16_t tg);
+ #endif
+diff --git a/core/radio/radio_p25.c b/core/radio/radio_p25.c
+index 6a71aa9..e5fc6a4 100644
+--- a/core/radio/radio_p25.c
++++ b/core/radio/radio_p25.c
+@@ -26,6 +26,8 @@
+ #if CONFIG_P25_TRUNK
+ #include "hal_time.h"
+ #include "p25/p25_follow.h"
++#include "p25/p25_tsbk.h"
++#include "radio/radio_nxdn.h"	// RADIO_NXDN_EV_*
+ #include "codeplug/codeplug_kv.h"
+ #include "codeplug/codeplug_tag.h"
+ 
+@@ -115,8 +117,15 @@ static uint8_t twhy;			// RADIO_P25T_WHY_* of the last PTT refused or request fa
+ static bool ttx;			// the follower's transmit side is on
+ #endif
+ 
++#if CONFIG_P25_ALERT
++static void alert_load(void);
++#endif
++
+ void radio_p25_init(const hal_audio_t *audio)
+ {
++#if CONFIG_P25_ALERT
++	alert_load();
++#endif
+ 	set = defaults;
+ 	quick_mask = 0;
+ 	mem = NULL;
+@@ -700,6 +709,237 @@ void radio_p25_trunk_burst_drop(void)
+ }
+ #endif
+ 
++#if CONFIG_P25_ALERT
++// ── Call alert and radio check on a conventional channel (docs/spec/p25.md 4.3) ──
++#define ALERT_ANSWER_MS	100u	// an answer waits this long after the block heard, for the sender to turn round
++#define ALERT_RETRY_MS	1000u	// ours is sent again after this and up to half a second more, until it is answered
++#define ALERT_TRIES	5u
++#define ALERT_MAX_MS	10000u	// ours is given up after this, sent or not (the channel stayed busy)
++#define ALERT_EVENT_MS	300u	// an event stays this long in the view before one that can wait
++#define ALERT_AGAIN_MS	10000u	// the same unit's same block within this is a repeat: answered, not shown again
++static uint8_t al_in[P25_TSBK_BYTES];	// the provider's task hands one at a time to the radio task (radio_p25_poll)
++static uint8_t al_seq, al_done;
++static uint8_t al_opts;			// RADIO_P25_OPT_*, the unit called (radio_p25_set_alert_opts)
++static uint32_t al_unit = 1;
++static uint8_t ans_op;			// the block to answer (0: none), its sender, when
++static uint32_t ans_to, ans_ms;
++static bool ans_show;			// ... a radio check not shown yet: once it is known whether its answer went out
++static uint8_t my_op, my_tries;		// ours until it is answered or given up (0: none), the times sent
++static uint32_t my_to, my_ms, my_start;	// ... its unit, when it goes next, when it was asked
++static enum { AL_NONE, AL_ANSWER, AL_MINE } al_staged;	// what the next transmission is, until it is on air
++static bool al_sending;
++static uint8_t heard_op;		// the last one shown, for its repeats
++static uint32_t heard_unit, heard_ms;
++static uint8_t ev_seq, ev_kind, ev_value;
++static uint32_t ev_unit, ev_ms;
++
++// Engine hook (provider's task): a signaling unit's block to us, for the radio task
++static void alert_unit(const p25_rx_unit_t *u, void *ctx)
++{
++	uint8_t blk[P25_TSBK_BYTES];
++	uint32_t who;
++
++	(void)ctx;
++	if (u->duid != P25_DUID_TSDU || mem == NULL ||
++	    __atomic_load_n(&al_seq, __ATOMIC_ACQUIRE) != __atomic_load_n(&al_done, __ATOMIC_ACQUIRE) ||
++	    p25_block_get(u->air, 0, blk) < 0)
++		return;
++	uint32_t to = p25_alert_get(blk, &who);
++	if (to == 0 || to != mem->eng.cfg.unit_id)
++		return;
++	memcpy(al_in, blk, sizeof al_in);
++	__atomic_store_n(&al_seq, (uint8_t)(al_seq + 1u), __ATOMIC_RELEASE);
++}
++
++static void alert_event(uint8_t kind, uint32_t unit, uint8_t value)
++{
++	ev_kind = kind;
++	ev_unit = unit;
++	ev_value = value;
++	ev_ms = hal_millis();
++	ev_seq++;
++}
++
++uint8_t radio_p25_alert_opts(void) { return __atomic_load_n(&al_opts, __ATOMIC_ACQUIRE); }
++uint32_t radio_p25_alert_unit(void) { return __atomic_load_n(&al_unit, __ATOMIC_ACQUIRE); }
++
++void radio_p25_set_alert_opts(uint8_t opts, uint32_t unit)
++{
++	__atomic_store_n(&al_opts, opts, __ATOMIC_RELEASE);
++	__atomic_store_n(&al_unit, unit >= 1 && unit <= P25_CP_UNIT_MAX ? unit : 1u, __ATOMIC_RELEASE);
++}
++
++static void alert_load(void)
++{
++	uint8_t b[4];
++
++	if (codeplug_kv_get(CODEPLUG_KEY_P25_ALERT, b, sizeof b) == (int)sizeof b)
++		radio_p25_set_alert_opts(b[0], (uint32_t)b[1] << 16 | (uint32_t)b[2] << 8 | b[3]);
++}
++
++// A block to us, in the radio task
++static void alert_in(uint32_t now)
++{
++	uint32_t who = 0;
++	uint8_t op = al_in[0] & 0x3F, what = al_in[3];
++
++	stats.alert_rx++;
++	(void)p25_alert_get(al_in, &who);
++	if (op == P25_OP_ACK_RSP) {
++		// (without the sender's address it can only be for the one we wait for)
++		if (my_op == P25_OP_CALL_ALERT && my_tries != 0 && (al_in[2] & 0x3F) == P25_OP_CALL_ALERT &&
++		    !(al_in[2] & P25_ACK_EX) && (who == my_to || !(al_in[2] & P25_ACK_AIV))) {
++			alert_event(RADIO_NXDN_EV_ALERT_OK, my_to, 0);
++			my_op = 0;
++		}
++		return;
++	}
++	if (op == P25_OP_EXT_FNCT) {
++		if (al_in[2] != 0)
++			return;		// another class of functions
++		if (what == P25_XF_CHECK_ACK) {
++			if (my_op == P25_OP_EXT_FNCT && my_tries != 0 && who == my_to) {
++				alert_event(RADIO_NXDN_EV_CHECK_OK, who, 0);
++				my_op = 0;
++			}
++			return;
++		}
++		if (what != P25_XF_CHECK) {
++			// Inhibit and its kin are never obeyed
++			if (what >= P25_XF_DETACH && what <= P25_XF_INHIBIT)
++				alert_event(RADIO_NXDN_EV_REMOTE, who, 0);
++			return;
++		}
++	}
++	bool answer = (radio_p25_alert_opts() & RADIO_P25_OPT_ANSWER) != 0 && who != 0;
++	bool first = op != heard_op || who != heard_unit || now - heard_ms >= ALERT_AGAIN_MS;
++	if (first) {
++		heard_op = op;
++		heard_unit = who;
++		heard_ms = now;
++		if (op == P25_OP_CALL_ALERT || !answer)
++			alert_event(op == P25_OP_CALL_ALERT ? RADIO_NXDN_EV_ALERT : RADIO_NXDN_EV_CHECK, who, 0);
++	}
++	if (answer) {
++		ans_op = op;
++		ans_to = who;
++		ans_ms = now + ALERT_ANSWER_MS;
++		ans_show = first && op == P25_OP_EXT_FNCT;
++	}
++}
++
++// The answer pending is over: it went out, or it won't
++static void answer_over(bool sent)
++{
++	ans_op = 0;
++	if (ans_show)
++		alert_event(RADIO_NXDN_EV_CHECK, ans_to, sent);
++	ans_show = false;
++}
++
++// The radio task, every poll
++static void alert_tick(uint32_t now)
++{
++	if (__atomic_load_n(&al_seq, __ATOMIC_ACQUIRE) != al_done) {
++		alert_in(now);
++		__atomic_store_n(&al_done, al_seq, __ATOMIC_RELEASE);
++	}
++	if (al_sending) {
++		if (p25_engine_tx_state(&mem->eng) != AIR_TX_IDLE)
++			return;
++		al_sending = false;
++	}
++	if (ans_op && (int32_t)(now - ans_ms) >= (int32_t)ALERT_RETRY_MS)
++		answer_over(false);	// too late to be heard as an answer
++	// Once sent, its answer has its time whatever the clock says. (The screens see one event at a time: this one waits)
++	if (my_op && (my_tries == 0 || (int32_t)(now - my_ms) >= 0) &&
++	    (my_tries >= ALERT_TRIES || now - my_start >= ALERT_MAX_MS) && now - ev_ms >= ALERT_EVENT_MS) {
++		alert_event(my_tries == 0 ? RADIO_NXDN_EV_NOT_SENT : my_op == P25_OP_CALL_ALERT ?
++			    RADIO_NXDN_EV_ALERT_NONE : RADIO_NXDN_EV_CHECK_NONE, my_to, 0);
++		my_op = 0;
++	}
++}
++
++void radio_p25_alert_send(bool check)
++{
++	uint32_t unit = radio_p25_alert_unit();
++
++	if (mem == NULL || trunk)
++		return;			// (the screens offer it on a conventional P25 channel only)
++	my_op = check ? P25_OP_EXT_FNCT : P25_OP_CALL_ALERT;
++	my_tries = 0;
++	my_to = unit;
++	my_ms = my_start = hal_millis();
++}
++
++bool radio_p25_alert_due(uint32_t now_ms, bool carrier)
++{
++	if (mem == NULL)
++		return false;
++	if (ans_op)		// (ours waits for it)
++		return (int32_t)(now_ms - ans_ms) >= 0;
++	return my_op && my_tries < ALERT_TRIES && !carrier && now_ms - my_start < ALERT_MAX_MS &&
++	       (int32_t)(now_ms - my_ms) >= 0;
++}
++
++bool radio_p25_alert_stage(void)
++{
++	al_staged = ans_op ? AL_ANSWER : AL_MINE;
++	return true;
++}
++
++void radio_p25_alert_refused(void)
++{
++	if (al_staged == AL_ANSWER) {
++		answer_over(false);
++	} else if (al_staged == AL_MINE) {
++		alert_event(RADIO_NXDN_EV_NOT_SENT, my_to, 0);
++		my_op = 0;
++	}
++	al_staged = AL_NONE;
++}
++
++bool radio_p25_alert_sending(void)
++{
++	return al_sending || al_staged != AL_NONE;
++}
++
++// The block staged to the engine, in place of a call
++static bool alert_prepare(void)
++{
++	uint8_t blk[P25_TSBK_BYTES];
++	uint32_t own = mem->eng.cfg.unit_id;
++	bool mine = al_staged == AL_MINE;
++
++	if (!mine && ans_op == P25_OP_CALL_ALERT)
++		p25_alert_make(blk, P25_OP_ACK_RSP, (P25_ACK_AIV | P25_OP_CALL_ALERT) << 8, own, ans_to);
++	else if (!mine)
++		p25_alert_make(blk, P25_OP_EXT_FNCT, P25_XF_CHECK_ACK, own, ans_to);
++	else if (my_op == P25_OP_CALL_ALERT)
++		p25_alert_make(blk, P25_OP_CALL_ALERT, 0, my_to, own);
++	else
++		p25_alert_make(blk, P25_OP_EXT_FNCT, P25_XF_CHECK, own, my_to);
++	air_session_tx_preamble(&mem->eng.session, 0x77, 50);
++	return p25_engine_tx_burst(&mem->eng, blk);	// (refused here or later: radio_p25_alert_refused drops it)
++}
++
++// It is on air
++static void alert_gone(void)
++{
++	uint32_t now = hal_millis();
++
++	if (al_staged == AL_MINE) {
++		my_tries++;
++		my_ms = now + ALERT_RETRY_MS + ((now ^ mem->eng.cfg.unit_id) & 0x1FFu);	// (two radios that sent at once part)
++	} else {
++		answer_over(true);
++	}
++	al_staged = AL_NONE;
++	al_sending = true;
++	stats.alert_tx++;
++}
++#endif
++
+ #if CONFIG_AIR_AES
+ // A traffic key must match the configured algorithm, key id and size. If it is unavailable,
+ // the engine mutes the call on receive and refuses encrypted PTT.
+@@ -807,6 +1047,13 @@ bool radio_p25_begin(const channel_t *ch, uint16_t number, uint32_t own_id)
+ #endif
+ 		p25_follow_begin(&t->f, &t->cfg, rx_hooks, t, hal_millis());
+ 	}
++#if CONFIG_P25_ALERT
++	else {
++		th = *hooks;
++		th.rx_unit = alert_unit;
++		hooks = &th;
++	}
++#endif
+ #endif
+ 	if (!p25_engine_begin(&mem->eng, board.air, &cfg, hooks, NULL)) {
+ #if CONFIG_P25_TRUNK
+@@ -867,6 +1114,14 @@ void radio_p25_end(void)
+ 	p25_engine_end(&mem->eng);	// the provider calls nothing after its close
+ 	p25_engine_view(&mem->eng, &ev);
+ 	count(&ev);
++#if CONFIG_P25_ALERT
++	// Nothing heard, due or waited for outlives the channel
++	al_done = al_seq;
++	ans_op = my_op = heard_op = 0;
++	ans_show = false;
++	al_staged = AL_NONE;
++	al_sending = false;
++#endif
+ #if CONFIG_P25_TRUNK
+ 	if (trunk) {
+ 		p25_follow_end(&mem->trunk.f);
+@@ -922,6 +1177,12 @@ static void settings_view(radio_p25_view_t *n)
+ 	n->tx_encrypted_ready = mem != NULL && mem->eng.cfg.enc_tx && mem->eng.cfg.enc_key != NULL;
+ #endif
+ 	n->talk = s.tx_dst;
++#if CONFIG_P25_ALERT
++	n->ev_seq = ev_seq;
++	n->ev_kind = ev_kind;
++	n->ev_value = ev_value;
++	n->ev_unit = ev_unit;
++#endif
+ 	if (s.unit_call)
+ 		n->flags |= RADIO_P25_TALK_UNIT;
+ }
+@@ -953,6 +1214,9 @@ bool radio_p25_poll(radio_p25_view_t *v)
+ #endif
+ #if CONFIG_IMBE
+ 	p25VoicePoll();
++#endif
++#if CONFIG_P25_ALERT
++	alert_tick(hal_millis());
+ #endif
+ 	p25_engine_view(&mem->eng, &ev);
+ 	count(&ev);
+@@ -1044,6 +1308,10 @@ bool radio_p25_tx_prepare(void)
+ 	if (mem == NULL) {
+ 		return false;
+ 	}
++#if CONFIG_P25_ALERT
++	if (al_staged != AL_NONE && !trunk)
++		return alert_prepare();
++#endif
+ #if CONFIG_P25_TRUNK
+ 	// On a trunked channel only on the voice channel granted to us
+ 	if (trunk) {
+@@ -1077,6 +1345,10 @@ bool radio_p25_tx_go(void)
+ {
+ 	if (mem == NULL || !p25_engine_tx_go(&mem->eng))
+ 		return false;
++#if CONFIG_P25_ALERT
++	if (al_staged != AL_NONE)
++		alert_gone();
++#endif
+ 	if (!mem->eng.tx_ended) {	// a trunking signalling burst has no microphone stream
+ 		voice_tx(true);
+ #if CONFIG_IMBE
+diff --git a/core/radio/radio_p25.h b/core/radio/radio_p25.h
+index 0f61c26..a8d928b 100644
+--- a/core/radio/radio_p25.h
++++ b/core/radio/radio_p25.h
+@@ -94,6 +94,11 @@ typedef struct {
+ 	bool position;
+ 	int32_t lat_e7, lon_e7;
+ #endif
++#if CONFIG_P25_ALERT
++	// The last call alert or radio check event: ev_seq moves on with each, for the screens
++	uint8_t ev_seq, ev_kind, ev_value;	// RADIO_NXDN_EV_* (radio_nxdn.h); ev_value 1: a radio check answered
++	uint32_t ev_unit;
++#endif
+ } radio_p25_view_t;
+ 
+ // Counters for the debug link (any task reads them; the radio task writes them while P25 runs)
+@@ -108,11 +113,29 @@ typedef struct {
+ 	uint32_t trunk_retunes, trunk_untuned, trunk_skips;
+ 	// Inbound bursts the follower asked: sent, and refused by the radio's transmit checks
+ 	uint32_t trunk_bursts, trunk_burst_refused;
++	uint32_t alert_rx, alert_tx;	// call alert and radio check blocks to us, and sent (CONFIG_P25_ALERT)
+ } radio_p25_stats_t;
+ 
+ #if CONFIG_P25
+ #include "p25/p25_engine.h"
+ #include "radio/radio_air.h"
++#if CONFIG_P25_ALERT
++// Call alert and radio check on a conventional channel (docs/spec/p25.md 4.3). The options: answer those sent to us (it
++// transmits on its own, off by default); the unit Modes > P25 calls. Kept in the codeplug
++#define RADIO_P25_OPT_ANSWER	0x01u
++uint8_t radio_p25_alert_opts(void);
++uint32_t radio_p25_alert_unit(void);
++void radio_p25_set_alert_opts(uint8_t opts, uint32_t unit);	// any task; the caller stores them
++// The radio task (RREQ_P25_ALERT): a call alert, or a radio check, to the unit set
++void radio_p25_alert_send(bool check);
++// The radio task's air tick: one of ours is due (carrier: the channel has one, and only an answer goes over it, as a
++// repeater's tail would be there); stage it for the next transmission (true: staged); it was refused; it is the one on
++// air now
++bool radio_p25_alert_due(uint32_t now_ms, bool carrier);
++bool radio_p25_alert_stage(void);
++void radio_p25_alert_refused(void);
++bool radio_p25_alert_sending(void);
++#endif
+ #if CONFIG_P25_TRUNK
+ #include "p25/p25_follow.h"
+ 
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index c8cfd08..b140543 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -2024,6 +2024,14 @@ static bool bcl_busy(const radio_sm_t *sm)
+ 	return carrier && tone_needed(sm) && !sm->view.tone_ok;
+ }
+ 
++#if (CONFIG_NXDN && CONFIG_DPMR_TX) || CONFIG_P25_ALERT
++// Someone's carrier on the channel of a digital mode, whatever it carries: -105 dBm or more
++static bool air_carrier(const radio_sm_t *sm)
++{
++	return sm->view.rssi_dbm < 0 && sm->view.rssi_dbm >= -105 && sm->view.noise < RADIO_SQL_OPEN_L1 - 12;
++}
++#endif
++
+ #if CONFIG_NXDN && CONFIG_DPMR_TX
+ // Listen before transmit on dPMR (TS 102 490 10.1 and 10.4), the conservative way: any activity refuses PTT, a call
+ // for another included: a dPMR frame being received, or a carrier at -105 dBm or more
+@@ -2031,8 +2039,7 @@ static bool dpmr_busy(const radio_sm_t *sm)
+ {
+ 	if (sm->view.ch.mode != RADIO_MODE_NXDN || !sm->view.nxdn.dpmr || sm->view.state == RS_TX || sm->air_tx)
+ 		return false;
+-	return sm->view.state == RS_RX || (sm->view.nxdn.flags & RADIO_NXDN_RX) != 0 ||
+-	       (sm->view.rssi_dbm < 0 && sm->view.rssi_dbm >= -105 && sm->view.noise < RADIO_SQL_OPEN_L1 - 12);
++	return sm->view.state == RS_RX || (sm->view.nxdn.flags & RADIO_NXDN_RX) != 0 || air_carrier(sm);
+ }
+ #endif
+ 
+@@ -8377,6 +8384,10 @@ static void air_key(radio_sm_t *sm, uint32_t now_ms, uint32_t hz)
+ #if CONFIG_NXDN_STATUS
+ 	if (o == &radio_nxdn_air)
+ 		sm->view.tx_auto = radio_nxdn_status_sending();
++#endif
++#if CONFIG_P25_ALERT
++	if (o == &radio_p25_air)
++		sm->view.tx_auto = radio_p25_alert_sending();
+ #endif
+ 	sm->view.last_tx_ms = now_ms != 0 ? now_ms : 1;
+ 	sm->view.tx_deny = TXDENY_NONE;
+@@ -8667,6 +8678,20 @@ static __attribute__((noinline)) void air_tick(radio_sm_t *sm, uint32_t now_ms)
+ 			radio_nxdn_status_refused();
+ 	}
+ #endif
++#if CONFIG_P25_ALERT
++	// P25 call alerts and radio checks: an answer, or our own, once the channel is free
++	if (o == &radio_p25_air && radio_p25_alert_due(now_ms, air_carrier(sm)) &&
++	    sm->view.ch.mode == RADIO_MODE_P25 && sm->view.state == RS_IDLE && !radio_p25_trunked() &&
++	    !sm->hotspot && !sm->ptt && !sm->standby && !sm->power_off_req && !sm->air_tx &&
++	    !sm->view.scan && !dual_running(sm) && !BENCH_HELD(sm) &&
++	    tx_check(sm) == TXDENY_NONE && radio_p25_alert_stage()) {
++		air_key(sm, now_ms, sm->view.ch.tx_hz);
++		if (sm->view.state != RS_TX) {
++			radio_p25_alert_refused();
++			fm_tx_end(sm, true, now_ms);	// no PTT to let go holds the refusal
++		}
++	}
++#endif
+ 
+ 	if (air_poll(sm)) {
+ 		changed(sm);
+@@ -13628,6 +13653,11 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
+ 		changed(sm);
+ 		break;
+ #endif
++#if CONFIG_P25_ALERT
++	case RREQ_P25_ALERT:
++		radio_p25_alert_send(req->arg != 0);
++		break;
++#endif
+ #if CONFIG_NXDN
+ #if CONFIG_NXDN_STATUS
+ 	case RREQ_NXDN_STATUS:
+diff --git a/core/radio/radio_sm.h b/core/radio/radio_sm.h
+index 803cb9d..31c68cc 100644
+--- a/core/radio/radio_sm.h
++++ b/core/radio/radio_sm.h
+@@ -223,6 +223,7 @@ typedef enum {
+ 	RREQ_AIR_TX,		// ... arg 1 key (arg2: the longest time in ms), 0 unkey
+ 	RREQ_NXDN_SET,		// radio_task.c: the pending NXDN settings were copied (radio_nxdn_set_settings); applied here
+ 	RREQ_NXDN_STATUS,	// NXDN status call (CONFIG_NXDN_STATUS): arg RADIO_NXDN_SEND_*, to the unit set
++	RREQ_P25_ALERT,		// P25 (CONFIG_P25_ALERT): arg 1 a radio check, 0 a call alert, to the unit set
+ 	RREQ_POCSAG_SEND,	// the POCSAG page queued (radio_pocsag_text_set) on the tuned FM channel (CONFIG_POCSAG_TX)
+ 	RREQ_YSF_WX,		// WIRES-X command and room ID, tied to the channel shown at submission
+ 	RREQ_YSF_SET,		// radio_task.c: the pending YSF settings were copied (radio_ysf_set_settings); applied here
+diff --git a/core/radio/radio_task.c b/core/radio/radio_task.c
+index fe2cbec..dbcec21 100644
+--- a/core/radio/radio_task.c
++++ b/core/radio/radio_task.c
+@@ -1002,6 +1002,9 @@ void radio_req_p25_hold(uint16_t channel, uint16_t tg)
+ }
+ #endif
+ #endif
++#if CONFIG_P25_ALERT
++void radio_req_p25_alert(bool check) { post(RREQ_P25_ALERT, check, 0); }
++#endif
+ #if CONFIG_NXDN
+ static void nxdn_post(const radio_nxdn_settings_t *s, uint8_t quick)
+ {
+diff --git a/core/ui/lang/es.po b/core/ui/lang/es.po
+index e526ac6..18cf829 100644
+--- a/core/ui/lang/es.po
++++ b/core/ui/lang/es.po
+@@ -118,6 +118,11 @@ msgctxt "NXDN_EV_CHECK_IN"
+ msgid "Radio check from "
+ msgstr "Radio check de "
+ 
++#: core/ui/ui_app.c
++msgctxt "P25_EV_CHECK_OK"
++msgid "In range: "
++msgstr "En alcance: "
++
+ #: core/ui/ui_app.c
+ msgctxt "NXDN_EV_CHECK_OK"
+ msgid "In range, status "
+@@ -6528,6 +6533,11 @@ msgctxt "SET_VALUE_PRIVACY_CHANNEL"
+ msgid "Channel's"
+ msgstr "Del canal"
+ 
++#: core/ui/ui_menus.c
++msgctxt "P25_TOAST_NOT_P25"
++msgid "On a conventional P25 channel only"
++msgstr "Solo en un canal P25 convencional"
++
+ #: core/ui/ui_menus.c
+ msgctxt "NXDN_TOAST_CHECKING"
+ msgid "Radio check sent"
+diff --git a/core/ui/lang/fr.po b/core/ui/lang/fr.po
+index c8f673a..0e35680 100644
+--- a/core/ui/lang/fr.po
++++ b/core/ui/lang/fr.po
+@@ -118,6 +118,11 @@ msgctxt "NXDN_EV_CHECK_IN"
+ msgid "Radio check from "
+ msgstr ""
+ 
++#: core/ui/ui_app.c
++msgctxt "P25_EV_CHECK_OK"
++msgid "In range: "
++msgstr ""
++
+ #: core/ui/ui_app.c
+ msgctxt "NXDN_EV_CHECK_OK"
+ msgid "In range, status "
+@@ -6528,6 +6533,11 @@ msgctxt "SET_VALUE_PRIVACY_CHANNEL"
+ msgid "Channel's"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "P25_TOAST_NOT_P25"
++msgid "On a conventional P25 channel only"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "NXDN_TOAST_CHECKING"
+ msgid "Radio check sent"
+diff --git a/core/ui/lang/it.po b/core/ui/lang/it.po
+index 0f39942..a3f93a5 100644
+--- a/core/ui/lang/it.po
++++ b/core/ui/lang/it.po
+@@ -118,6 +118,11 @@ msgctxt "NXDN_EV_CHECK_IN"
+ msgid "Radio check from "
+ msgstr ""
+ 
++#: core/ui/ui_app.c
++msgctxt "P25_EV_CHECK_OK"
++msgid "In range: "
++msgstr ""
++
+ #: core/ui/ui_app.c
+ msgctxt "NXDN_EV_CHECK_OK"
+ msgid "In range, status "
+@@ -6528,6 +6533,11 @@ msgctxt "SET_VALUE_PRIVACY_CHANNEL"
+ msgid "Channel's"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "P25_TOAST_NOT_P25"
++msgid "On a conventional P25 channel only"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "NXDN_TOAST_CHECKING"
+ msgid "Radio check sent"
+diff --git a/core/ui/lang/zh.po b/core/ui/lang/zh.po
+index 7dac937..c1f8432 100644
+--- a/core/ui/lang/zh.po
++++ b/core/ui/lang/zh.po
+@@ -120,6 +120,11 @@ msgctxt "NXDN_EV_CHECK_IN"
+ msgid "Radio check from "
+ msgstr ""
+ 
++#: core/ui/ui_app.c
++msgctxt "P25_EV_CHECK_OK"
++msgid "In range: "
++msgstr ""
++
+ #: core/ui/ui_app.c
+ msgctxt "NXDN_EV_CHECK_OK"
+ msgid "In range, status "
+@@ -6530,6 +6535,11 @@ msgctxt "SET_VALUE_PRIVACY_CHANNEL"
+ msgid "Channel's"
+ msgstr ""
+ 
++#: core/ui/ui_menus.c
++msgctxt "P25_TOAST_NOT_P25"
++msgid "On a conventional P25 channel only"
++msgstr ""
++
+ #: core/ui/ui_menus.c
+ msgctxt "NXDN_TOAST_CHECKING"
+ msgid "Radio check sent"
+diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
+index 34c2ce5..6f66078 100644
+--- a/core/ui/ui_app.c
++++ b/core/ui/ui_app.c
+@@ -690,37 +690,35 @@ static void dstar_notices(const radio_view_t *v)
+ }
+ #endif
+ 
+-#if CONFIG_NXDN_STATUS
+-// NXDN status calls (radio_nxdn_view_t.ev_*): a status or a radio check heard, and how ours went
++#if CONFIG_NXDN_STATUS || CONFIG_P25_ALERT
++// NXDN status calls and P25 call alerts (ev_* of their views): one heard, and how ours went
+ static void vibrate(uint8_t vibe);
+-static void nxdn_events(const radio_view_t *v)
++static void call_event(uint8_t *seen, uint8_t seq, uint8_t kind, int value, uint32_t unit)
+ {
+-	static uint8_t seen;
+-	static bool started;
+-	if (!started) {
+-		started = true;
+-		seen = v->nxdn.ev_seq;
+-		return;
+-	}
+-	if (v->nxdn.ev_seq == seen)
++	// (radio_sm starts both counts at 0, and the screens start before any channel runs)
++	if (seq == *seen)
+ 		return;
+-	seen = v->nxdn.ev_seq;
++	*seen = seq;
+ 	static char msg[48];
+ 	sbuf_t b;
+ 	sb_init(&b, msg, sizeof msg);
+-	switch (v->nxdn.ev_kind) {
++	switch (kind) {
+ 	case RADIO_NXDN_EV_STATUS:
+ 		sb_tr(&b, TRN(NXDN_EV_STATUS, "Status "));
+-		sb_u32(&b, v->nxdn.ev_value, 1);
++		sb_u32(&b, (uint32_t)value, 1);
+ 		sb_tr(&b, TRN(NXDN_EV_FROM, " from "));
+ 		break;
+ 	case RADIO_NXDN_EV_CHECK:
+-		sb_str(&b, v->nxdn.ev_value ? TR(NXDN_EV_CHECK_ANSWERED, "Radio check answered: ") :
++		sb_str(&b, value ? TR(NXDN_EV_CHECK_ANSWERED, "Radio check answered: ") :
+ 			TR(NXDN_EV_CHECK_IN, "Radio check from "));
+ 		break;
+ 	case RADIO_NXDN_EV_CHECK_OK:
++		if (value < 0) {	// a P25 answer carries no status
++			sb_tr(&b, TRN(P25_EV_CHECK_OK, "In range: "));
++			break;
++		}
+ 		sb_tr(&b, TRN(NXDN_EV_CHECK_OK, "In range, status "));
+-		sb_u32(&b, v->nxdn.ev_value, 1);
++		sb_u32(&b, (uint32_t)value, 1);
+ 		sb_str(&b, ": ");
+ 		break;
+ 	case RADIO_NXDN_EV_CHECK_NONE: sb_tr(&b, TRN(NXDN_EV_CHECK_NONE, "No answer: ")); break;
+@@ -736,15 +734,15 @@ static void nxdn_events(const radio_view_t *v)
+ 	case RADIO_NXDN_EV_TEXT_SENT: sb_tr(&b, TRN(NXDN_EV_TEXT_SENT, "Message sent to ")); break;
+ 	default: return;
+ 	}
+-	sb_u32(&b, v->nxdn.ev_unit, 1);
++	sb_u32(&b, unit, 1);
+ 	ui_toast(msg);
+-	if (v->nxdn.ev_kind == RADIO_NXDN_EV_ALERT || v->nxdn.ev_kind == RADIO_NXDN_EV_EMERGENCY) {
++	if (kind == RADIO_NXDN_EV_ALERT || kind == RADIO_NXDN_EV_EMERGENCY) {
+ 		ui_svc_beep(UI_BEEP_CALL_ALERT);	// as a DMR call alert or a D-STAR pocket beep
+ 		vibrate(UI_VIBE_CALL);
+-	} else if (v->nxdn.ev_kind == RADIO_NXDN_EV_STATUS || v->nxdn.ev_kind == RADIO_NXDN_EV_CHECK ||
+-		   v->nxdn.ev_kind == RADIO_NXDN_EV_TEXT) {
++	} else if (kind == RADIO_NXDN_EV_STATUS || kind == RADIO_NXDN_EV_CHECK ||
++		   kind == RADIO_NXDN_EV_TEXT) {
+ 		ui_svc_beep(UI_BEEP_MESSAGE);
+-		if (v->nxdn.ev_kind == RADIO_NXDN_EV_TEXT)
++		if (kind == RADIO_NXDN_EV_TEXT)
+ 			vibrate(UI_VIBE_MESSAGE);
+ 	}
+ }
+@@ -4273,7 +4271,13 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
+ 	ui_dstar_log_update(v, now);
+ #endif
+ #if CONFIG_NXDN_STATUS
+-	nxdn_events(v);
++	static uint8_t nxdn_seen;
++	call_event(&nxdn_seen, v->nxdn.ev_seq, v->nxdn.ev_kind, v->nxdn.ev_value, v->nxdn.ev_unit);
++#endif
++#if CONFIG_P25_ALERT
++	static uint8_t p25_seen;
++	call_event(&p25_seen, v->p25.ev_seq, v->p25.ev_kind,
++		   v->p25.ev_kind == RADIO_NXDN_EV_CHECK_OK ? -1 : v->p25.ev_value, v->p25.ev_unit);
+ #endif
+ #if CONFIG_DMR
+ 	recent_update(v);
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index 47c1d3a..19ff7d2 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -10635,7 +10635,7 @@ enum { SA_DIAG, SA_FIRMWARE, SA_CODEPLUG, SA_RESET, SA_MY_RADIO, SA_CRASH, SA_LA
+        SA_BL_TEST, SA_PIN_CHANGE, SA_PIN_REMOVE, SA_PIN_CPS_SETUP, SA_PIN_CPS_ACCESS, SA_READ_PIN_SET, SA_READ_PIN_REMOVE, SA_SAVE_GPS_POS, SA_DSTAR_MESSAGE,
+        SA_CHANNEL_KEY, SA_MODE_FM, SA_MODE_DMR, SA_MODE_YSF, SA_MODE_DSTAR, SA_MODE_NXDN, SA_MODE_APRS, SA_YSF_GM, SA_YSF_WX,
+        SA_MODE_P25, SA_MODE_M17, SA_MODE_DPMR, SA_MODE_TETRA, SA_DPMR_NEW, SA_ID_DPMR, SA_ID_DPMR_DST, SA_ID_MYCALL, SA_ID_DMR, SA_ID_NXDN, SA_ID_P25, SA_ID_DSTAR, SA_ID_YSF, SA_ID_M17,
+-       SA_NXDN_CHECK, SA_NXDN_STATUS, SA_NXDN_ALERT, SA_M17_TEXT, SA_MODE_POCSAG };
++       SA_NXDN_CHECK, SA_NXDN_STATUS, SA_NXDN_ALERT, SA_P25_CHECK, SA_P25_ALERT, SA_M17_TEXT, SA_MODE_POCSAG };
+ 
+ typedef struct {
+ 	tr_id_t name;			// TRN; TR_NONE for a key's row (set_name)
+@@ -11487,6 +11487,13 @@ static const set_item_t s_mode_p25[] = {
+ #if CONFIG_P25_GPS && CONFIG_POSITION
+ 	TOGGLE(TRN(YSF_SET_POSITION, "Send my position"), "P25 GPS position in calls", UI_SET_P25_GPS),
+ #endif
++#if CONFIG_P25_ALERT
++	// Radio check and call alert of the unit below, and the answer to others' (docs/spec/p25.md 4.3)
++	NUMBER(TRN(NXDN_SET_UNIT, "Unit to check"), "P25 radio check call alert unit", UI_SET_P25_UNIT, 1, INT16_MAX, 1, NULL),
++	ACTION(TRN(NXDN_SET_CHECK, "Radio check"), "P25 radio check", SA_P25_CHECK),
++	ACTION(TRN(NXDN_SET_CALL_ALERT, "Call alert"), "P25 paging page", SA_P25_ALERT),
++	TOGGLE(TRN(NXDN_SET_ANSWER, "Answer radio check"), "P25 radio check call alert answer auto", UI_SET_P25_ANSWER),
++#endif
+ };
+ #endif
+ #if CONFIG_M17
+@@ -12259,6 +12266,10 @@ static void set_range(const set_item_t *s, int32_t *lo, int32_t *hi)
+ 	if (s->id == UI_SET_NXDN_UNIT)
+ 		*hi = RADIO_NXDN_UNIT_MAX;	// 65519: past a row's int16_t
+ #endif
++#if CONFIG_P25_ALERT
++	if (s->id == UI_SET_P25_UNIT)
++		*hi = (int32_t)P25_CP_UNIT_MAX;		// 24 bits
++#endif
+ #if RADIO_POCSAG_TX
+ 	if (s->type == ST_NUMBER && (s->id == UI_SET_POCSAG_RIC || s->id == UI_SET_POCSAG_TO))
+ 		*hi = (int32_t)RADIO_POCSAG_RIC_MAX;	// 21 bits
+@@ -12492,6 +12503,19 @@ static void group_select(uint16_t i, bool hold)
+ #if MODE_NXDN
+ 		case SA_MODE_NXDN: ui_push(SCR_GROUP, G_MODE(G_PAGE_NXDN)); break;
+ #endif
++#if CONFIG_P25_ALERT
++		case SA_P25_CHECK:
++		case SA_P25_ALERT:
++			if (ui_view()->ch.mode != RADIO_MODE_P25 || !(ui_view()->p25.flags & RADIO_P25_ON) ||
++			    ui_view()->p25.trunk != RADIO_P25_TRUNK_OFF) {
++				ui_toast_tr(TRN(P25_TOAST_NOT_P25, "On a conventional P25 channel only"));
++				break;
++			}
++			radio_req_p25_alert(s->id == SA_P25_CHECK);
++			ui_toast(s->id == SA_P25_CHECK ? TR(NXDN_TOAST_CHECKING, "Radio check sent") :
++				TR(NXDN_TOAST_ALERT_SENT, "Call alert sent"));
++			break;
++#endif
+ #if CONFIG_NXDN_STATUS
+ 		case SA_NXDN_CHECK:
+ 		case SA_NXDN_STATUS:
+diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
+index f963b83..e0a66be 100644
+--- a/core/ui/ui_svc.h
++++ b/core/ui/ui_svc.h
+@@ -573,6 +573,8 @@ typedef enum {
+ 	UI_SET_NXDN_ANSWER,	// NXDN: answer a radio check or a confirmed status to us, 0 / 1 (CONFIG_NXDN_STATUS)
+ 	UI_SET_NXDN_MY_STATUS,	// NXDN: our status value, 0-255
+ 	UI_SET_NXDN_UNIT,	// NXDN: the unit a radio check and our status go to, 1-65519
++	UI_SET_P25_ANSWER,	// P25: answer a radio check or a call alert to us, 0 / 1 (CONFIG_P25_ALERT)
++	UI_SET_P25_UNIT,	// P25: the unit ours go to, 24 bits
+ 	UI_SET_POCSAG_RIC,	// POCSAG: our number (RIC), 0-2097151, 0 none (CONFIG_POCSAG_TX; radio_pocsag.h)
+ 	UI_SET_POCSAG_TO,	// POCSAG: the number a new page goes to, to start with
+ 	UI_SET_POCSAG_RATE,	// POCSAG: the bit rate of our pages, RADIO_POCSAG_x
+diff --git a/core/ui/ui_svc_storage.c b/core/ui/ui_svc_storage.c
+index 6c2de83..94215d2 100644
+--- a/core/ui/ui_svc_storage.c
++++ b/core/ui/ui_svc_storage.c
+@@ -171,6 +171,9 @@ static bool job_busy(void);
+ #if CONFIG_NXDN_STATUS
+ static bool nxdn_status_post(uint8_t opts, uint8_t status, uint16_t unit);
+ #endif
++#if CONFIG_P25_ALERT
++static bool p25_alert_post(uint8_t opts, uint32_t unit);
++#endif
+ #if RADIO_POCSAG_TX
+ static bool pocsag_post(const radio_pocsag_set_t *p);
+ #endif
+@@ -213,6 +216,12 @@ int32_t ui_svc_setting_get(uint8_t id)
+ 	if (id == UI_SET_NXDN_UNIT)
+ 		return radio_nxdn_check_unit();
+ #endif
++#if CONFIG_P25_ALERT
++	if (id == UI_SET_P25_ANSWER)
++		return (radio_p25_alert_opts() & RADIO_P25_OPT_ANSWER) != 0;
++	if (id == UI_SET_P25_UNIT)
++		return (int32_t)radio_p25_alert_unit();
++#endif
+ #if CONFIG_DSTAR
+ 	if (id == UI_SET_DSTAR_FM_DETECT)
+ 		return (radio_dstar_options() & DSTAR_OPT_FM_DETECT) != 0;
+@@ -669,6 +678,12 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
+ 		return nxdn_status_post(o, mine, unit);
+ 	}
+ #endif
++#if CONFIG_P25_ALERT
++	case UI_SET_P25_ANSWER:
++		return p25_alert_post(value ? RADIO_P25_OPT_ANSWER : 0, radio_p25_alert_unit());
++	case UI_SET_P25_UNIT:
++		return value >= 1 && value <= (int32_t)P25_CP_UNIT_MAX && p25_alert_post(radio_p25_alert_opts(), (uint32_t)value);
++#endif
+ #if CONFIG_DSTAR
+ 	case UI_SET_DSTAR_DSQ: {
+ 		uint8_t o = (uint8_t)(radio_dstar_options() & ~(DSTAR_OPT_DSQL | DSTAR_OPT_CSQL));
+@@ -1523,27 +1538,45 @@ static bool pocsag_post(const radio_pocsag_set_t *p)
+ 	return storage_job_post(pocsag_job, NULL);
+ }
+ #endif
+-#if CONFIG_NXDN_STATUS
+-// NXDN status calls' options: in force at once, and kept in the codeplug by a storage job
+-static uint8_t pending_nxdn_status[4];
++#if CONFIG_NXDN_STATUS || CONFIG_P25_ALERT
++// The options of NXDN status calls and of P25 call alerts: in force at once, and kept in the codeplug by a storage job,
++// four octets under the key each has (one job at a time: job_busy)
++static uint8_t pending_calls[4];
++static uint16_t pending_calls_key;
+ 
+-static void nxdn_status_job(void *ctx)
++static void calls_job(void *ctx)
+ {
+ 	(void)ctx;
+-	if (!codeplug_kv_set(CODEPLUG_KEY_NXDN_STATUS, pending_nxdn_status, sizeof pending_nxdn_status))
++	if (!codeplug_kv_set(pending_calls_key, pending_calls, sizeof pending_calls))
+ 		save_failed(TRN(STORE_ERR_CODEPLUG_WRITE, "Couldn't write the codeplug: not saved"));
+ }
+ 
++static bool calls_post(uint16_t key, uint8_t opts, uint32_t rest)
++{
++	pending_calls_key = key;
++	pending_calls[0] = opts;
++	pending_calls[1] = (uint8_t)(rest >> 16);
++	pending_calls[2] = (uint8_t)(rest >> 8);
++	pending_calls[3] = (uint8_t)rest;
++	return storage_job_post(calls_job, NULL);
++}
++#endif
++#if CONFIG_P25_ALERT
++static bool p25_alert_post(uint8_t opts, uint32_t unit)
++{
++	if (job_busy())
++		return false;
++	radio_p25_set_alert_opts(opts, unit);
++	return calls_post(CODEPLUG_KEY_P25_ALERT, opts, unit);
++}
++#endif
++#if CONFIG_NXDN_STATUS
+ static bool nxdn_status_post(uint8_t opts, uint8_t status, uint16_t unit)
+ {
+ 	if (job_busy())
+ 		return false;
+ 	radio_nxdn_set_status_opts(opts, status, unit);
+-	pending_nxdn_status[0] = opts;
+-	pending_nxdn_status[1] = status;
+-	pending_nxdn_status[2] = (uint8_t)(unit >> 8);
+-	pending_nxdn_status[3] = (uint8_t)unit;
+-	return storage_job_post(nxdn_status_job, NULL);
++	return calls_post(CODEPLUG_KEY_NXDN_STATUS, opts, (uint32_t)status << 16 | unit);
+ }
+ #endif
+ #if CONFIG_M17
+diff --git a/docs/build-config.md b/docs/build-config.md
+index ba2bfbb..3c0b5d3 100644
+--- a/docs/build-config.md
++++ b/docs/build-config.md
+@@ -187,6 +187,7 @@ below are for an STM32F4 radio.
+ | `CONFIG_CHANNEL_EDIT` | = `CHANNEL_LIST` | editing a channel on the radio, New channel from current settings, keypad text entry (`docs/spec/ui.md` 2.1). Needs `CONFIG_CHANNEL_LIST`; without it the channel's settings are read only |
+ | `CONFIG_VOLUME_BAR` | y | the volume bar over the screen for 3 s when a knob the MCU reads turns (`docs/spec/radio-features.md` 4.2). About 0.3 KB flash. Off, turning the knob shows nothing |
+ | `CONFIG_P25_GPS` | = `P25` and `GPS` | The caller's position in a P25 voice call (`docs/spec/p25.md` 4.1): read from a manufacturer-specific link control word (MFID `0x90`) some radios send in every second LDU1, and shown on Home with distance and bearing. Ours is sent the same way with Settings > Modes > P25 > Send my position (off by default). About 0.5 KB flash. Needs `CONFIG_P25` and `CONFIG_GPS` |
++| `CONFIG_P25_ALERT` | = `P25_TRUNK` | Call alert and radio check on a conventional P25 channel (`docs/spec/p25.md` 4.3): heard and shown, answered where Settings > Modes > P25 > Answer radio check is on (off by default), and sent to the unit set there. About 2.3 KB flash. Needs `CONFIG_P25_TRUNK` (its signaling blocks) |
+ | `CONFIG_P25_ALIAS` | = `P25` | The caller's name in a P25 voice call (`docs/spec/p25.md` 4.2): read from the manufacturer-specific message some radios repeat in the low speed data, checked by its two Reed-Solomon octets, and shown where the contacts have no name for the ID. Also sends our radio name the same way on a stored conventional channel whose Talker alias row is on (off by default). About 0.7 KB flash. Needs `CONFIG_P25` |
+ | `CONFIG_ZONE_EDIT` | = `CHANNEL_EDIT` | the zone editor in a zone's list: add, move, copy here and remove channels; rename, copy and delete zones (`docs/spec/ui.md` 2.2). Needs `CONFIG_CHANNEL_EDIT`; without it a zone's list only goes to its channels |
+ | `CONFIG_CONTACT_EDIT` | = `CHANNEL_EDIT` and `DMR` | the contact editor: a new contact from Find's Create contact or Save as contact in actions (`docs/spec/ui.md` 2.4). Needs `CONFIG_CHANNEL_EDIT` and `CONFIG_DMR`; without it contacts come only from a CPS |
+diff --git a/docs/spec/p25.md b/docs/spec/p25.md
+index f7f4609..14421f7 100644
+--- a/docs/spec/p25.md
++++ b/docs/spec/p25.md
+@@ -247,6 +247,34 @@ Transmit (`p25_call_tx_name`, the engine's `tx_name`, `radio_p25_set_name`):
+ 
+ On with P25 (`CONFIG_P25_ALIAS`).
+ 
++### 4.3 Call alert and radio check (`CONFIG_P25_ALERT`)
++
++One signaling unit (TSDU) with one block, on a conventional channel, unit to unit or through a repeater that repeats it
++(TIA-102.AABC, AABG, BAAD). `core/p25/p25_tsbk.c` makes and reads the four blocks, `core/radio/radio_p25.c` runs them.
++
++| Message | Octet 0 | 2 | 3 | 4-6 | 7-9 |
++|---|---|---|---|---|---|
++| Call alert | `0x9F` | 0 | 0 | the unit called | the sender |
++| Acknowledgment of one | `0xA0` | `0x9F` | 0 | the sender | the unit it answers |
++| Radio check | `0xA4` | 0 | `0x00` | the sender | the unit checked |
++| Its answer | `0xA4` | 0 | `0x80` | the sender | the unit it answers |
++
++Octet 1 is the manufacturer (0), 10-11 the CRC. A block of a manufacturer, protected, or for another unit is ignored.
++
++- **Heard**: a notice with the sender's ID; the call alert rings. The same block from the same unit within 10 s is a
++  repeat: answered again, not shown again.
++- **Answered** only with Settings > Modes > P25 > Answer radio check, off by default, as the radio then transmits on its
++  own: 100 ms after the block. An answer that could not go out within a second is dropped.
++- **Sent** from Settings > Modes > P25 to the unit named there (Unit to check): once the channel has no carrier, up to five
++  times 1 to 1.5 s apart, until the answer comes; given up after 10 s (told as not sent where the channel was never free). With a 50 ms preamble.
++- **Inhibit, uninhibit, detach** sent to us are shown ("Remote control ignored") and never obeyed.
++- Not on a trunked channel, nor while scanning or on dual watch (nothing is sent). Leaving the channel drops what is
++  waiting.
++
++The setting and the unit are codeplug key `0x3007` (options, unit as 24 bits). In `view`: `p25.ev_*` (the last event, a
++`RADIO_NXDN_EV_*`), `p25.alert_rx`, `p25.alert_tx`, `p25.alert_answer`, `p25.alert_unit`. Checked with host tests
++(`p25TrunkTest`, `radioCoreTestP25T`); not yet against another maker's radio.
++
+ ## 5. Voice
+ 
+ A voice frame is 88 bits (11 bytes): the IMBE vocoder's words u0 to u7 after the frame's FEC. On transmit, bit 87
+diff --git a/tests/host/Makefile b/tests/host/Makefile
+index 85c5dd8..bf8a47a 100644
+--- a/tests/host/Makefile
++++ b/tests/host/Makefile
+@@ -215,7 +215,7 @@ TESTS   += p25TrunkTest
+ P25TRUNK := $(CORE)/p25/p25_tsbk.c $(CORE)/p25/p25_follow.c $(CORE)/p25/p25_engine.c $(CORE)/air/air_session.c \
+             $(CORE)/air/air_framer.c $(CORE)/air/air_softmodem.c $(P25) $(FEC)
+ p25TrunkTest: p25TrunkTest.c $(P25TRUNK) $(wildcard $(CORE)/p25/*.h) $(wildcard $(CORE)/air/*.h) $(ROOT)/hal/hal_air.h
+-	$(CC) $(CFLAGS) -I$(ROOT)/hal -Wshadow -DCONFIG_AIR=1 -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -o $@ p25TrunkTest.c $(P25TRUNK) -lm
++	$(CC) $(CFLAGS) -I$(ROOT)/hal -Wshadow -DCONFIG_AIR=1 -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_P25_ALERT=1 -o $@ p25TrunkTest.c $(P25TRUNK) -lm
+ 
+ # The P25 voice path: engine frames through the full-rate decoder to PCM blocks (core/p25/p25Voice.c)
+ TESTS   += p25VoiceTest
+@@ -479,7 +479,7 @@ RCP25T  := $(RCP25) $(CORE)/p25/p25_tsbk.c $(CORE)/p25/p25_follow.c
+ radioCoreTestP25T: $(RCP25T) $(wildcard $(CORE)/radio/*.h) $(wildcard $(CORE)/dmr/call/*.h) $(CORE)/dmr/dmrDataService.h \
+                    $(CORE)/ui/ui_svc.h $(wildcard $(CORE)/p25/*.h) $(wildcard $(CORE)/air/*.h)
+ 	$(CC) $(CFLAGS) $(CORE_HAL) -I. -DDMR_RX_TRACE=0 -DCONFIG_DMR_IP_GATEWAY=0 -DCONFIG_SFR=1 -DCONFIG_APRS=0 \
+-		-DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_AIR_RAW=1 -DHAL_VOCODER_LEND_BYTES=0x4000 -o $@ $(RCP25T) -lm
++		-DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_P25_ALERT=1 -DCONFIG_AIR_RAW=1 -DHAL_VOCODER_LEND_BYTES=0x4000 -o $@ $(RCP25T) -lm
+ 
+ # The same with NXDN conventional (CONFIG_NXDN): the far end is an NXDN engine on the fake board.air; the voice goes
+ # through the DMR side's vocoder path. No vocoder lends memory (as on the STM32 platform)
+@@ -959,14 +959,14 @@ uiFlowTestBubble uiFlowTestBubbleCompact: UIFLAGS += -DCONFIG_UI_BUBBLES=1 -DCON
+ uiFlowTestBubbleCompact: UIFLAGS += -DCONFIG_UI_BUBBLE_FONT=0
+ uiFlowTestBubble uiFlowTestBubbleCompact: $(CORE)/ui/custom_ui.inc
+ uiFlowTestClassic uiFlowTestBubble uiFlowTestBubbleCompact: uiFlowTest.c $(UIDEPS) $(CORE)/ui/factory_hub_art.inc
+-	$(CC) $(UIFLAGS) -DCONFIG_UI_KAWAII=1 -DCONFIG_FONT_AA=1 -DCONFIG_FONT_BIG=1 -DCONFIG_RSSI_GRAPH=1 -DCONFIG_M17=1 -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_P25_ALIAS=1 -DCONFIG_P25_GPS=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 $(CLASSIC_DSTAR_FLAGS) -o $@ uiFlowTest.c $(UIAPP) $(CLASSIC_DSTAR) $(if $(CLASSIC_DSTAR),$(CORE)/aprs/aprs_fmt.c,) -lz -lm
++	$(CC) $(UIFLAGS) -DCONFIG_UI_KAWAII=1 -DCONFIG_FONT_AA=1 -DCONFIG_FONT_BIG=1 -DCONFIG_RSSI_GRAPH=1 -DCONFIG_M17=1 -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_P25_ALIAS=1 -DCONFIG_P25_GPS=1 -DCONFIG_P25_ALERT=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 $(CLASSIC_DSTAR_FLAGS) -o $@ uiFlowTest.c $(UIAPP) $(CLASSIC_DSTAR) $(if $(CLASSIC_DSTAR),$(CORE)/aprs/aprs_fmt.c,) -lz -lm
+ # Use the real splash-enabled scratch configuration in the simulator, too.
+ uiFlowTestClassicRam: uiFlowTest.c $(UIDEPS) $(CORE)/ui/factory_hub_art.inc
+ 	$(CC) $(UIFLAGS) -DCONFIG_SPLASH_IMAGE=1 -DCONFIG_UI_KAWAII=1 -DCONFIG_FONT_AA=1 -DCONFIG_FONT_BIG=1 -DCONFIG_RSSI_GRAPH=1 -DCONFIG_M17=1 -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 $(CLASSIC_DSTAR_FLAGS) -o $@ uiFlowTest.c $(UIAPP) $(CLASSIC_DSTAR) $(if $(CLASSIC_DSTAR),$(CORE)/aprs/aprs_fmt.c,) -lz -lm
+ # The build with Classic Refined and Cards alone
+ uiFlowTestTwoStyles: UIFLAGS += -DCONFIG_UI_STYLES_ALL=0 -DCONFIG_HOTSPOT_M17=1 -DCONFIG_MDC1200=1
+ uiFlowTestTwoStyles: uiFlowTest.c $(UIDEPS) $(CORE)/ui/factory_hub_art.inc
+-	$(CC) $(UIFLAGS) -DCONFIG_UI_KAWAII=1 -DCONFIG_FONT_AA=1 -DCONFIG_FONT_BIG=1 -DCONFIG_RSSI_GRAPH=1 -DCONFIG_M17=1 -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_P25_ALIAS=1 -DCONFIG_P25_GPS=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 $(CLASSIC_DSTAR_FLAGS) -o $@ uiFlowTest.c $(UIAPP) $(CLASSIC_DSTAR) $(if $(CLASSIC_DSTAR),$(CORE)/aprs/aprs_fmt.c,) -lz -lm
++	$(CC) $(UIFLAGS) -DCONFIG_UI_KAWAII=1 -DCONFIG_FONT_AA=1 -DCONFIG_FONT_BIG=1 -DCONFIG_RSSI_GRAPH=1 -DCONFIG_M17=1 -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_P25_ALIAS=1 -DCONFIG_P25_GPS=1 -DCONFIG_P25_ALERT=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 $(CLASSIC_DSTAR_FLAGS) -o $@ uiFlowTest.c $(UIAPP) $(CLASSIC_DSTAR) $(if $(CLASSIC_DSTAR),$(CORE)/aprs/aprs_fmt.c,) -lz -lm
+ 
+ check-classic-ui: uiFlowTestClassic uiFlowTestTwoStyles check-bubble-ui
+ 	./uiFlowTestTwoStyles
+@@ -991,7 +991,7 @@ uiFlowTest: uiFlowTest.c $(UIDEPS)
+ 
+ TESTS += uiFlowTestDstar
+ uiFlowTestDstar: uiFlowTest.c $(UIDEPS) $(CORE)/dstar/dstar_codeplug.c $(CORE)/dstar/dstar_codeplug.h $(CORE)/aprs/aprs_fmt.c
+-	$(CC) $(UIFLAGS) -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_P25_ALIAS=1 -DCONFIG_P25_GPS=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 -DCONFIG_DSTAR=1 -o $@ uiFlowTest.c $(UIAPP) $(CORE)/dstar/dstar_codeplug.c $(CORE)/aprs/aprs_fmt.c -lz -lm
++	$(CC) $(UIFLAGS) -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_P25_ALIAS=1 -DCONFIG_P25_GPS=1 -DCONFIG_P25_ALERT=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 -DCONFIG_DSTAR=1 -o $@ uiFlowTest.c $(UIAPP) $(CORE)/dstar/dstar_codeplug.c $(CORE)/aprs/aprs_fmt.c -lz -lm
+ 
+ uiSimDstar: uiSim.c $(UIDEPS) $(CORE)/dstar/dstar_codeplug.c $(CORE)/aprs/aprs_fmt.c $(CJK)
+ 	$(CC) $(UIFLAGS) $(UI_LANG_FLAG) -DCONFIG_P25=1 -DCONFIG_NXDN=1 -DCONFIG_DSTAR=1 -o $@ uiSim.c $(UIAPP) $(CORE)/dstar/dstar_codeplug.c $(CORE)/aprs/aprs_fmt.c $(CJK) -lz -lm
+diff --git a/tests/host/p25TrunkTest.c b/tests/host/p25TrunkTest.c
+index 85edf88..0032667 100644
+--- a/tests/host/p25TrunkTest.c
++++ b/tests/host/p25TrunkTest.c
+@@ -56,6 +56,42 @@ static void blk_hand(uint8_t b[P25_TSBK_BYTES], uint8_t op0, uint8_t mfid)
+ 	b[1] = mfid;
+ }
+ 
++#if CONFIG_P25_ALERT
++// ── Call alert and radio check on a conventional channel: the octets as TIA-102.AABG lays them out ──
++static void testAlert(void)
++{
++	static const struct { uint8_t op; uint16_t what; uint32_t a, b; uint8_t octets[10]; uint32_t to, who; } m[] = {
++		{ P25_OP_CALL_ALERT, 0, 0x123456, 0xABCDEF,
++		  { 0x9F, 0, 0, 0, 0x12, 0x34, 0x56, 0xAB, 0xCD, 0xEF }, 0x123456, 0xABCDEF },
++		{ P25_OP_ACK_RSP, (P25_ACK_AIV | P25_OP_CALL_ALERT) << 8, 0x123456, 0xABCDEF,
++		  { 0xA0, 0, 0x9F, 0, 0x12, 0x34, 0x56, 0xAB, 0xCD, 0xEF }, 0xABCDEF, 0x123456 },
++		{ P25_OP_EXT_FNCT, P25_XF_CHECK, 0xABCDEF, 0x123456,
++		  { 0xA4, 0, 0, 0x00, 0xAB, 0xCD, 0xEF, 0x12, 0x34, 0x56 }, 0x123456, 0xABCDEF },
++		{ P25_OP_EXT_FNCT, P25_XF_CHECK_ACK, 0x123456, 0xABCDEF,
++		  { 0xA4, 0, 0, 0x80, 0x12, 0x34, 0x56, 0xAB, 0xCD, 0xEF }, 0xABCDEF, 0x123456 },
++	};
++	uint8_t b[P25_TSBK_BYTES], got[P25_TSBK_BYTES], unit[P25_UNIT_BYTES_MAX];
++	uint32_t who = 0;
++
++	for (unsigned i = 0; i < sizeof m / sizeof m[0]; i++) {
++		p25_alert_make(b, m[i].op, m[i].what, m[i].a, m[i].b);
++		CHECK(!memcmp(b, m[i].octets, 10), "alert block %u", i);
++		(void)p25_isp_unit(unit, 0x293, b);
++		CHECK(p25_block_get(unit, 0, got) == 0 && !memcmp(got, b, sizeof b), "alert block %u over the air", i);
++		CHECK(p25_alert_get(got, &who) == m[i].to && who == m[i].who, "alert block %u: who %06x", i, (unsigned)who);
++		// Protected, of a manufacturer, or another message: not one of these
++		b[0] |= P25_TSBK_P;
++		CHECK(p25_alert_get(b, &who) == 0, "protected");
++		b[0] = m[i].octets[0];
++		b[1] = 0x90;
++		CHECK(p25_alert_get(b, &who) == 0, "a manufacturer's");
++	}
++	blk_hand(b, 0x80 | P25_OP_GRP_V_GRANT, 0);
++	memset(b + 2, 0x11, 8);
++	CHECK(p25_alert_get(b, &who) == 0, "a grant");
++}
++#endif
++
+ // ── Message layouts ──
+ static void testLayouts(void)
+ {
+@@ -2078,6 +2114,9 @@ int main(void)
+ {
+ 	pulse_init();
+ 	testLayouts();
++#if CONFIG_P25_ALERT
++	testAlert();
++#endif
+ 	testInbound();
+ 	testBlocks();
+ 	testChannels();
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index a994dda..6a2d2c4 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -7814,8 +7814,22 @@ static bool far_mi(uint8_t mi[P25_MI_CIPHER_BYTES], void *ctx)
+ 	return true;
+ }
+ #endif
++#if CONFIG_P25_ALERT
++#include "p25/p25_tsbk.h"
++static uint8_t far_blk[P25_TSBK_BYTES];	// the last signaling block the far radio heard, how many
++static unsigned far_blks;
++static void far_unit(const p25_rx_unit_t *u, void *ctx)
++{
++	(void)ctx;
++	if (u->duid == P25_DUID_TSDU && p25_block_get(u->air, 0, far_blk) >= 0)
++		far_blks++;
++}
++#endif
+ static const p25_engine_hooks_t far_hooks = { .rx_start = far_start, .rx_update = far_update, .rx_voice = far_voice,
+ 						.rx_end = far_end,
++#if CONFIG_P25_ALERT
++						.rx_unit = far_unit,
++#endif
+ #if CONFIG_AIR_AES
+ 						.tx_mi = far_mi
+ #endif
+@@ -8095,6 +8109,169 @@ static void test_p25_monitor(void)
+ 	aud.feed = false;
+ }
+ 
++#if CONFIG_P25_ALERT
++// The far radio (unit 1001) sends one block and runs until it is out
++static void far_alert(uint8_t op, uint16_t what, uint32_t a, uint32_t b)
++{
++	uint8_t blk[P25_TSBK_BYTES];
++
++	p25_alert_make(blk, op, what, a, b);
++	CHECK(p25_engine_tx_burst(&far_eng, blk) && p25_engine_tx_go(&far_eng));
++	far_tx = true;
++	for (int i = 0; i < 100 && far_tx; i++)
++		run(10);
++	CHECK(!far_tx);
++}
++
++// Call alert and radio check on a conventional channel: heard, answered only where the setting asks, sent, repeated
++// until answered, given up
++static void test_p25_alert(void)
++{
++	const radio_p25_view_t *v = &sm.view.p25;
++	radio_p25_stats_t st;
++	uint32_t own = own_dmr_id, who;
++
++	setup_codeplug_p25();
++	start();
++	p25_defaults();
++	aud.feed = true;
++	req(RREQ_ZONE_POS, 2);
++	CHECK(radio_p25_running());
++	far_begin(P25_NAC_DEFAULT, 1001, false, 1);
++	run(100);
++	far_blks = 0;
++	// The answer off (as it comes): a call alert is shown, nothing goes out
++	radio_p25_set_alert_opts(0, 1001);
++	uint8_t seq = v->ev_seq;
++	far_alert(P25_OP_CALL_ALERT, 0, own, 1001);
++	run(1500);
++	radio_p25_stats(&st);
++	CHECK((uint8_t)(v->ev_seq - seq) == 1 && v->ev_kind == RADIO_NXDN_EV_ALERT && v->ev_unit == 1001);
++	CHECK(st.alert_rx == 1 && st.alert_tx == 0 && hw.tx_calls == 0 && st.rx_calls == 0);
++	// On: the same unit's repeat is acknowledged and not shown again
++	radio_p25_set_alert_opts(RADIO_P25_OPT_ANSWER, 1001);
++	far_alert(P25_OP_CALL_ALERT, 0, own, 1001);
++	run(50);
++	CHECK(hw.tx_calls == 0);
++	run(1000);
++	CHECK((uint8_t)(v->ev_seq - seq) == 1 && hw.tx_calls == 1 && !hw.keyed && sm.view.state == RS_IDLE);
++	CHECK(far_blks == 1 && far_blk[0] == (0x80 | P25_OP_ACK_RSP) && far_blk[2] == (P25_ACK_AIV | P25_OP_CALL_ALERT) &&
++	      p25_alert_get(far_blk, &who) == 1001 && who == own);
++	// ... after a while it is a new one
++	run(10000);
++	far_alert(P25_OP_CALL_ALERT, 0, own, 1001);
++	run(1000);
++	CHECK((uint8_t)(v->ev_seq - seq) == 2 && v->ev_kind == RADIO_NXDN_EV_ALERT && far_blks == 2);
++	// A radio check of us: shown and answered
++	far_alert(P25_OP_EXT_FNCT, P25_XF_CHECK, 1001, own);
++	run(1000);
++	CHECK(v->ev_kind == RADIO_NXDN_EV_CHECK && v->ev_value == 1 && v->ev_unit == 1001);
++	CHECK(far_blks == 3 && far_blk[0] == (0x80 | P25_OP_EXT_FNCT) && far_blk[3] == P25_XF_CHECK_ACK &&
++	      p25_alert_get(far_blk, &who) == 1001 && who == own);
++	// Another unit's, another NAC's, and an answer no one asked for: nothing
++	seq = v->ev_seq;
++	far_alert(P25_OP_CALL_ALERT, 0, own + 1, 1001);
++	far_alert(P25_OP_ACK_RSP, (P25_ACK_AIV | P25_OP_CALL_ALERT) << 8, 1001, own);
++	far_alert(P25_OP_EXT_FNCT, P25_XF_CHECK_ACK, 1001, own);
++	far_begin(0x123, 1001, false, 1);
++	far_alert(P25_OP_CALL_ALERT, 0, own, 1001);
++	far_begin(P25_NAC_DEFAULT, 1001, false, 1);
++	run(1000);
++	CHECK(v->ev_seq == seq);
++	// Inhibit: told, never obeyed
++	far_alert(P25_OP_EXT_FNCT, P25_XF_INHIBIT, 1001, own);
++	run(300);
++	CHECK(v->ev_kind == RADIO_NXDN_EV_REMOTE && v->ev_unit == 1001 && radio_p25_running());
++	// Our call alert: sent, not a call, acknowledged, and not sent again
++	far_blks = 0;
++	radio_p25_stats(&st);
++	uint32_t calls = st.tx_calls, sent = st.alert_tx;
++	req(RREQ_P25_ALERT, 0);
++	run(300);
++	CHECK(far_blks == 1 && far_blk[0] == (0x80 | P25_OP_CALL_ALERT) && p25_alert_get(far_blk, &who) == 1001 && who == own);
++	far_alert(P25_OP_ACK_RSP, (P25_ACK_AIV | P25_OP_CALL_ALERT) << 8, 1001, own);
++	run(200);
++	CHECK(v->ev_kind == RADIO_NXDN_EV_ALERT_OK && v->ev_unit == 1001);
++	seq = v->ev_seq;
++	run(4000);
++	radio_p25_stats(&st);
++	CHECK(far_blks == 1 && v->ev_seq == seq && st.tx_calls == calls && st.alert_tx == sent + 1);
++	// Our radio check: no answer to the first, one to the second
++	req(RREQ_P25_ALERT, 1);
++	run(1900);
++	CHECK(far_blks == 3 && far_blk[0] == (0x80 | P25_OP_EXT_FNCT) && far_blk[3] == P25_XF_CHECK);
++	far_alert(P25_OP_EXT_FNCT, P25_XF_CHECK_ACK, 1001, own);
++	run(200);
++	CHECK(v->ev_kind == RADIO_NXDN_EV_CHECK_OK && v->ev_unit == 1001);
++	// ... and never one: five times, then given up
++	far_blks = 0;
++	req(RREQ_P25_ALERT, 1);
++	run(9500);
++	CHECK(far_blks == 5 && v->ev_kind == RADIO_NXDN_EV_CHECK_NONE && v->ev_unit == 1001);
++	CHECK(fair[0].keyed_violations == 0 && fair[0].underruns == 0);
++	// A call on the channel: ours waits for its end
++	far_blks = 0;
++	CHECK(p25_engine_tx_prepare(&far_eng) && p25_engine_tx_go(&far_eng));
++	far_tx = true;
++	run(500);
++	uint16_t keys = hw.tx_calls;
++	req(RREQ_P25_ALERT, 0);
++	run(1500);
++	CHECK(hw.tx_calls == keys);
++	p25_engine_tx_stop(&far_eng);
++	run(3000);
++	CHECK(hw.tx_calls > keys && far_blks > 0);
++	run(8000);
++	// Someone's carrier, no P25 in it: ours waits, and says it was not sent; an answer goes over it (a repeater's tail)
++	rx_signal(20, false);
++	run(200);
++	keys = hw.tx_calls;
++	req(RREQ_P25_ALERT, 1);
++	run(9000);
++	CHECK(hw.tx_calls == keys);
++	far_alert(P25_OP_EXT_FNCT, P25_XF_CHECK, 1001, own);
++	run(500);
++	CHECK(hw.tx_calls == keys + 1 && v->ev_kind == RADIO_NXDN_EV_CHECK && v->ev_value == 1);
++	run(1500);
++	CHECK(hw.tx_calls == keys + 1 && v->ev_kind == RADIO_NXDN_EV_NOT_SENT && v->ev_unit == 1001);
++	// Free just before it is given up: sent once, and its answer still taken
++	req(RREQ_P25_ALERT, 1);
++	run(9700);
++	rx_signal(200, false);
++	run(700);
++	CHECK(hw.tx_calls == keys + 2 && v->ev_kind == RADIO_NXDN_EV_NOT_SENT);
++	far_alert(P25_OP_EXT_FNCT, P25_XF_CHECK_ACK, 1001, own);
++	run(200);
++	CHECK(v->ev_kind == RADIO_NXDN_EV_CHECK_OK);
++	// The board refuses to key: told, and the radio goes on receiving with no PTT to let go; so does an answer, shown
++	// as a radio check not answered
++	tx_fail = true;
++	req(RREQ_P25_ALERT, 0);
++	run(200);
++	CHECK(v->ev_kind == RADIO_NXDN_EV_NOT_SENT && sm.view.state == RS_IDLE && !hw.keyed);
++	run(10000);
++	far_alert(P25_OP_EXT_FNCT, P25_XF_CHECK, 1001, own);
++	run(500);
++	CHECK(v->ev_kind == RADIO_NXDN_EV_CHECK && v->ev_value == 0 && sm.view.state == RS_IDLE);
++	tx_fail = false;
++	// Leaving the channel forgets it
++	req(RREQ_P25_ALERT, 0);
++	req(RREQ_ZONE_POS, 0);
++	keys = hw.tx_calls;
++	seq = v->ev_seq;
++	run(3000);
++	CHECK(hw.tx_calls == keys && v->ev_seq == seq);
++	// ... and off P25 there is nowhere to send one, now or back on it
++	req(RREQ_P25_ALERT, 0);
++	run(100);
++	req(RREQ_ZONE_POS, 2);
++	run(2000);
++	CHECK(hw.tx_calls == keys && v->ev_seq == seq);
++	far_stop();
++	radio_p25_set_alert_opts(0, 1);
++}
++#endif
++
+ static void test_p25_tx(void)
+ {
+ 	radio_p25_stats_t st;
+@@ -9878,6 +10055,9 @@ static void test_p25(void)
+ #endif
+ #endif
+ 	test_p25_tx();
++#if CONFIG_P25_ALERT
++	test_p25_alert();
++#endif
+ 	test_p25_denied();
+ 	test_p25_leave();
+ 	test_p25_vfo();
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index dfde4e4..a484790 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -1674,6 +1674,15 @@ static void changed(void)
+ 	serial++;
+ }
+ 
++#if CONFIG_P25_ALERT
++unsigned sim_p25_alert_reqs;	// call alerts and radio checks asked for
++void radio_req_p25_alert(bool check)
++{
++	(void)check;
++	sim_p25_alert_reqs++;
++}
++#endif
++
+ #if CONFIG_NXDN_STATUS
+ unsigned sim_nxdn_status_reqs;	// radio checks and statuses asked for
+ void radio_req_nxdn_status(uint8_t kind)
+@@ -4592,6 +4601,10 @@ static bool run_token(char *t, char *err, size_t len)
+ 			strcmp(arg, "ysf") == 0 ? RADIO_MODE_YSF :
+ 			strcmp(arg, "dstar") == 0 ? RADIO_MODE_DSTAR :
+ 			strcmp(arg, "dmr") == 0 ? RADIO_MODE_DMR : RADIO_MODE_FM);
++#if CONFIG_P25_ALERT
++		if (view.ch.mode == RADIO_MODE_P25)
++			view.p25.flags |= RADIO_P25_ON;		// its engine runs
++#endif
+ 		advance(100);
+ 		return true;
+ 	}
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index bf70272..a04dd7c 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -1589,6 +1589,14 @@ static const flow_t flows[] = {
+ 	{ "N Backtrack compass back", "ok 6 2 ok ok", "back", "screen=backtrack", 1, false },
+ #endif
+ #if CONFIG_NXDN_STATUS
++#if CONFIG_P25_ALERT
++	// The same rows for P25: the unit has 24 bits, and ours go out on a conventional P25 channel only
++	{ "X P25 alert unit", MODES_NXDN " back down ok up up up", "", "focus=Unit_to_check", 0, false },
++	{ "X P25 alert unit typed", MODES_NXDN " back down ok up up up up", "down ok 2 1 4 1 1 4 4 ok", "focus=Unit_to_check shows=2141144", 10, false },
++	{ "X P25 call alert off P25", MODES_NXDN " back down ok up", "dlmode:dmr ok", "focus=Call_alert toast=On_a_conventional_P25_channel_only", 2, false },
++	{ "X P25 call alert sent", "dlmode:p25 wait:500 " MODES_NXDN " back down ok up", "ok", "focus=Call_alert toast=Call_alert_sent", 1, false },
++	{ "X P25 radio check sent", "dlmode:p25 wait:500 " MODES_NXDN " back down ok up up", "ok", "focus=Radio_check toast=Radio_check_sent", 1, false },
++#endif
+ 	// Unit to check, up from the last row (Answer radio check, below Call alert): typed past 32767, the row's int16_t bound (it read 65519
+ 	// as -17 and kept every value out); BACK leaves it as it was
+ 	// Messages: a new NXDN message on an NXDN channel, to the unit Modes > NXDN checks

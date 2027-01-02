@@ -1,0 +1,62 @@
+diff --git a/core/air/air_softmodem.c b/core/air/air_softmodem.c
+index 5180002..a6111a6 100644
+--- a/core/air/air_softmodem.c
++++ b/core/air/air_softmodem.c
+@@ -328,6 +328,14 @@ static void emit(air_softmodem_t *m, uint32_t t_us)
+ 		v = 127;
+ 	if (v < -127)
+ 		v = -127;
++	// The offset follows the symbols between syncs: a receiver's own can drift by a level over a P25 data packet, which
++	// has one sync in up to 1980 symbols. A 64th of each one's error (off is in line units x 256, v x 65536 / scale)
++	if (m->locked && m->p->levels == 4) {
++		int32_t near = (v >= 0 ? 1 : -1) * (v >= AIR_SOFT_OUTER * 2 / 3 || v <= -AIR_SOFT_OUTER * 2 / 3 ?
++						    AIR_SOFT_OUTER : AIR_SOFT_OUTER / 3);
++
++		m->off = (int16_t)fxp_clamp(m->off + (v - near) * 1024 / (int32_t)m->scale, -OFF_MAX, OFF_MAX);
++	}
+ 	sync = m->sync_wait && --m->sync_wait == 0;
+ 	if (sync && m->n && m->sync_at >= 0)
+ 		flush(m);		// a chunk names one sync
+diff --git a/docs/spec/air-interface.md b/docs/spec/air-interface.md
+index 8adc582..9cd6fd7 100644
+--- a/docs/spec/air-interface.md
++++ b/docs/spec/air-interface.md
+@@ -152,7 +152,9 @@ A pattern marked `AIR_SYNC_PERIODIC` is fitted, while the modem holds a lock, on
+ symbols) after the last sync: a short pattern of two levels (M17's 8 symbols) fits payload often, and each such fit
+ retimed the modem mid-frame.
+ 
+-Between syncs the timing, level and offset hold. Two crystal clocks do not move a fifth of a symbol in a second, so
++Between syncs the timing and level hold. The offset follows the symbols, a 64th of each one's error (four levels
++only): a DM-32UV's own goes up by about a level over a long P25 data packet, which has a single sync, most of all in
++the first half minute after it is switched on. Two crystal clocks do not move a fifth of a symbol in a second, so
+ a mode whose syncs recur gets every frame on fresh timing. Chunks say `AIR_CHUNK_FREE_RUN` when no sync was seen
+ within the profile's spacing, and `AIR_CHUNK_GAP` after a hole in the samples (the modem starts over).
+ 
+diff --git a/tests/host/airSoftmodemTest.c b/tests/host/airSoftmodemTest.c
+index 7ab6870..1cca7af 100644
+--- a/tests/host/airSoftmodemTest.c
++++ b/tests/host/airSoftmodemTest.c
+@@ -673,8 +673,10 @@ static void testCall(void)
+ static void testText(void)
+ {
+ 	static const char text[] = "12345678901234567890123456789012345678901234567890123456789012345678901234567890";
+-	static const struct { double off, sigma; uint16_t told; } t[] = {
+-		{ 0, 0, 2000 }, { 800, 250, 2000 }, { -500, 250, 0 }, { 1200, 100, 0 }, { -1200, 250, 2000 },
++	// drift: how far the offset has gone by the packet's end (a DM-32UV's just after it is switched on)
++	static const struct { double off, sigma; uint16_t told; double drift; } t[] = {
++		{ 0, 0, 2000, 0 }, { 800, 250, 2000, 0 }, { -500, 250, 0, 0 }, { 1200, 100, 0, 0 }, { -1200, 250, 2000, 0 },
++		{ 0, 250, 0, 2400 }, { 300, 250, 2000, -2400 },
+ 	};
+ 	static uint8_t fbuf[P25_UNIT_BYTES_MAX], unit[P25_UNIT_BYTES_MAX], buf[P25_TEXT_OCTETS];
+ 	static int16_t all[WAVE_MAX / 30 + 8000];
+@@ -699,8 +701,8 @@ static void testText(void)
+ 		sample_tap(8000, 3 + 8 * i, 3600, 2000, t[i].off, t[i].sigma);
+ 		for (uint32_t j = 0; j < 4000; j++)
+ 			all[n++] = (int16_t)lround(t[i].off + 5000 * gauss());
+-		memcpy(&all[n], tap, tap_n * sizeof tap[0]);
+-		n += tap_n;
++		for (uint32_t j = 0; j < tap_n; j++)
++			all[n++] = (int16_t)lround(tap[j] + t[i].drift * j / tap_n);
+ 		for (uint32_t j = 0; j < 2000; j++)
+ 			all[n++] = (int16_t)lround(t[i].off + 5000 * gauss());
+ 		ngot = nlost = 0;

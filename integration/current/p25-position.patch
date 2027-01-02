@@ -1,0 +1,1048 @@
+diff --git a/config/features.mk b/config/features.mk
+index c293062..a64566c 100644
+--- a/config/features.mk
++++ b/config/features.mk
+@@ -370,6 +370,9 @@ CONFIG_P25_DES ?= n
+ # The caller's name in a P25 call's low speed data (docs/spec/p25.md 4.2), shown where the contacts have no name for
+ # its ID, and ours sent the same way where the channel asks. Needs P25
+ CONFIG_P25_ALIAS ?= $(if $(filter y,$(CONFIG_P25)),y,n)
++# The caller's position in a P25 call's link control (docs/spec/p25.md 4.1), shown on Home as distance and bearing, and
++# ours sent the same way with Settings > Modes > P25 > Send my position. Needs P25 and a position source
++CONFIG_P25_GPS ?= $(if $(and $(filter y,$(CONFIG_P25)),$(filter y,$(CONFIG_GPS))),y,n)
+ # Legacy ARC4 voice on P25 Phase 1.
+ CONFIG_P25_ADP ?= $(if $(and $(filter y,$(CONFIG_P25)),$(filter y,$(CONFIG_AIR_AES))),y,n)
+ # diagnostics: debug link commands that open an air interface session and move raw symbols, for bench tests (needs an
+@@ -401,7 +404,7 @@ FEATURES += P25_ADP
+ # first). Empty when it names none, which counts as a narrow panel
+ PANEL_W := $(shell sed -n 's/^gallery = "\([0-9][0-9]*\)x.*/\1/p' boards/$(BOARD)/board.toml 2>/dev/null)
+ FEATURES += SIG_TONES TALKAROUND
+-FEATURES += P25_ALIAS
++FEATURES += P25_ALIAS P25_GPS
+ # M17 receive through the high-fidelity Codec 2 decoder (core/codec2/codec2_hifi_3200_dec.c, docs/spec/m17.md 6): the
+ # reference decoder's steps in integers, close to its output, instead of the smaller and faster fixed-point spectral
+ # synthesis of core/codec2/codec2_fixed_3200.c. About 18 KB more flash and 11 KB more of the codec's arena (lookup
+@@ -534,6 +537,7 @@ $(if $(and $(call feature_on,AIR_RAW),$(if $(call feature_on,AIR),,x)),$(error C
+ $(if $(and $(call feature_on,AIR_AES),$(if $(call feature_on,AIR),,x)),$(error CONFIG_AIR_AES=y needs CONFIG_P25=y, CONFIG_NXDN=y or CONFIG_YSF=y (an air-framed mode)))
+ $(if $(and $(call feature_on,P25_ADP),$(if $(and $(call feature_on,P25),$(call feature_on,AIR_AES)),,x)),$(error CONFIG_P25_ADP=y needs CONFIG_P25=y and CONFIG_AIR_AES=y))
+ $(if $(and $(call feature_on,P25_DES),$(if $(and $(call feature_on,P25),$(call feature_on,AIR_AES)),,x)),$(error CONFIG_P25_DES=y needs CONFIG_P25=y and CONFIG_AIR_AES=y))
++$(if $(and $(call feature_on,P25_GPS),$(if $(and $(call feature_on,P25),$(call feature_on,GPS)),,x)),$(error CONFIG_P25_GPS=y needs CONFIG_P25=y and CONFIG_GPS=y))
+ $(if $(and $(call feature_on,P25_ALIAS),$(if $(call feature_on,P25),,x)),$(error CONFIG_P25_ALIAS=y needs CONFIG_P25=y))
+ $(if $(and $(call feature_on,P25_TRUNK),$(if $(call feature_on,P25),,x)),$(error CONFIG_P25_TRUNK=y needs CONFIG_P25=y))
+ $(if $(and $(call feature_on,P25),$(if $(call feature_on,DMR),,x)),$(error CONFIG_P25=y needs CONFIG_DMR=y (its talk groups are the codeplug's contacts)))
+diff --git a/core/config.h b/core/config.h
+index 4ac3c29..a28d140 100644
+--- a/core/config.h
++++ b/core/config.h
+@@ -283,6 +283,9 @@
+ #endif
+ // The caller's name in a P25 call's low speed data (docs/spec/p25.md 4.2), and ours sent the same way where the
+ // channel asks
++#ifndef CONFIG_P25_GPS
++#define CONFIG_P25_GPS			0
++#endif
+ #ifndef CONFIG_P25_ALIAS
+ #define CONFIG_P25_ALIAS		0
+ #endif
+@@ -394,6 +397,9 @@
+ #ifndef CONFIG_P25
+ #define CONFIG_P25			0
+ #endif
++#if CONFIG_P25_GPS && !CONFIG_P25
++#error "CONFIG_P25_GPS needs CONFIG_P25"
++#endif
+ #if CONFIG_P25_ALIAS && !CONFIG_P25
+ #error "CONFIG_P25_ALIAS needs CONFIG_P25"
+ #endif
+diff --git a/core/p25/p25.h b/core/p25/p25.h
+index 39af74b..1670c5f 100644
+--- a/core/p25/p25.h
++++ b/core/p25/p25.h
+@@ -135,6 +135,17 @@ typedef struct {
+ bool p25_lc_parse(const uint8_t raw[P25_LC_BYTES], p25_lc_t *lc);
+ void p25_lc_build(const p25_lc_t *lc, uint8_t raw[P25_LC_BYTES]);
+ 
++// A manufacturer-specific word (MFID 0x90, format 0x06) that says where the sender is (docs/spec/p25.md 4.1): some
++// radios send it in every second LDU1 of a call, in turn with the call's own word. It names no unit: the sender is the
++// source of the call it comes in. Learned from the air, not from a published format
++#define P25_LCF_MFR_POSITION	0x06
++#define P25_MFID_POSITION	0x90
++// True: raw is that word; lat and lon are where it says, in 1e-7 degree, north and east positive (a step of the word
++// is 90 / 2^23 degree of latitude and twice that of longitude, about 1.2 m). False: another word, lat and lon untouched
++bool p25_lc_position(const uint8_t raw[P25_LC_BYTES], int32_t *lat, int32_t *lon);
++// The word for a place. flag: its third octet, whose lowest bit MMDVMHost reads as an old position
++void p25_lc_position_build(uint8_t flag, int32_t lat, int32_t lon, uint8_t raw[P25_LC_BYTES]);
++
+ // ── Receive: units from the framer ──
+ typedef struct {
+ 	uint8_t duid;
+@@ -183,6 +194,11 @@ typedef struct {
+ 	// The caller's name from the low speed data (p25_lsd.h), "" none so far. It can come before the link control
+ 	// that names the caller
+ 	char alias[P25_LSD_NAME_MAX + 1];
++#endif
++#if CONFIG_P25_GPS
++	// The caller said where it is (p25_lc_position), in 1e-7 degree. It too can come before the caller's name
++	bool have_pos;
++	int32_t lat, lon;
+ #endif
+ 	int16_t rssi_dbm;
+ } p25_call_t;
+@@ -248,6 +264,10 @@ typedef struct {
+ 	uint8_t lsd_msg[P25_LSD_NAME_BYTES];	// our name message (p25_call_tx_name); first octet 0: none, 00 00 go out
+ 	uint8_t lsd_at;		// its octet the next LDU starts with
+ #endif
++#if CONFIG_P25_GPS
++	uint8_t pos[P25_LC_BYTES];	// our position word (p25_call_tx_position); first octet 0: none
++	bool pos_next;		// it goes in the next LDU1, in turn with the call's own word
++#endif
+ #if CONFIG_AIR_AES
+ 	const uint8_t *enc_key;	// the call is encrypted with this key (NULL: clear)
+ 	uint16_t enc_kid;
+@@ -264,6 +284,11 @@ void p25_call_tx_begin(p25_call_tx_t *t, uint16_t nac, const p25_lc_t *lc, uint8
+ // the first LDU1. "" sends nothing, nor does an encrypted call: both keep 00 00
+ void p25_call_tx_name(p25_call_tx_t *t, const char *name);
+ #endif
++#if CONFIG_P25_GPS
++// Our position in the call's link control (docs/spec/p25.md 4.1), in 1e-7 degree: after p25_call_tx_begin, before the
++// second LDU1. It goes in every second LDU1; the first keeps the call's own word. An encrypted call sends none
++void p25_call_tx_position(p25_call_tx_t *t, int32_t lat, int32_t lon);
++#endif
+ #if CONFIG_AIR_AES
+ // An encrypted call uses a supported algorithm and key id in the HDU and in every LDU2. The key stays valid for the call.
+ void p25_call_tx_begin_enc(p25_call_tx_t *t, uint16_t nac, const p25_lc_t *lc, uint8_t ss, const uint8_t *key,
+diff --git a/core/p25/p25_call.c b/core/p25/p25_call.c
+index 3cd2be8..0f7b1a4 100644
+--- a/core/p25/p25_call.c
++++ b/core/p25/p25_call.c
+@@ -173,11 +173,16 @@ static void on_unit(const p25_rx_unit_t *u, void *ctx)
+ 			} else if (p25_lc_parse(raw, &lc)) {
+ 				if (!c->call.have_lc || memcmp(&lc, &c->call.lc, sizeof lc))
+ 					changed = true;
+-#if CONFIG_P25_ALIAS
++#if CONFIG_P25_ALIAS || CONFIG_P25_GPS
+ 				if (c->call.have_lc && lc.src != c->call.lc.src) {
+ 					// Another caller: the end of the one before was missed. What that one said goes
++#if CONFIG_P25_ALIAS
+ 					c->call.alias[0] = '\0';
+ 					p25_lsd_name_gap(&c->lsd);
++#endif
++#if CONFIG_P25_GPS
++					c->call.have_pos = false;
++#endif
+ 				}
+ #endif
+ 				c->call.lc = lc;
+@@ -187,6 +192,20 @@ static void on_unit(const p25_rx_unit_t *u, void *ctx)
+ 					c->call.algid = 0;
+ 					changed = true;
+ 				}
++#if CONFIG_P25_GPS
++			} else {
++				// Not the call's own word: the one that says where the caller is, perhaps (it comes in
++				// turn with the call's own, and leaves the call's fields as they are)
++				int32_t lat, lon;
++
++				if (p25_lc_position(raw, &lat, &lon) &&
++				    (!c->call.have_pos || lat != c->call.lat || lon != c->call.lon)) {
++					c->call.have_pos = true;
++					c->call.lat = lat;
++					c->call.lon = lon;
++					changed = true;
++				}
++#endif
+ 			}
+ 		} else {
+ 			uint8_t es[P25_ES_BYTES];
+@@ -347,7 +366,12 @@ static void tx_unit(p25_call_tx_t *t, uint8_t state)
+ 		t->ready = 0;
+ 		p25_unit_begin(t->unit, t->nsyms, t->nac, state == TX_LDU1 ? P25_DUID_LDU1 : P25_DUID_LDU2, t->ss);
+ 		if (state == TX_LDU1) {
++#if CONFIG_P25_GPS
++			p25_ldu_lc_put(t->unit, t->pos_next ? t->pos : t->lc);
++			t->pos_next = !t->pos_next && t->pos[0] != 0;
++#else
+ 			p25_ldu_lc_put(t->unit, t->lc);
++#endif
+ #if CONFIG_AIR_AES
+ 			if (t->enc_key != NULL)
+ 				ofb_start(&t->ofb, t->enc_alg, t->enc_key, t->mi, false);
+@@ -406,6 +430,19 @@ void p25_call_tx_name(p25_call_tx_t *t, const char *name)
+ }
+ #endif
+ 
++#if CONFIG_P25_GPS
++void p25_call_tx_position(p25_call_tx_t *t, int32_t lat, int32_t lon)
++{
++#if CONFIG_AIR_AES
++	if (t->enc_key != NULL)
++		return;		// the link control is in the clear: who asked for an encrypted call gets no position in it
++#endif
++	p25_lc_position_build(0, lat, lon, t->pos);
++	// (begin has made the header only: the first LDU1, still to come, keeps the call's word)
++	t->pos_next = false;
++}
++#endif
++
+ uint16_t p25_call_tx_ready(const p25_call_tx_t *t, uint16_t *first)
+ {
+ 	*first = t->sent;
+diff --git a/core/p25/p25_unit.c b/core/p25/p25_unit.c
+index cabd45a..deb8865 100644
+--- a/core/p25/p25_unit.c
++++ b/core/p25/p25_unit.c
+@@ -373,6 +373,53 @@ bool p25_lc_parse(const uint8_t raw[P25_LC_BYTES], p25_lc_t *lc)
+ 	}
+ }
+ 
++// The position word (docs/spec/p25.md 4.1): octets 3 to 5 the latitude in units of 90 / 2^23 degree, octets 6 to 8 the
++// longitude in units of 180 / 2^23 degree, each a 24-bit two's complement number, most significant octet first.
++// Every value is a place on the globe (-90 to just under 90, -180 to just under 180): there is none to refuse
++static int32_t lc_angle(const uint8_t *p, uint32_t half_turn_e7)
++{
++	uint32_t v = ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2];
++	bool neg = (v & 0x800000u) != 0;
++	uint32_t mag = neg ? 0x1000000u - v : v;	// at most 2^23
++	int32_t e7 = (int32_t)(((uint64_t)mag * half_turn_e7 + (1u << 22)) >> 23);
++
++	return neg ? -e7 : e7;
++}
++
++static void lc_angle_put(uint8_t *p, int32_t e7, uint32_t half_turn_e7)
++{
++	bool neg = e7 < 0;
++	uint32_t mag = neg ? (uint32_t)-(int64_t)e7 : (uint32_t)e7;
++	uint32_t v = (uint32_t)((((uint64_t)mag << 23) + half_turn_e7 / 2u) / half_turn_e7);
++
++	if (v > (neg ? 0x800000u : 0x7FFFFFu))
++		v = neg ? 0x800000u : 0x7FFFFFu;
++	if (neg)
++		v = (0x1000000u - v) & 0xFFFFFFu;
++	p[0] = (uint8_t)(v >> 16);
++	p[1] = (uint8_t)(v >> 8);
++	p[2] = (uint8_t)v;
++}
++
++bool p25_lc_position(const uint8_t raw[P25_LC_BYTES], int32_t *lat, int32_t *lon)
++{
++	// (the third octet differs between transmissions and its meaning is not known: any value is taken)
++	if (raw[0] != P25_LCF_MFR_POSITION || raw[1] != P25_MFID_POSITION)
++		return false;
++	*lat = lc_angle(raw + 3, 900000000u);
++	*lon = lc_angle(raw + 6, 1800000000u);
++	return true;
++}
++
++void p25_lc_position_build(uint8_t flag, int32_t lat, int32_t lon, uint8_t raw[P25_LC_BYTES])
++{
++	raw[0] = P25_LCF_MFR_POSITION;
++	raw[1] = P25_MFID_POSITION;
++	raw[2] = flag;
++	lc_angle_put(raw + 3, lat, 900000000u);
++	lc_angle_put(raw + 6, lon, 1800000000u);
++}
++
+ void p25_lc_build(const p25_lc_t *lc, uint8_t raw[P25_LC_BYTES])
+ {
+ 	memset(raw, 0, P25_LC_BYTES);
+diff --git a/core/position/position.c b/core/position/position.c
+index dd2c74f..d5625ef 100644
+--- a/core/position/position.c
++++ b/core/position/position.c
+@@ -98,7 +98,8 @@ static void cfg_from_settings(const settings_t *s, position_cfg_t *c)
+ {
+ 	cfg_default(c);
+ 	// A byte of its own (settings.h): 0 in every record written before it existed
+-	c->nxdn_gps = s->nxdn_gps == 1;
++	c->nxdn_gps = (s->nxdn_gps & 1u) != 0;
++	c->p25_gps = (s->nxdn_gps & 2u) != 0;
+ 	if ((s->aprs_misc & SETTINGS_APRS_MISC_POSITION) == 0 && s->aprs_stored != 1) {
+ 		return;
+ 	}
+@@ -122,7 +123,7 @@ static void cfg_to_settings(const position_cfg_t *c, settings_t *s)
+ 	s->aprs_flags2 = (uint8_t)((s->aprs_flags2 & ~(SETTINGS_APRS2_DMR_GPS | SETTINGS_APRS2_YSF_GPS)) |
+ 				   (c->dmr_gps ? SETTINGS_APRS2_DMR_GPS : 0) |
+ 				   (c->ysf_gps ? SETTINGS_APRS2_YSF_GPS : 0));
+-	s->nxdn_gps = c->nxdn_gps ? 1u : 0u;
++	s->nxdn_gps = (uint8_t)((c->nxdn_gps ? 1u : 0u) | (c->p25_gps ? 2u : 0u));
+ 	s->cp_flags |= SETTINGS_CP_APRS2_V2;	// 0x40 is the YSF position from now on (settings.c)
+ }
+ 
+diff --git a/core/position/position.h b/core/position/position.h
+index 2c8bbc4..620e3c6 100644
+--- a/core/position/position.h
++++ b/core/position/position.h
+@@ -36,6 +36,7 @@ typedef struct {
+ 	uint8_t ambiguity;		// 0-4: the blur DMR reports get (APRS101 ch. 8; APRS encodes its own)
+ 	bool ysf_gps;			// send position on YSF V/D PTT
+ 	bool dmr_gps;			// our position in DMR voice calls (ETSI GPS Info LC, CONFIG_DMR_GPS)
++	bool p25_gps;			// our position in P25 voice calls (the link control, CONFIG_P25_GPS)
+ 	bool nxdn_gps;			// our position after NXDN voice calls (an Icom-style data call, CONFIG_NXDN)
+ } position_cfg_t;
+ 
+diff --git a/core/radio/radio_p25.c b/core/radio/radio_p25.c
+index 1844f7a..6a71aa9 100644
+--- a/core/radio/radio_p25.c
++++ b/core/radio/radio_p25.c
+@@ -15,6 +15,9 @@
+ #include "codeplug/codeplug_tag.h"
+ #include "codeplug/codeplug_records.h"
+ #include "crypto/air_nonce.h"
++#if CONFIG_POSITION
++#include "position/position.h"
++#endif
+ #include "hal_time.h"
+ #endif
+ #if CONFIG_IMBE
+@@ -1002,6 +1005,14 @@ bool radio_p25_poll(radio_p25_view_t *v)
+ 	// The name itself names no unit: it waits for the call's own word, and goes only with the unit that word named
+ 	if (ev.rx.have_lc && n.src == ev.rx.lc.src)
+ 		memcpy(n.alias, ev.rx.alias, sizeof n.alias);
++#endif
++#if CONFIG_P25_GPS
++	// (so does the word that says where)
++	if (ev.rx.have_pos && ev.rx.have_lc && n.src == ev.rx.lc.src) {
++		n.position = true;
++		n.lat_e7 = ev.rx.lat;
++		n.lon_e7 = ev.rx.lon;
++	}
+ #endif
+ 	settings_view(&n);
+ 	bool changed = memcmp(&n, v, sizeof(n)) != 0;
+@@ -1047,6 +1058,15 @@ bool radio_p25_tx_prepare(void)
+ 	if (!p25_engine_tx_prepare(&mem->eng)) {
+ 		return false;
+ 	}
++#if CONFIG_P25_GPS && CONFIG_POSITION
++	// Our position in the link control, with Settings > Modes > P25 > Send my position. Not on a trunked channel
++	position_cfg_t pc;
++	position_fix_t fix;
++	uint32_t err_m;
++	position_get_cfg(&pc);
++	if (pc.p25_gps && !radio_p25_trunked() && position_report(&fix, &err_m, hal_millis()) != POSITION_SRC_NONE)
++		p25_call_tx_position(&mem->eng.tx, fix.lat, fix.lon);
++#endif
+ #if CONFIG_IMBE
+ 	p25VoicePause();
+ #endif
+diff --git a/core/radio/radio_p25.h b/core/radio/radio_p25.h
+index c871665..0f61c26 100644
+--- a/core/radio/radio_p25.h
++++ b/core/radio/radio_p25.h
+@@ -88,6 +88,12 @@ typedef struct {
+ 	// until src is known. Kept with the last call heard and cleared by the next, as src is
+ 	char alias[P25_LSD_NAME_MAX + 1];
+ #endif
++#if CONFIG_P25_GPS
++	// Where the caller is, when its link control said (p25_lc_position, docs/spec/p25.md 4.1) and the call named its
++	// caller (src), in 1e-7 degree. Kept and cleared as src is
++	bool position;
++	int32_t lat_e7, lon_e7;
++#endif
+ } radio_p25_view_t;
+ 
+ // Counters for the debug link (any task reads them; the radio task writes them while P25 runs)
+diff --git a/core/settings/settings.h b/core/settings/settings.h
+index 09e7e30..aa24bef 100644
+--- a/core/settings/settings.h
++++ b/core/settings/settings.h
+@@ -279,7 +279,8 @@ typedef struct {
+ 	int8_t digital_bass_db, digital_treble_db; // previously zero-filled padding
+ 	uint8_t rs_airband_step;	// radio_settings_t.airband_step + 1, 0 = the default (25 kHz); appended
+ 	uint8_t rs_scan_start;	// 0 low, 1 current, 2 last, formerly zero padding
+-	uint8_t nxdn_gps;	// opt-in position after NXDN PTT, 1 = on (was reserved_airband[0]: off in older records)
++	uint8_t nxdn_gps;	// opt-in position: bit 0 after NXDN PTT, bit 1 in P25 calls (was reserved_airband[0]: off in
++				// older records)
+ 	int8_t utc_quarters;	// the local time's offset east of UTC in quarter hours, CONFIG_RTC (was reserved_airband[1]: 0 = UTC
+ 				// in older records)
+ } settings_t;
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index 55393a6..47c1d3a 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -11484,6 +11484,9 @@ static const set_item_t s_mode_p25[] = {
+ 	ACTION(TRN(MODES_ROW_MY_ID, "My ID"), "P25 unit ID identity", SA_ID_P25),
+ 	NUMBER(TRN(P25_SET_TX_OFFSET, "TX offset"), "P25 transmit frequency calibration", UI_SET_P25_TX_OFFSET,
+ 	       -1000, 1000, 50, " Hz"),
++#if CONFIG_P25_GPS && CONFIG_POSITION
++	TOGGLE(TRN(YSF_SET_POSITION, "Send my position"), "P25 GPS position in calls", UI_SET_P25_GPS),
++#endif
+ };
+ #endif
+ #if CONFIG_M17
+diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
+index ef54b63..14afe43 100644
+--- a/core/ui/ui_screens.c
++++ b/core/ui/ui_screens.c
+@@ -4985,7 +4985,7 @@ static int factory_home_meter(const radio_view_t *v, const font_t *sm, int y, bo
+     return y + sm->h + 3;
+ }
+ 
+-#if CONFIG_M17 || CONFIG_YSF
++#if CONFIG_M17 || CONFIG_YSF || CONFIG_P25_GPS
+ // Where a caller is: from our own position, or its coordinates
+ static __attribute__((noinline)) int position_line(int y, int32_t lat_e7, int32_t lon_e7)
+ {
+@@ -5033,6 +5033,9 @@ static __attribute__((noinline)) void classic_air_extra(const radio_view_t *v)
+ #if CONFIG_P25
+     if (v->ch.mode == RADIO_MODE_P25 && v->p25.emergency) y = call_line(ui_layout.small, y, TR(TITLE_EMERGENCY, "Emergency"), ui_col.warn);
+ #endif
++#if CONFIG_P25_GPS
++    if (v->ch.mode == RADIO_MODE_P25 && v->p25.position) y = position_line(y, v->p25.lat_e7, v->p25.lon_e7);
++#endif
+ #if CONFIG_NXDN
+     if (v->ch.mode == RADIO_MODE_NXDN && v->nxdn.emergency) y = call_line(ui_layout.small, y, TR(TITLE_EMERGENCY, "Emergency"), ui_col.warn);
+ #endif
+diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
+index b42e5cb..f963b83 100644
+--- a/core/ui/ui_svc.h
++++ b/core/ui/ui_svc.h
+@@ -541,7 +541,7 @@ typedef enum {
+ 	UI_SET_DMR_ROGER,	// local Motorola-style PTT release tone
+ 	UI_SET_FM_ROGER_MDC_ID,
+ 	UI_SET_SCAN_CHANNEL_NUMBER,
+-	UI_SET_FM_MDC_WHEN, UI_SET_DSTAR_DPRS, UI_SET_NXDN_GPS,
++	UI_SET_FM_MDC_WHEN, UI_SET_DSTAR_DPRS, UI_SET_NXDN_GPS, UI_SET_P25_GPS,
+ 	UI_SET_VOX_LEVEL, UI_SET_VOX_TAIL_MS,
+ 	UI_SET_P25_TX_OFFSET,
+ 	UI_SET_DIGITAL_BASS, UI_SET_DIGITAL_TREBLE,
+diff --git a/core/ui/ui_svc_storage.c b/core/ui/ui_svc_storage.c
+index 19dea3b..6c2de83 100644
+--- a/core/ui/ui_svc_storage.c
++++ b/core/ui/ui_svc_storage.c
+@@ -611,12 +611,13 @@ static __attribute__((noinline)) int32_t setting_get(uint8_t id)
+ 	case UI_SET_POS_FIXED_LON:
+ 	case UI_SET_POS_YSF_CALLS:
+ 	case UI_SET_POS_DMR_CALLS:
++	case UI_SET_P25_GPS:
+ 	case UI_SET_NXDN_GPS: {
+ 		position_cfg_t pc;
+ 		position_get_cfg(&pc);
+ 		return id == UI_SET_POS_SOURCE ? pc.pref : id == UI_SET_POS_FIXED_LAT ? pc.fix_lat :
+ 		       id == UI_SET_POS_FIXED_LON ? pc.fix_lon : id == UI_SET_POS_YSF_CALLS ? pc.ysf_gps :
+-		       id == UI_SET_NXDN_GPS ? pc.nxdn_gps : pc.dmr_gps;
++		       id == UI_SET_NXDN_GPS ? pc.nxdn_gps : id == UI_SET_P25_GPS ? pc.p25_gps : pc.dmr_gps;
+ 	}
+ #endif
+ 	default:
+@@ -1136,6 +1137,7 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
+ 	case UI_SET_POS_FIXED_LON:
+ 	case UI_SET_POS_YSF_CALLS:
+ 	case UI_SET_POS_DMR_CALLS:
++	case UI_SET_P25_GPS:
+ 	case UI_SET_NXDN_GPS: {
+ 		position_cfg_t pc;
+ 		position_get_cfg(&pc);
+@@ -1155,6 +1157,8 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
+ 			pc.ysf_gps = value != 0;
+ 		} else if (id == UI_SET_NXDN_GPS) {
+ 			pc.nxdn_gps = value != 0;
++		} else if (id == UI_SET_P25_GPS) {
++			pc.p25_gps = value != 0;
+ 		} else {
+ 			pc.dmr_gps = value != 0;
+ 		}
+diff --git a/docs/build-config.md b/docs/build-config.md
+index ed5dcf4..ba2bfbb 100644
+--- a/docs/build-config.md
++++ b/docs/build-config.md
+@@ -186,6 +186,7 @@ below are for an STM32F4 radio.
+ | `CONFIG_CHANNEL_LIST` | y | the hub's Channels list: every codeplug channel by number, and a channel's settings (`docs/spec/ui.md` 2) |
+ | `CONFIG_CHANNEL_EDIT` | = `CHANNEL_LIST` | editing a channel on the radio, New channel from current settings, keypad text entry (`docs/spec/ui.md` 2.1). Needs `CONFIG_CHANNEL_LIST`; without it the channel's settings are read only |
+ | `CONFIG_VOLUME_BAR` | y | the volume bar over the screen for 3 s when a knob the MCU reads turns (`docs/spec/radio-features.md` 4.2). About 0.3 KB flash. Off, turning the knob shows nothing |
++| `CONFIG_P25_GPS` | = `P25` and `GPS` | The caller's position in a P25 voice call (`docs/spec/p25.md` 4.1): read from a manufacturer-specific link control word (MFID `0x90`) some radios send in every second LDU1, and shown on Home with distance and bearing. Ours is sent the same way with Settings > Modes > P25 > Send my position (off by default). About 0.5 KB flash. Needs `CONFIG_P25` and `CONFIG_GPS` |
+ | `CONFIG_P25_ALIAS` | = `P25` | The caller's name in a P25 voice call (`docs/spec/p25.md` 4.2): read from the manufacturer-specific message some radios repeat in the low speed data, checked by its two Reed-Solomon octets, and shown where the contacts have no name for the ID. Also sends our radio name the same way on a stored conventional channel whose Talker alias row is on (off by default). About 0.7 KB flash. Needs `CONFIG_P25` |
+ | `CONFIG_ZONE_EDIT` | = `CHANNEL_EDIT` | the zone editor in a zone's list: add, move, copy here and remove channels; rename, copy and delete zones (`docs/spec/ui.md` 2.2). Needs `CONFIG_CHANNEL_EDIT`; without it a zone's list only goes to its channels |
+ | `CONFIG_CONTACT_EDIT` | = `CHANNEL_EDIT` and `DMR` | the contact editor: a new contact from Find's Create contact or Save as contact in actions (`docs/spec/ui.md` 2.4). Needs `CONFIG_CHANNEL_EDIT` and `CONFIG_DMR`; without it contacts come only from a CPS |
+diff --git a/docs/spec/p25.md b/docs/spec/p25.md
+index 2ae9d32..f7f4609 100644
+--- a/docs/spec/p25.md
++++ b/docs/spec/p25.md
+@@ -98,6 +98,73 @@ speed data are in the unit from its start; each voice frame releases the symbols
+ transmission ends, the LDU on air is filled with silence frames and a terminator (TDU) follows. An end that comes
+ before an LDU's first voice frame sends the terminator right after the LDU before: no LDU of silence.
+ 
++### 4.1 The caller's position in the link control (`CONFIG_P25_GPS`)
++
++Some radios say where they are inside a voice call, without a data packet: in the LDU1's link control, a
++manufacturer-specific word (MFID `0x90`) takes turns with the call's own word. The format is not from a published
++standard. It was learned from over-the-air observation of such calls, some of them through a repeater, and
++compared with the position the sending radio showed.
++
++| Octet | Content |
++|---|---|
++| 0 | `0x06`: the format, with an explicit manufacturer ID |
++| 1 | `0x90`: the manufacturer ID |
++| 2 | a flag, seen as `0x00` and `0x01`. Meaning not known |
++| 3 to 5 | latitude: degrees x 2^23 / 90, 24 bits, most significant octet first, two's complement (north positive) |
++| 6 to 8 | longitude: degrees x 2^23 / 180, 24 bits, most significant octet first, two's complement (east positive) |
++
++One step is 90 / 2^23 degree of latitude (about 1.2 m) and 180 / 2^23 degree of longitude (about 2.4 m at the
++equator, less toward the poles). Example by the formula: 40 N is 3728270 (`38 E3 8E`), 75 W is -3495253 (`CA AA AB`).
++
++On the air:
++
++| | |
++|---|---|
++| Where | the link control of LDU1, in the clear also in an encrypted call |
++| Cadence | the call's own word (group call, talk group, source) and this word strictly in turn: a position every second LDU1, every 0.72 s, for the whole transmission |
++| Whose | the word names no unit. The sender is the source of the call it comes in |
++| Within a transmission | the value was the same in every word |
++| Through a repeater | passed on unchanged |
++| A radio that does not share its location | sends the call's own word in every LDU1 |
++| Speed, course, altitude, time | none seen, in this word or anywhere else in the call |
++
++What is confirmed and what is not:
++
++| | |
++|---|---|
++| Confirmed | the two octets that mark the word, the scale of both fields, north latitude, west longitude as two's complement (against the sending radio's own display, to about 2 m) |
++| Assumed | south latitude as two's complement, as the longitude is. Only northern positions were seen. East longitude follows from the confirmed scale and sign |
++| Not known | the flag octet: it differed between transmissions with no pattern found, and the position was right with either value. What a radio without a fix sends. Whether other models or firmware versions use the same word |
++| Seen and not read | a repeater's terminator with link control (TDULC) carried another word of the same manufacturer: `0F 90 10 00 00 xx` and the source ID in the last three octets, `xx` varying by transmission. Meaning not known |
++
++Receive (`p25_lc_position` in `p25_unit.c`, the call layer, `radio_p25_poll`):
++
++| Step | What happens |
++|---|---|
++| The parser of the call's own words (`p25_lc_parse`) | refuses every word with a manufacturer ID, this one too: the call's talk group, source and kind stay what the last word of its own said. A build without `CONFIG_P25_GPS` stops here, and the call is whole |
++| `p25_lc_position` | takes a word whose octets 0 and 1 are `06 90`, with any flag, and gives latitude and longitude in 1e-7 degree. Every 24-bit value is a place on the globe (-90 to under 90, -180 to under 180), so there is none to refuse |
++| The call layer | keeps it in the call's fields (`have_pos`, `lat`, `lon`) and reports an update when it is new or changed, not for each repeat. The selective squelch does not look at it |
++| The position before the caller is known (the word came first, or a late entry) | the call's fields hold it; `radio_p25_poll` puts it in the view only once the call's own word named the source |
++| The call ends | the fields stay with the last call heard; the next call starts without a position |
++| The terminator's word | not read: a terminator of either kind ends the call, its link control is not looked at |
++| A trunked voice channel (`CONFIG_P25_TRUNK`) | the same path. The follower sees one more update of unchanged call fields |
++
++`radio_p25_view_t` carries it (`position`, `lat_e7`, `lon_e7`). Classic Refined and Cards show it below the caller, as
++they do a YSF caller's: distance and bearing from our own position, or the coordinates without one.
++
++Transmit (`p25_call_tx_position`):
++
++| | |
++|---|---|
++| When | Settings > Modes > P25 > Send my position, off by default (bit 1 of `settings_t.nxdn_gps`). On conventional channels and the VFO, never on a trunked channel |
++| What | our position as Settings > Location gives it, its ambiguity applied, read once at PTT. The third octet is 0 |
++| Where | the second LDU1 and every second one after it; the first keeps the call's own word, so the caller is known first |
++| An encrypted call | carries none: the link control is in the clear |
++| No position | the call's own word in every LDU1 |
++| Who else can use it | MMDVMHost with `APRS=1` in `[P25]` publishes the positions it hears. It reads the lowest bit of the third octet as an old position |
++
++On with P25 and GPS (`CONFIG_P25_GPS`).
++
+ ### 4.2 The caller's name in the low speed data (`CONFIG_P25_ALIAS`)
+ 
+ Every LDU has two low speed data octets, each in a code word of its own (section 2). In the order sent (LDU1, LDU2,
+diff --git a/docs/user/07-channels-zones-vfo.md b/docs/user/07-channels-zones-vfo.md
+index db611c9..fcd6baf 100644
+--- a/docs/user/07-channels-zones-vfo.md
++++ b/docs/user/07-channels-zones-vfo.md
+@@ -385,6 +385,19 @@ save. Each call on that channel then carries your radio name, the same one DMR s
+ - Off by default. The VFO, trunked channels and encrypted calls never send it.
+ - Hold PTT for more than about a second: a shorter press carries no name.
+ 
++#### Position in P25 calls
++
++Some P25 radios say where they are inside the voice call. Home then shows, below the caller, how far away it is and in
++which direction, or its coordinates when this radio has no position of its own.
++
++**Sending yours:** Settings > Modes > P25 > **Send my position**. Off by default.
++
++- It goes out in every clear call on conventional P25 channels and in the VFO, in use from the next PTT. Encrypted calls
++  and trunked channels never send it.
++- Anyone who hears the call can read it, and a hotspot can be set to publish it on APRS. Settings > Location sets how
++  exact it is.
++- Hold PTT for more than about half a second: a shorter press carries none.
++
+ ### P25 trunked channels
+ 
+ Home shows the control frequency (CC) and the site's three-digit hexadecimal NAC. During a search,
+diff --git a/tests/host/Makefile b/tests/host/Makefile
+index 9469c9d..85c5dd8 100644
+--- a/tests/host/Makefile
++++ b/tests/host/Makefile
+@@ -105,7 +105,7 @@ fecTest: fecTest.c $(FEC) $(wildcard $(CORE)/fec/*.h)
+ P25     := $(CORE)/p25/p25_unit.c $(CORE)/p25/p25_lsd.c $(CORE)/p25/p25_rx.c $(CORE)/p25/p25_call.c $(CORE)/p25/p25_aes.c $(CORE)/crypto/aes256.c
+ TESTS   += p25Test
+ p25Test: p25Test.c $(P25) $(CORE)/p25/p25.h $(CORE)/air/air_framer.c $(CORE)/air/air_framer.h $(FEC)
+-	$(CC) $(CFLAGS) -I$(ROOT)/hal -Wshadow -DCONFIG_P25=1 -DCONFIG_P25_ALIAS=1 -o $@ p25Test.c $(P25) $(CORE)/air/air_framer.c $(FEC)
++	$(CC) $(CFLAGS) -I$(ROOT)/hal -Wshadow -DCONFIG_P25=1 -DCONFIG_P25_ALIAS=1 -DCONFIG_P25_GPS=1 -o $@ p25Test.c $(P25) $(CORE)/air/air_framer.c $(FEC)
+ 
+ # The HR_C6000 as an air interface provider (its physical layer mode) on a simulated chip
+ HRCAIR  := $(ROOT)/drivers/modem/hrc_common/hrc6000_air.c $(ROOT)/drivers/modem/hrc_common/hrc6000_dmr.c \
+@@ -454,7 +454,7 @@ RCP25   := $(RCORE) $(CORE)/radio/radio_p25.c $(CORE)/p25/p25_engine.c $(CORE)/a
+ radioCoreTestP25: $(RCP25) $(wildcard $(CORE)/radio/*.h) $(wildcard $(CORE)/dmr/call/*.h) $(CORE)/dmr/dmrDataService.h \
+                   $(CORE)/ui/ui_svc.h $(wildcard $(CORE)/p25/*.h) $(wildcard $(CORE)/air/*.h)
+ 	$(CC) $(CFLAGS) $(CORE_HAL) -I. -DDMR_RX_TRACE=0 -DCONFIG_DMR_IP_GATEWAY=0 -DCONFIG_SFR=1 -DCONFIG_APRS=0 \
+-		-DCONFIG_P25=1 -DCONFIG_P25_ALIAS=1 -DCONFIG_AIR_RAW=1 -DHAL_VOCODER_LEND_BYTES=0x4000 -o $@ $(RCP25) -lm
++		-DCONFIG_P25=1 -DCONFIG_P25_ALIAS=1 -DCONFIG_P25_GPS=1 -DCONFIG_AIR_RAW=1 -DHAL_VOCODER_LEND_BYTES=0x4000 -o $@ $(RCP25) -lm
+ 
+ # D-STAR in channel memory, on the same fake air provider.
+ ifneq ($(wildcard $(CORE)/dstar/radio_dstar.c),)
+@@ -959,14 +959,14 @@ uiFlowTestBubble uiFlowTestBubbleCompact: UIFLAGS += -DCONFIG_UI_BUBBLES=1 -DCON
+ uiFlowTestBubbleCompact: UIFLAGS += -DCONFIG_UI_BUBBLE_FONT=0
+ uiFlowTestBubble uiFlowTestBubbleCompact: $(CORE)/ui/custom_ui.inc
+ uiFlowTestClassic uiFlowTestBubble uiFlowTestBubbleCompact: uiFlowTest.c $(UIDEPS) $(CORE)/ui/factory_hub_art.inc
+-	$(CC) $(UIFLAGS) -DCONFIG_UI_KAWAII=1 -DCONFIG_FONT_AA=1 -DCONFIG_FONT_BIG=1 -DCONFIG_RSSI_GRAPH=1 -DCONFIG_M17=1 -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 $(CLASSIC_DSTAR_FLAGS) -o $@ uiFlowTest.c $(UIAPP) $(CLASSIC_DSTAR) $(if $(CLASSIC_DSTAR),$(CORE)/aprs/aprs_fmt.c,) -lz -lm
++	$(CC) $(UIFLAGS) -DCONFIG_UI_KAWAII=1 -DCONFIG_FONT_AA=1 -DCONFIG_FONT_BIG=1 -DCONFIG_RSSI_GRAPH=1 -DCONFIG_M17=1 -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_P25_ALIAS=1 -DCONFIG_P25_GPS=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 $(CLASSIC_DSTAR_FLAGS) -o $@ uiFlowTest.c $(UIAPP) $(CLASSIC_DSTAR) $(if $(CLASSIC_DSTAR),$(CORE)/aprs/aprs_fmt.c,) -lz -lm
+ # Use the real splash-enabled scratch configuration in the simulator, too.
+ uiFlowTestClassicRam: uiFlowTest.c $(UIDEPS) $(CORE)/ui/factory_hub_art.inc
+ 	$(CC) $(UIFLAGS) -DCONFIG_SPLASH_IMAGE=1 -DCONFIG_UI_KAWAII=1 -DCONFIG_FONT_AA=1 -DCONFIG_FONT_BIG=1 -DCONFIG_RSSI_GRAPH=1 -DCONFIG_M17=1 -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 $(CLASSIC_DSTAR_FLAGS) -o $@ uiFlowTest.c $(UIAPP) $(CLASSIC_DSTAR) $(if $(CLASSIC_DSTAR),$(CORE)/aprs/aprs_fmt.c,) -lz -lm
+ # The build with Classic Refined and Cards alone
+ uiFlowTestTwoStyles: UIFLAGS += -DCONFIG_UI_STYLES_ALL=0 -DCONFIG_HOTSPOT_M17=1 -DCONFIG_MDC1200=1
+ uiFlowTestTwoStyles: uiFlowTest.c $(UIDEPS) $(CORE)/ui/factory_hub_art.inc
+-	$(CC) $(UIFLAGS) -DCONFIG_UI_KAWAII=1 -DCONFIG_FONT_AA=1 -DCONFIG_FONT_BIG=1 -DCONFIG_RSSI_GRAPH=1 -DCONFIG_M17=1 -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 $(CLASSIC_DSTAR_FLAGS) -o $@ uiFlowTest.c $(UIAPP) $(CLASSIC_DSTAR) $(if $(CLASSIC_DSTAR),$(CORE)/aprs/aprs_fmt.c,) -lz -lm
++	$(CC) $(UIFLAGS) -DCONFIG_UI_KAWAII=1 -DCONFIG_FONT_AA=1 -DCONFIG_FONT_BIG=1 -DCONFIG_RSSI_GRAPH=1 -DCONFIG_M17=1 -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_P25_ALIAS=1 -DCONFIG_P25_GPS=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 $(CLASSIC_DSTAR_FLAGS) -o $@ uiFlowTest.c $(UIAPP) $(CLASSIC_DSTAR) $(if $(CLASSIC_DSTAR),$(CORE)/aprs/aprs_fmt.c,) -lz -lm
+ 
+ check-classic-ui: uiFlowTestClassic uiFlowTestTwoStyles check-bubble-ui
+ 	./uiFlowTestTwoStyles
+@@ -991,7 +991,7 @@ uiFlowTest: uiFlowTest.c $(UIDEPS)
+ 
+ TESTS += uiFlowTestDstar
+ uiFlowTestDstar: uiFlowTest.c $(UIDEPS) $(CORE)/dstar/dstar_codeplug.c $(CORE)/dstar/dstar_codeplug.h $(CORE)/aprs/aprs_fmt.c
+-	$(CC) $(UIFLAGS) -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_P25_ALIAS=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 -DCONFIG_DSTAR=1 -o $@ uiFlowTest.c $(UIAPP) $(CORE)/dstar/dstar_codeplug.c $(CORE)/aprs/aprs_fmt.c -lz -lm
++	$(CC) $(UIFLAGS) -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_P25_ALIAS=1 -DCONFIG_P25_GPS=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 -DCONFIG_DSTAR=1 -o $@ uiFlowTest.c $(UIAPP) $(CORE)/dstar/dstar_codeplug.c $(CORE)/aprs/aprs_fmt.c -lz -lm
+ 
+ uiSimDstar: uiSim.c $(UIDEPS) $(CORE)/dstar/dstar_codeplug.c $(CORE)/aprs/aprs_fmt.c $(CJK)
+ 	$(CC) $(UIFLAGS) $(UI_LANG_FLAG) -DCONFIG_P25=1 -DCONFIG_NXDN=1 -DCONFIG_DSTAR=1 -o $@ uiSim.c $(UIAPP) $(CORE)/dstar/dstar_codeplug.c $(CORE)/aprs/aprs_fmt.c $(CJK) -lz -lm
+diff --git a/tests/host/p25Test.c b/tests/host/p25Test.c
+index 0a5ceed..d18dcd6 100644
+--- a/tests/host/p25Test.c
++++ b/tests/host/p25Test.c
+@@ -182,6 +182,81 @@ static void testLc(void)
+ 	CHECK(!p25_lc_parse(raw, &got) && got.mfid == 0x90, "a manufacturer's LC");
+ }
+ 
++// The manufacturer-specific word that says where its sender is (p25.md 4.1): format 06, manufacturer 90, a flag, the
++// latitude in 90 / 2^23 degree and the longitude in 180 / 2^23 degree, 24 bits each, two's complement
++static void testLcPosition(void)
++{
++	// 40 N, 75 W by the formula: 40 * 2^23 / 90 = 3728270 (0x38E38E), 75 * 2^23 / 180 = 3495253, its two's complement
++	static const uint8_t word[P25_LC_BYTES] = { 0x06, 0x90, 0x00, 0x38, 0xE3, 0x8E, 0xCA, 0xAA, 0xAB };
++	uint8_t raw[P25_LC_BYTES];
++	int32_t lat = 1, lon = 2;
++	p25_lc_t lc;
++
++	CHECK(p25_lc_position(word, &lat, &lon), "the position word");
++	CHECK(labs((long)lat - 400000000) <= 54 && labs((long)lon + 750000000) <= 108, "40 N 75 W: %ld %ld", (long)lat, (long)lon);
++	// The normal parser leaves it alone: no group call to talk group 0x38E3 from unit 0xCAAAAB
++	CHECK(!p25_lc_parse(word, &lc) && lc.lcf == P25_LCF_MFR_POSITION && lc.mfid == P25_MFID_POSITION && lc.tgid == 0,
++	      "not a call's word");
++	// The flag octet is not understood: any value is taken
++	memcpy(raw, word, sizeof raw);
++	for (unsigned flag = 0; flag < 256; flag++) {
++		int32_t la, lo;
++
++		raw[2] = (uint8_t)flag;
++		CHECK(p25_lc_position(raw, &la, &lo) && la == lat && lo == lon, "flag %02X", flag);
++	}
++	// Another format of the manufacturer (a repeater's terminator was seen with 0F), another manufacturer, the
++	// standard's own words: not a position, and the outputs stay
++	static const uint8_t other[][P25_LC_BYTES] = {
++		{ 0x0F, 0x90, 0x10, 0x00, 0x00, 0x2A, 0x12, 0x34, 0x56 }, { 0x06, 0x00, 0x00, 0x38, 0xE3, 0x8E, 0xCA, 0xAA, 0xAB },
++		{ 0x06, 0xA4, 0x00, 0x38, 0xE3, 0x8E, 0xCA, 0xAA, 0xAB }, { 0x00, 0x90, 0x00, 0x38, 0xE3, 0x8E, 0xCA, 0xAA, 0xAB },
++		{ 0x86, 0x90, 0x00, 0x38, 0xE3, 0x8E, 0xCA, 0xAA, 0xAB }, { 0x46, 0x90, 0x00, 0x38, 0xE3, 0x8E, 0xCA, 0xAA, 0xAB },
++		{ 0x00, 0x00, 0x00, 0x00, 0x10, 0xE1, 0x12, 0x34, 0x56 }, { 0x03, 0x00, 0x00, 0x00, 0x04, 0xD2, 0x12, 0x34, 0x56 },
++	};
++	for (unsigned i = 0; i < sizeof other / sizeof other[0]; i++) {
++		lat = 111;
++		lon = 222;
++		CHECK(!p25_lc_position(other[i], &lat, &lon) && lat == 111 && lon == 222, "other word %u", i);
++	}
++	// The ends of the scale and the signs: every 24-bit value is a place (-90 to under 90, -180 to under 180), so
++	// there is nothing out of range to refuse. A southern latitude as two's complement is an assumption (only
++	// northern ones were seen on the air); the western longitude is confirmed
++	static const struct { uint8_t la[3], lo[3]; int32_t lat, lon; } ends[] = {
++		{ { 0x00, 0x00, 0x00 }, { 0x00, 0x00, 0x00 }, 0, 0 },
++		{ { 0x00, 0x00, 0x01 }, { 0x00, 0x00, 0x01 }, 107, 215 },		// one step: 1.07e-5 and 2.15e-5 degree
++		{ { 0xFF, 0xFF, 0xFF }, { 0xFF, 0xFF, 0xFF }, -107, -215 },
++		{ { 0x7F, 0xFF, 0xFF }, { 0x7F, 0xFF, 0xFF }, 899999893, 1799999785 },
++		{ { 0x80, 0x00, 0x00 }, { 0x80, 0x00, 0x00 }, -900000000, -1800000000 },
++		{ { 0x40, 0x00, 0x00 }, { 0xC0, 0x00, 0x00 }, 450000000, -900000000 },
++		{ { 0xC0, 0x00, 0x00 }, { 0x40, 0x00, 0x00 }, -450000000, 900000000 },
++	};
++	for (unsigned i = 0; i < sizeof ends / sizeof ends[0]; i++) {
++		memcpy(raw, word, sizeof raw);
++		memcpy(raw + 3, ends[i].la, 3);
++		memcpy(raw + 6, ends[i].lo, 3);
++		CHECK(p25_lc_position(raw, &lat, &lon) && lat == ends[i].lat && lon == ends[i].lon, "end %u: %ld %ld", i, (long)lat,
++		      (long)lon);
++		CHECK(lat >= -900000000 && lat <= 900000000 && lon >= -1800000000 && lon <= 1800000000, "end %u in range", i);
++	}
++	// The builder (tests and bench tools) and back: the check values, then places all over, within half a step
++	p25_lc_position_build(0, 400000000, -750000000, raw);
++	CHECK(!memcmp(raw, word, sizeof raw), "40 N 75 W built");
++	p25_lc_position_build(1, 400000000, -750000000, raw);
++	CHECK(raw[2] == 1 && !memcmp(raw + 3, word + 3, 6), "the flag built");
++	for (unsigned i = 0; i < 2000; i++) {
++		int32_t la = (int32_t)(rng() % 1800000001u) - 900000000, lo = (int32_t)(rng() % 3600000001u) - 1800000000;
++
++		p25_lc_position_build((uint8_t)i, la, lo, raw);
++		CHECK(p25_lc_position(raw, &lat, &lon) && labs((long)lat - la) <= 108 && labs((long)lon - lo) <= 216,
++		      "place %u: %ld %ld back as %ld %ld", i, (long)la, (long)lo, (long)lat, (long)lon);
++	}
++	// It survives the LDU1's coding as any link control does
++	uint8_t unit[P25_UNIT_BYTES_MAX], out[P25_LC_BYTES];
++	p25_unit_begin(unit, P25_LDU_SYMS, 0x293, P25_DUID_LDU1, P25_SS_UNKNOWN);
++	p25_ldu_lc_put(unit, word);
++	CHECK(p25_ldu_lc_get(unit, out) == 0 && !memcmp(out, word, sizeof out), "in an LDU1");
++}
++
+ static void testVoice(void)
+ {
+ 	uint8_t unit[P25_UNIT_BYTES_MAX], in[P25_VOICE_FRAMES][P25_IMBE_BYTES], out[P25_IMBE_BYTES];
+@@ -1098,10 +1173,16 @@ static void testCallAlias(void)
+ 	memset(&cs, 0, sizeof cs);
+ 	nc_begin(7654330, 4321, 0);
+ 	nc_stream(a, sizeof a, 0, 10);
++#if CONFIG_P25_GPS
++	nc.c.call.have_pos = true;	// (and it had said where it is)
++#endif
+ 	CHECK(ALIAS_IS("N0CALL"), "the first caller's name");
+ 	nc.src = 7654331;
+ 	nc_stream(a, sizeof a, 20, 2);
+ 	CHECK(cs.starts == 1 && cs.call.lc.src == 7654331 && ALIAS_IS(""), "another caller: no name yet");
++#if CONFIG_P25_GPS
++	CHECK(!cs.call.have_pos, "another caller: no position");
++#endif
+ 	nc_stream(b, sizeof b, 0, 6);
+ 	CHECK(ALIAS_IS("UNIT 7"), "another caller: its own name");
+ 	nc_end();
+@@ -1292,6 +1373,201 @@ static void testCallTxName(void)
+ }
+ #endif
+ 
++// A unit of the transmission on air[] (unit k of tx_at) out and back in, to put a word of our own in it
++static void air_unit_get(uint8_t k, uint8_t *unit, uint16_t nsyms)
++{
++	for (uint16_t i = 0; i < nsyms; i++)
++		air_sym_put(unit, i, air[tx_at[k] + i]);
++}
++static void air_unit_put(uint8_t k, const uint8_t *unit, uint16_t nsyms)
++{
++	for (uint16_t i = 0; i < nsyms; i++)
++		air[tx_at[k] + i] = air_sym_get(unit, i);
++}
++
++// What the call's fields were at every start and update
++static struct {
++	uint8_t n, lc_other, pos_first;
++	bool pos;
++} trail;
++static const p25_lc_t *trail_lc;
++static void trail_see(const p25_call_t *c)
++{
++	trail.n++;
++	if (c->have_lc && memcmp(&c->lc, trail_lc, sizeof c->lc))
++		trail.lc_other++;
++#if CONFIG_P25_GPS
++	if (c->have_pos && !trail.pos) {
++		trail.pos = true;
++		trail.pos_first = trail.n;
++	}
++#endif
++}
++static void tr_start(const p25_call_t *c, void *ctx) { cs_start(c, ctx); trail_see(c); }
++static void tr_update(const p25_call_t *c, void *ctx) { cs_update(c, ctx); trail_see(c); }
++static const p25_call_sink_t tr_sink = { tr_start, tr_update, cs_voice, cs_end };
++
++// A radio that says where it is sends a manufacturer-specific word in every second LDU1 in place of the call's own
++// (p25.md 4.1). The call stays what it was: one call, its talk group and source, every voice frame. With
++// CONFIG_P25_GPS the position is a field of the call, told once; without, nothing of the word is seen
++static void testCallPosition(void)
++{
++	static uint8_t fbuf[P25_UNIT_BYTES_MAX];
++	static p25_call_tx_t t;
++	const p25_lc_t lc = { .lcf = P25_LCF_GROUP, .tgid = 4321, .src = 7654321 };
++	uint8_t unit[P25_UNIT_BYTES_MAX], word[P25_LC_BYTES], bad = 0;
++	p25_call_rx_t c;
++	air_framer_t fr;
++
++	trail_lc = &lc;
++	p25_lc_position_build(1, 400000000, -750000000, word);
++	// 54 voice frames: header, three LDU1 and LDU2 pairs, terminator. The second LDU1 carries the position
++	air_n = 0;
++	air_noise(100);
++	transmit(&t, &lc, 54);
++	CHECK(tx_units == 8, "units on air: %u", tx_units);
++	air_unit_get(3, unit, P25_LDU_SYMS);
++	p25_ldu_lc_put(unit, word);
++	air_unit_put(3, unit, P25_LDU_SYMS);
++	air_noise(300);
++	memset(&cs, 0, sizeof(cs));
++	memset(&trail, 0, sizeof trail);
++	p25_call_rx_init(&c, 0x293, &tr_sink, &c);
++	air_framer_init(&fr, &p25_air_mode, &c.rx, fbuf, NULL, P25_UNIT_SYMS_MAX);
++	run(&fr, 100, 0, 0);
++	CHECK(cs.starts == 1 && cs.ends == 1 && trail.lc_other == 0, "one call, its fields kept: starts %u ends %u other %u",
++	      cs.starts, cs.ends, trail.lc_other);
++	CHECK(cs.call.have_lc && cs.call.lc.lcf == P25_LCF_GROUP && cs.call.lc.tgid == 4321 && cs.call.lc.src == 7654321 &&
++	      cs.call.algid == P25_ALGID_CLEAR, "the call's own link control stays");
++	CHECK(cs.nvoice == 54 && cs.worst == 0 && c.stats.lc_fail == 0 && c.stats.calls == 1, "voice frames %u", cs.nvoice);
++	for (uint8_t i = 0; i < 54 && i < cs.nvoice; i++)
++		if (!same_voice(cs.voice[i], tx_voice[i]))
++			bad++;
++	CHECK(bad == 0, "%u voice frames differ", bad);
++#if CONFIG_P25_GPS
++	// The link control, then the position: an update each, and none for the words that repeat
++	CHECK(cs.updates == 2 && trail.pos && trail.pos_first == 3, "updates %u, position at %u", cs.updates, trail.pos_first);
++	CHECK(cs.call.have_pos && labs((long)cs.call.lat - 400000000) <= 54 && labs((long)cs.call.lon + 750000000) <= 108,
++	      "the caller's position");
++#else
++	CHECK(cs.updates == 1 && !trail.pos, "updates %u", cs.updates);
++#endif
++
++	// The position in the first and the third LDU1, and the receiver comes on without the header: the call starts
++	// late with a position and no caller, the caller comes with the second LDU1. The terminator carries link
++	// control, a word of the same manufacturer in another format: it ends the call and says nothing else
++	air_n = 0;
++	transmit(&t, &lc, 54);
++	for (uint8_t k = 1; k <= 5; k += 4) {
++		air_unit_get(k, unit, P25_LDU_SYMS);
++		p25_ldu_lc_put(unit, word);
++		air_unit_put(k, unit, P25_LDU_SYMS);
++	}
++	{
++		static const uint8_t term[P25_LC_BYTES] = { 0x0F, 0x90, 0x10, 0x00, 0x00, 0x2A, 0x74, 0xCB, 0xB1 };
++
++		p25_unit_begin(unit, P25_TDULC_SYMS, 0x293, P25_DUID_TDULC, P25_SS_UNKNOWN);
++		p25_tdulc_put(unit, term);
++		air_n = tx_at[7] + P25_TDULC_SYMS;
++		air_unit_put(7, unit, P25_TDULC_SYMS);
++	}
++	air_noise(300);
++	memmove(air, air + tx_at[1], air_n - tx_at[1]);
++	air_n -= tx_at[1];
++	memset(&cs, 0, sizeof(cs));
++	memset(&trail, 0, sizeof trail);
++	p25_call_rx_init(&c, 0x293, &tr_sink, &c);
++	air_framer_init(&fr, &p25_air_mode, &c.rx, fbuf, NULL, P25_UNIT_SYMS_MAX);
++	run(&fr, 100, 0, 0);
++	CHECK(cs.starts == 1 && cs.ends == 1 && trail.lc_other == 0 && cs.call.late, "late: starts %u ends %u other %u", cs.starts,
++	      cs.ends, trail.lc_other);
++	CHECK(cs.call.have_lc && cs.call.lc.tgid == 4321 && cs.call.lc.src == 7654321, "late: the call's own link control");
++	CHECK(cs.nvoice == 54 && c.stats.units == 7 && c.stats.calls == 1 && !c.active, "late: voice frames %u units %u", cs.nvoice,
++	      c.stats.units);
++#if CONFIG_P25_GPS
++	// (the position is in the fields the call starts with: the updates are the encryption sync's and the link
++	// control's, and the position word that comes again makes none)
++	CHECK(cs.updates == 2 && trail.pos && trail.pos_first == 1 && cs.call.have_pos, "late: updates %u, position at %u",
++	      cs.updates, trail.pos_first);
++#else
++	CHECK(cs.updates == 2 && !trail.pos, "late: updates %u", cs.updates);
++#endif
++
++	// The next call says nothing: it has no position
++	air_n = 0;
++	transmit(&t, &lc, 18);
++	air_noise(300);
++	memset(&cs, 0, sizeof(cs));
++	air_framer_init(&fr, &p25_air_mode, &c.rx, fbuf, NULL, P25_UNIT_SYMS_MAX);
++	run(&fr, 100, 0, 0);
++	CHECK(cs.starts == 1 && cs.ends == 1 && cs.call.have_lc, "the next call");
++#if CONFIG_P25_GPS
++	CHECK(!cs.call.have_pos, "the next call has no position");
++#endif
++}
++
++#if CONFIG_P25_GPS
++// Our own position (p25_call_tx_position): the first LDU1 is the call's word, the second the position, in turn; heard
++// by the call layer as the position of our ID. Nothing in an encrypted call, nor in the next transmission
++static void testCallTxPosition(void)
++{
++	static uint8_t fbuf[P25_UNIT_BYTES_MAX];
++	static p25_call_tx_t t;
++	const p25_lc_t lc = { .lcf = P25_LCF_GROUP, .tgid = 4321, .src = 7654321 };
++	for (unsigned mode = 0; mode < 3; mode++) {	// 0 with a position, 1 the next one without, 2 encrypted
++		uint8_t raw[P25_LC_BYTES], ldu1 = 0, wrong = 0;
++		unsigned given = 0;
++		uint16_t first, n;
++		p25_call_rx_t c;
++		air_framer_t fr;
++
++		if (mode == 2) {
++#if CONFIG_AIR_AES
++			static const uint8_t key[32] = { 1, 2, 3 }, mi[P25_MI_CIPHER_BYTES] = { 9, 8, 7, 6, 5, 4, 3, 2 };
++			p25_call_tx_begin_enc(&t, 0x293, &lc, P25_SS_UNKNOWN, key, 7, P25_ALGID_AES256, mi);
++#else
++			continue;
++#endif
++		} else {
++			p25_call_tx_begin(&t, 0x293, &lc, P25_SS_UNKNOWN);
++		}
++		if (mode != 1)
++			p25_call_tx_position(&t, 428580393, -86802911);
++		air_n = 0;
++		air_noise(100);
++		for (uint32_t guard = 0; guard < 400000 && !p25_call_tx_done(&t); guard++) {
++			n = p25_call_tx_ready(&t, &first);
++			if (n) {
++				uint16_t nac;
++				uint8_t duid = 0xFF;
++				if (first == 0 && p25_nid_get(t.unit, &nac, &duid) >= 0 && duid == P25_DUID_LDU1) {
++					bool pos = p25_ldu_lc_get(t.unit, raw) == 0 && raw[0] == P25_LCF_MFR_POSITION;
++					wrong += pos != (mode == 0 && (ldu1 & 1));
++					ldu1++;
++				}
++				for (uint16_t i = 0; i < n && air_n < AIR_MAX; i++)
++					air[air_n++] = air_sym_get(t.unit, (uint16_t)(first + i));
++				p25_call_tx_sent(&t, n);
++			} else if (given < 6 * P25_VOICE_FRAMES) {
++				p25_call_tx_voice(&t, silence);
++				given++;
++			} else {
++				p25_call_tx_end(&t, silence);
++			}
++		}
++		air_noise(100);
++		CHECK(ldu1 == 3 && wrong == 0, "mode %u: %u LDU1, %u wrong", mode, ldu1, wrong);
++		memset(&cs, 0, sizeof cs);
++		p25_call_rx_init(&c, 0x293, &cs_sink, &c);
++		air_framer_init(&fr, &p25_air_mode, &c.rx, fbuf, NULL, P25_UNIT_SYMS_MAX);
++		run(&fr, 100, 0, 0);
++		CHECK(cs.starts == 1 && cs.ends == 1 && cs.call.lc.src == 7654321 && cs.call.lc.tgid == 4321, "mode %u: the call", mode);
++		CHECK(cs.call.have_pos == (mode == 0) && (mode != 0 || (labs((long)cs.call.lat - 428580393) <= 108 &&
++		      labs((long)cs.call.lon + 86802911) <= 216)), "mode %u: where: %ld %ld", mode, (long)cs.call.lat, (long)cs.call.lon);
++	}
++}
++#endif
++
+ int main(void)
+ {
+ 	testNid();
+@@ -1302,6 +1578,11 @@ int main(void)
+ 	testCall();
+ 	testCallLayer();
+ 	testHotspotPadding();
++	testLcPosition();
++	testCallPosition();
++#if CONFIG_P25_GPS
++	testCallTxPosition();
++#endif
+ #if CONFIG_P25_ALIAS
+ 	testLsdName();
+ 	testCallTxName();
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index 2635f4d..a994dda 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -17216,6 +17216,7 @@ static struct {
+ } tape;
+ #define TAPE_NO_HDU	0x01u	// the header is not on the tape: the receiver enters late
+ #define TAPE_TDULC	0x02u	// the terminator carries link control: the manufacturer-specific word 0F 90 ...
++#define TAPE_POS	0x08u	// the caller says where it is, in every second LDU1
+ #define TAPE_ENC	0x04u	// the header and the encryption sync say AES-256, key 7 (the link control stays clear)
+ 
+ // A group call from src to tg of nldu LDUs (28 at most: the voice frames are counted in a byte)
+@@ -17228,6 +17229,10 @@ static void tape_make(uint32_t src, uint16_t tg, uint8_t nldu, unsigned what)
+ 	unsigned lsd_at = tape.lsd_at;
+ 
+ 	p25_call_tx_begin(&t, P25_NAC_DEFAULT, &lc, P25_SS_TALKAROUND);
++#if CONFIG_P25_GPS
++	if (what & TAPE_POS)
++		p25_call_tx_position(&t, 482000000, 115166667);
++#endif
+ 	tape.n = tape.at = 0;
+ 	for (uint32_t guard = 0; guard < 100000 && !p25_call_tx_done(&t); guard++) {
+ 		n = p25_call_tx_ready(&t, &first);
+@@ -17498,6 +17503,23 @@ static void test_p25_alias(void)
+ 	radio_p25_stats(&st);
+ 	CHECK(st.lc_fail == 0 && st.es_fail == 0);
+ 
++#if CONFIG_P25_GPS
++	// A caller that says where it is as well as its name: both in the view, the call as ever, and gone with the next
++	tape.lsd = unit7;
++	tape.lsd_len = sizeof unit7;
++	tape_make(2011, 77, 16, TAPE_POS);
++	tape_start();
++	seen.name = "UNIT 7";
++	tape_play(0, 2011, 77);
++	CHECK(seen.played == seen.rx && seen.src_other == 0 && seen.dst_other == 0 && v->src == 2011 && NAMED("UNIT 7"));
++	CHECK(v->position && labs((long)v->lat_e7 - 482000000) <= 108 && labs((long)v->lon_e7 - 115166667) <= 216);
++	tape_make(2012, 77, 8, 0);
++	tape_start();
++	seen.name = "UNIT 7";
++	tape_play(0, 2012, 77);
++	CHECK(v->src == 2012 && !v->position);
++#endif
++
+ 	// A transmission too short for a whole copy (5 LDUs, just under a second): no name
+ 	tape.lsd = n0call;
+ 	tape.lsd_len = sizeof n0call;
+@@ -17602,6 +17624,32 @@ static void test_p25_alias_tx(void)
+ 	radio_p25_set_name(name0);
+ 	chans[3].alias_tx = 0;
+ 
++#if CONFIG_P25_GPS
++	// Our position: only with the setting on, and not in the next call once it is off again
++	position_cfg_t pc;
++	position_get_cfg(&pc);
++	const position_cfg_t pc0 = pc;
++	CHECK(!pc.p25_gps && ui_svc_setting_get(UI_SET_P25_GPS) == 0);
++	pc.pref = POSITION_FIXED;
++	pc.fix_lat = 428580393;
++	pc.fix_lon = -86802911;
++	pc.ambiguity = 0;
++	for (unsigned on = 0; on < 3; on++) {
++		pc.p25_gps = on == 1;
++		position_set_cfg(&pc, now);
++		CHECK(ui_svc_setting_get(UI_SET_P25_GPS) == (on == 1) && ui_svc_setting_get(UI_SET_NXDN_GPS) == 0);
++		far_begin(0x2A0, 1001, false, 201);
++		req(RREQ_PTT, 1);
++		run(1200);
++		req(RREQ_PTT, 0);
++		run(500);
++		CHECK(far_heard.starts == 1 && far_heard.ends == 1 && far_heard.call.lc.src == 1234567 && far_heard.call.have_pos == (on == 1));
++		if (on == 1)
++			CHECK(labs((long)far_heard.call.lat - 428580393) <= 108 && labs((long)far_heard.call.lon + 86802911) <= 216);
++	}
++	position_set_cfg(&pc0, now);
++#endif
++
+ 	// The VFO in P25 has no such bit: none
+ 	far_stop();
+ 	setup_codeplug();
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index 8a4cc26..dfde4e4 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -4756,8 +4756,8 @@ static bool run_token(char *t, char *err, size_t len)
+ #if CONFIG_P25
+ 	if (strcmp(t, "p25rx") == 0) {		// a P25 call: src,dst[,u|e|o] (unit call, encrypted, other talk group, s: emergency)
+ 		unsigned src = 0, dst = 0;
+-		char kind = 'g';
+-		if (arg == NULL || sscanf(arg, "%u,%u,%c", &src, &dst, &kind) < 2) {
++		char kind = 'g', where = 0;	// a fourth, p: the caller said where it is (CONFIG_P25_GPS)
++		if (arg == NULL || sscanf(arg, "%u,%u,%c,%c", &src, &dst, &kind, &where) < 2) {
+ 			snprintf(err, len, "bad %s", t);
+ 			return false;
+ 		}
+@@ -4767,6 +4767,13 @@ static bool run_token(char *t, char *err, size_t len)
+ 		view.p25.src = src;
+ 		view.p25.dst = dst;
+ 		view.p25.nac = 0x2a7;
++#if CONFIG_P25_GPS
++		view.p25.position = where == 'p';
++		view.p25.lat_e7 = 481173000;
++		view.p25.lon_e7 = -115166667;
++#else
++		(void)where;
++#endif
+ 		view.p25.emergency = kind == 's';
+ 		view.state = RS_RX;
+ 		view.rssi_dbm = -84;
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index d334ba7..bf70272 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -3259,7 +3259,12 @@ static void factory_digital_checks(void)
+     static const char *const sizes[] = { "240x320", "240x320i10x5" };
+     static const struct { const char *mode, *rx; } modes[] = {
+         {"dmr", "rx:9991234,201,g expect:shows=9991234"},
++#if CONFIG_P25_GPS
++	// ... and where it says it is, below (docs/spec/p25.md 4.1)
++        {"p25", "p25rx:3101234,7 expect:shows=3101234 expect:hides=48. p25rx:3101234,7,g,p expect:shows=3101234 expect:shows=48."},
++#else
+         {"p25", "p25rx:3101234,7 expect:shows=3101234"},
++#endif
+         {"nxdn", "nxdnrx:22,3100 expect:shows=3100"},
+         {"ysf", "ysfrx:K1ABC expect:shows=K1ABC"},
+         {"m17", "m17rx:N0CALL,M17TEST,5 expect:shows=N0CALL expect:shows=M17TEST"},

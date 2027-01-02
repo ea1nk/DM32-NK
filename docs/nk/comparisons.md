@@ -73,6 +73,8 @@ also does DMR.
 
 The XTS 2500 is Motorola's P25 Phase 1 portable of its generation. Discontinued. ? = not stated in Motorola's product
 page or user manual. Every DM32-NK image with P25 (normal and all-in-one) has what the DM-32UV column says.
+† in the source since 2027-01-02, not in a release yet; on conventional channels, tested on the radio with a HackRF and a
+PC decoder, not yet against another maker's radio.
 
 | Feature | XTS 2500 | DM-32UV | Notes on the DM-32UV |
 |---|:---:|:---:|---|
@@ -85,12 +87,13 @@ page or user manual. Every DM32-NK image with P25 (normal and all-in-one) has wh
 | DES-OFB | ✅ | ✅ | As AES-256 |
 | ADP (Motorola's ARC4) | ✅ | ✅ | As AES-256 |
 | Emergency calls received, shown | ? | ✅ | |
-| Emergency alarm and call, sent | ✅ | ❌ | Shown when received; not sent over P25 |
+| Emergency alarm and call, sent | ✅ | ✅ † | The alarm up to ten times until acknowledged, then our calls with the emergency bit. Needs a key set to Emergency; none is from the factory |
 | Private (unit) calls | ✅ | ✅ | Conventional |
-| Call alert paging | ✅ | ❌ | |
+| Call alert paging | ✅ | ✅ † | Sent and received; radio check too. Answering by itself is off by default |
 | Telephone calls (trunking) | ✅ | ❌ | |
-| Text messages | ✅ | ❌ | |
-| GPS position over P25 | ? | ❌ | The radio has GPS; P25 doesn't send it in these images |
+| Text messages | ✅ | 🟡 † | Up to 80 characters, in Motorola's text format in unconfirmed packets, sent twice; never encrypted, no delivery report. Whether an XTS 2500 shows them is not known |
+| Caller's name (Soft ID) | ? | ✅ † | Received and sent |
+| GPS position over P25 | ? | ✅ † | In the voice call, received and sent; sending is off by default |
 | Man-down | option | ❌ | No motion sensor |
 | Over-the-air programming (OTAP) | ✅ | ❌ | |
 | Bands | VHF, UHF, 700/800 MHz | VHF, UHF | |
